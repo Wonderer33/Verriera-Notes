@@ -52,6 +52,8 @@ Transcription accepts every language Whisper supports (about 100). Pick one unde
 
 A language you pick explicitly is used by all three engines.
 
+Two limits: the English-only Whisper models (`base.en`, `small.en`, marked "English only" in Settings) transcribe only English, so pick a multilingual model such as `base` or `small` for other languages. Browser live dictation supports whichever languages your browser's speech service offers.
+
 ## Build from source
 
 Use Windows x64, PowerShell, 64-bit Python 3.12 and Node.js 24 with npm. From the project root, run these commands individually and stop if any fails.

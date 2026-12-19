@@ -4,6 +4,7 @@ from collections import ChainMap
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import sys
@@ -302,6 +303,65 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(type(service), "available", return_value=True):
             with self.assertRaisesRegex(RuntimeError, "Unsupported language"):
                 service.transcribe(b"audio", "xx")
+
+    def test_english_only_models(self):
+        service = self.app["whisper_service"]
+        service_type = type(service)
+        calls = []
+
+        class FakeInfo:
+            language = "en"
+            all_language_probs = [("es", 0.9), ("en", 0.1)]
+
+        class FakeSegment:
+            text = "hello there"
+
+        class FakeModel:
+            def transcribe(self, audio, language=None, **kwargs):
+                calls.append(language)
+                return [FakeSegment()], FakeInfo()
+
+        one_second = [0.0] * self.app["SAMPLE_RATE"]
+        with patch.object(service_type, "available", return_value=True), \
+                patch.object(service_type, "_ensure", return_value=FakeModel()), \
+                patch.dict(service_type.transcribe.__globals__, {"decode_audio": lambda data: one_second}):
+            # An explicit non-English language is refused instead of silently transcribing English.
+            with self.assertRaisesRegex(RuntimeError, "only understands English"):
+                service.transcribe(b"audio", "es", model_name="base.en")
+            self.assertEqual(calls, [])
+            # Auto with an English-only model means English: no detection pass, honest result.
+            result = service.transcribe(b"audio", "auto", model_name="base.en", mixed=True)
+            self.assertEqual((result["language"], result["text"]), ("en", "hello there"))
+            self.assertEqual(calls, ["en"])
+            # A multilingual model reports the language the engine actually used.
+            calls.clear()
+            self.assertEqual(service.transcribe(b"audio", "es", model_name="base")["language"], "en")
+            self.assertEqual(calls, ["es"])
+
+        with patch.object(service_type, "installed_models", return_value=["small.en", "base"]):
+            self.assertEqual(self.app["default_settings"]()["whisperModel"], "base")
+        with patch.object(service_type, "installed_models", return_value=["base.en"]):
+            status = service.status()
+        self.assertTrue(any(not m.endswith(".en") for m in status["models"]))
+        self.assertEqual(status["languages"], ["auto", *self.app["WHISPER_LANGUAGES"]])
+
+    def test_language_lists_match(self):
+        source = (Path(__file__).resolve().parents[1] / "app/src/lib/languages.ts").read_text(encoding="utf-8")
+        block = source[source.index("WHISPER_LANGUAGES = ["):source.index("] as const")]
+        frontend = re.findall(r"'([a-z]+)'", block)
+        self.assertEqual(tuple(frontend), self.app["WHISPER_LANGUAGES"])
+        self.assertEqual(len(set(frontend)), 100)
+
+    def test_caption_language_preference(self):
+        score = self.app["score_caption_track"]
+        tracks = [{"languageCode": "en"}, {"languageCode": "bg"}, {"languageCode": "es-MX"},
+                  {"languageCode": "de", "kind": "asr"}]
+        best = lambda pref: max(tracks, key=lambda tr: score(tr, pref))["languageCode"]
+        self.assertEqual(best("es"), "es-MX")
+        self.assertEqual(best("de"), "de")
+        self.assertEqual(best("bg"), "bg")
+        self.assertEqual(best("auto"), "en")
+        self.assertEqual(best("fr"), "en")
 
     def test_pair_endpoint_hardening(self):
         from starlette.requests import Request as HTTPRequest

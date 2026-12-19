@@ -336,7 +336,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     {whisper.models.map((m) => (
                       <option key={m} value={m}>
-                        {m}
+                        {m.endsWith('.en') ? `${m} (${t(lang, 'englishOnly')})` : m}
                       </option>
                     ))}
                   </select>

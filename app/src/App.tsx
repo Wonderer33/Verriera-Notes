@@ -44,6 +44,7 @@ import { toIsoDate } from './lib/tts';
 import { useColumnResize } from './lib/useColumnResize';
 import { resolveVoiceEngine, voiceEngineBadge } from './lib/voice';
 import { t } from './lib/i18n';
+import { WHISPER_LANGUAGES } from './lib/languages';
 import {
   enqueueOfflineMemo,
   flushSyncQueue,
@@ -100,7 +101,7 @@ const DEFAULT_WHISPER: WhisperStatus = {
   activeModel: 'large-v3',
   device: '',
   models: [],
-  languages: ['auto', 'en', 'bg'],
+  languages: ['auto', ...WHISPER_LANGUAGES],
   error: '',
 };
 

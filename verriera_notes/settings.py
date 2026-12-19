@@ -20,7 +20,8 @@ def default_settings() -> Dict[str, Any]:
     elif hw["tier"] == "gpu" and "large-v3" in installed:
         preferred = "large-v3"
     elif installed:
-        preferred = installed[0]
+        # Prefer a multilingual model; English-only (*.en) ones cannot follow other languages.
+        preferred = next((m for m in installed if not m.endswith(".en")), installed[0])
     else:
         preferred = hw["recommendedModel"]
     return {

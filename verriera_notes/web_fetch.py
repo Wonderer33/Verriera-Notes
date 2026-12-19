@@ -209,6 +209,25 @@ def _transcript_cache_file(video_id: str) -> Path:
     return PREVIEWS_DIR / f"tx_{safe_vid}.json"
 
 
+def score_caption_track(track: Dict[str, Any], preferred_lang: str) -> int:
+    """Rank a YouTube caption track: the preferred language first, then English, then Bulgarian.
+
+    Only the primary language subtag counts, so "es" also matches "es-MX" and "es-419".
+    """
+    primary = str(track.get("languageCode") or "").lower().split("-")[0]
+    preferred = {"jw": "jv"}.get(preferred_lang, preferred_lang)  # Whisper's code vs YouTube's
+    score = 0
+    if preferred != "auto" and primary == preferred:
+        score += 100
+    elif primary == "en":
+        score += 60
+    elif primary == "bg":
+        score += 55
+    if str(track.get("kind") or "") != "asr":
+        score += 10  # Prefer human-edited captions over auto-generated when both exist
+    return score
+
+
 def fetch_youtube_transcript(url: str, preferred_lang: str = "auto") -> Dict[str, Any]:
     """Fetch public YouTube caption tracks using stdlib only (no anti-bot bypass)."""
     import html as _html
@@ -251,21 +270,7 @@ def fetch_youtube_transcript(url: str, preferred_lang: str = "auto") -> Dict[str
     if not tracks:
         return {"videoId": vid, "available": False, "lines": [], "language": "", "note": "Captions are disabled for this video."}
 
-    def score_track(tr: Dict[str, Any]) -> int:
-        lc = str(tr.get("languageCode") or "").lower()
-        kind = str(tr.get("kind") or "")
-        s = 0
-        if preferred_lang in ("en", "bg") and lc.startswith(preferred_lang):
-            s += 100
-        elif lc.startswith("en"):
-            s += 60
-        elif lc.startswith("bg"):
-            s += 55
-        if kind != "asr":
-            s += 10  # Prefer human-edited captions over auto-generated when both exist
-        return s
-
-    chosen = max(tracks, key=score_track)
+    chosen = max(tracks, key=lambda tr: score_caption_track(tr, preferred_lang))
     cap_url = str(chosen.get("baseUrl") or "")
     if not cap_url:
         return {"videoId": vid, "available": False, "lines": [], "language": "", "note": "Caption URL missing."}

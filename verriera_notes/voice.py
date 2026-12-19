@@ -48,6 +48,11 @@ def auto_languages(ui_language: str) -> Optional[Tuple[str, ...]]:
     return None
 
 
+def is_english_only(model_name: str) -> bool:
+    """Whisper's *.en models (base.en, small.en) only transcribe English."""
+    return str(model_name or "").endswith(".en")
+
+
 def pick_language(probabilities, allowed: Optional[Sequence[str]] = None) -> Tuple[str, float]:
     probs = {str(lang): float(p) for lang, p in (probabilities or [])}
     if allowed is None:
@@ -144,6 +149,9 @@ class WhisperService:
             models_offered = ["base", "small"]
         else:
             models_offered = models if models else ([hw["recommendedModel"]] + (["large-v3-turbo", "small"] if hw["tier"] == "gpu" else ["base"]))
+        if all(is_english_only(m) for m in models_offered):
+            # Only English-only models are cached: still offer a multilingual one (downloads on first use).
+            models_offered = models_offered + [fallback]
         return {
             "available": self.available(),
             "cuda": self.cuda_available(),
@@ -153,7 +161,7 @@ class WhisperService:
             "device": self._device,
             "models": list(dict.fromkeys(models_offered)),
             "cachedModels": models,
-            "languages": ["auto", "en", "bg"],
+            "languages": ["auto", *WHISPER_LANGUAGES],
             "error": self._error,
             "hardware": hw,
             "cloud": public_cloud_status(),
@@ -235,6 +243,12 @@ class WhisperService:
         st = load_settings()
         candidates = auto_languages(str(st.get("uiLanguage") or "en"))
         target_model = model_name or st.get("whisperModel") or self.installed_models()[0]
+        english_only = is_english_only(target_model)
+        if english_only and lang_arg not in (None, "en"):
+            raise RuntimeError(
+                f"The {target_model} model only understands English. Pick a multilingual model "
+                "(for example base or small) under Settings → Local Model, or set the language to English or Auto."
+            )
         started = time.monotonic()
         audio = decode_audio(data)
         audio_seconds = len(audio) / SAMPLE_RATE
@@ -249,11 +263,11 @@ class WhisperService:
             model = self._ensure(target_model)
             auto = lang_arg is None
             share = 1.0
-            detected = lang_arg
-            if auto:
+            detected = "en" if english_only else lang_arg
+            if auto and not english_only:
                 _, info = model.transcribe(audio, language=None)
                 detected, share = pick_language(getattr(info, "all_language_probs", None), candidates)
-            if auto and mixed:
+            if auto and mixed and not english_only:
                 parts = list(_phrases(audio))
                 texts = []
                 for part in parts:
@@ -282,7 +296,7 @@ class WhisperService:
                         texts.append(heard)
                 text = " ".join(texts).strip()
             else:
-                segments, _ = model.transcribe(
+                segments, info = model.transcribe(
                     audio,
                     language=detected,
                     vad_filter=True,
@@ -291,6 +305,8 @@ class WhisperService:
                     initial_prompt=DEFAULT_VOCAB,
                 )
                 text = " ".join(s.text.strip() for s in segments).strip()
+                # Report the language the engine actually used, not just the one requested.
+                detected = getattr(info, "language", None) or detected
             self._last_used = time.monotonic()
 
         return {
