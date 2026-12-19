@@ -1189,7 +1189,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           justifyContent: 'space-between',
           padding: '7px 14px',
           borderBottom: '1px solid var(--border)',
-          background: 'rgba(17,20,28,0.6)',
+          background: 'var(--theme-rail, rgba(17,20,28,0.6))',
           gap: 8,
         }}
       >
@@ -1430,7 +1430,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               width: 260,
               maxHeight: 'calc(100% - 96px)',
               overflowY: 'auto',
-              background: 'rgba(19,23,31,0.96)',
+              background: 'var(--theme-rail, rgba(19,23,31,0.96))',
               border: '1px solid var(--border-strong)',
               borderRadius: 12,
               padding: 10,

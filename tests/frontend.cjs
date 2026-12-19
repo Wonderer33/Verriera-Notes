@@ -137,6 +137,19 @@ async function test() {
   assert.throws(() => sync.enqueueOfflineMemo({ body: 'three' }), /storage unavailable/);
   console.log('Voice selection, offline queue and quota checks passed.');
 
+  const appearance = load('lib/appearance.ts', { react: {} });
+  assert.equal(Object.keys(appearance.themes).length, 10);
+  assert.deepEqual(appearance.readAppearance(), appearance.defaults);
+  storage.set('verriera.appearance.v1', JSON.stringify({
+    theme: 'Nord', paper: 'Letter', landscape: true, zoom: 900, font: 'constructor', margin: -1,
+  }));
+  assert.deepEqual(appearance.readAppearance(), {
+    ...appearance.defaults, theme: 'Nord', paper: 'Letter', landscape: true, zoom: 175, margin: 5,
+  });
+  storage.set('verriera.appearance.v1', 'broken');
+  assert.deepEqual(appearance.readAppearance(), appearance.defaults);
+  console.log('Appearance preferences and recovery passed.');
+
   const i18n = load('lib/i18n.ts');
   const languages = load('lib/languages.ts', { './i18n': i18n });
   assert.equal(languages.englishOnlyConflict('base.en', 'es'), true);

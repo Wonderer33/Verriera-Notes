@@ -1,4 +1,6 @@
 import React from 'react';
+import { AppearancePanel } from './AppearancePanel';
+import type { useAppearance } from '../lib/appearance';
 import QRCode from 'qrcode';
 import { ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, Globe, Mic, RefreshCw, Smartphone, Volume2, X } from 'lucide-react';
 import type { PhoneInfo, Settings, UILanguage, WhisperStatus } from '../types';
@@ -62,6 +64,7 @@ function StoragePanel({ lang, host }: { lang: UILanguage; host: boolean }) {
 }
 
 interface SettingsModalProps {
+  appearance: ReturnType<typeof useAppearance>;
   open: boolean;
   filterByDate: boolean;
   onDateModeChange: (filter: boolean) => void;
@@ -76,9 +79,10 @@ interface SettingsModalProps {
   onToast: (msg: string) => void;
 }
 
-type SectionKey = 'voice' | 'cloud' | 'tts' | 'phone' | 'vault';
+type SectionKey = 'appearance' | 'voice' | 'cloud' | 'tts' | 'phone' | 'vault';
 
 const DEFAULT_SECTIONS: Record<SectionKey, boolean> = {
+  appearance: false,
   voice: true,
   cloud: false,
   tts: false,
@@ -99,6 +103,7 @@ function loadOpenSections(): Record<SectionKey, boolean> {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  appearance,
   filterByDate,
   onDateModeChange,
   settings,
@@ -253,9 +258,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="modal-body">
+        <div className="modal-body settings-body">
           {/* Interface Language & Startup Screen */}
-          <div style={{ padding: 12, borderRadius: 10, background: 'rgba(229,169,76,0.06)', border: '1px solid rgba(229,169,76,0.24)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ padding: 12, borderRadius: 10, background: 'rgb(var(--accent-rgb) / 0.06)', border: '1px solid rgb(var(--accent-rgb) / 0.24)', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
@@ -303,14 +308,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <span id="stream-calendar-help">{t(lang, filterByDate ? 'filterHelp' : 'jumpHelp')}</span>
           </section>
 
+          <AppearancePanel {...appearance} lang={lang} open={openSec.appearance}
+            onToggle={() => toggleSec('appearance')} />
+
           {/* Adaptive Hardware Tier Card */}
           {hw && (
             <div
               style={{
                 padding: 12,
                 borderRadius: 10,
-                background: hw.tier === 'gpu' ? 'rgba(52,201,139,0.08)' : hw.tier === 'balanced' ? 'rgba(229,169,76,0.08)' : 'rgba(56,189,248,0.08)',
-                border: `1px solid ${hw.tier === 'gpu' ? 'rgba(52,201,139,0.28)' : hw.tier === 'balanced' ? 'rgba(229,169,76,0.28)' : 'rgba(56,189,248,0.28)'}`,
+                background: hw.tier === 'gpu' ? 'rgba(52,201,139,0.08)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.08)' : 'rgba(56,189,248,0.08)',
+                border: `1px solid ${hw.tier === 'gpu' ? 'rgba(52,201,139,0.28)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.28)' : 'rgba(56,189,248,0.28)'}`,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 4,

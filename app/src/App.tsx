@@ -44,6 +44,7 @@ import { toIsoDate } from './lib/tts';
 import { useColumnResize } from './lib/useColumnResize';
 import { resolveVoiceEngine, voiceEngineBadge } from './lib/voice';
 import { t } from './lib/i18n';
+import { useAppearance } from './lib/appearance';
 import { WHISPER_LANGUAGES } from './lib/languages';
 import {
   enqueueOfflineMemo,
@@ -197,7 +198,8 @@ export function App() {
     };
   }, [refreshMenu]);
 
-  const [ctxMenu, setCtxMenu] = React.useState<{ channelId: string | null; x: number; y: number } | null>(null);
+  const appearance = useAppearance();
+  const [ctxMenu, setCtxMenu] = React.useState<{ topBar?: boolean; channelId: string | null; x: number; y: number } | null>(null);
   const [renameCh, setRenameCh] = React.useState<{ id: string; name: string; description: string; color: string } | null>(null);
   const [deleteCh, setDeleteCh] = React.useState<Channel | null>(null);
   const [archivedOpen, setArchivedOpen] = React.useState(false);
@@ -1170,9 +1172,15 @@ export function App() {
                 className="icon-btn"
                 title={view === 'stream' && activeChannel ? t(lang, 'channelOptions') : t(lang, 'more')}
                 aria-haspopup="menu"
+                aria-expanded={!!ctxMenu?.topBar}
+                onMouseDown={e => { if (ctxMenu?.topBar) e.stopPropagation(); }}
                 onClick={e => {
+                  if (ctxMenu?.topBar) {
+                    setCtxMenu(null);
+                    return;
+                  }
                   const r = e.currentTarget.getBoundingClientRect();
-                  setCtxMenu({ channelId: view === 'stream' && activeChannel ? activeChannel.id : null,
+                  setCtxMenu({ topBar: true, channelId: view === 'stream' && activeChannel ? activeChannel.id : null,
                     x: r.right - 220, y: r.bottom + 6 });
                 }}
               >
@@ -1696,6 +1704,7 @@ export function App() {
 
       {/* Settings Modal */}
       <SettingsModal
+        appearance={appearance}
         open={settingsOpen}
         filterByDate={filterByDate}
         onDateModeChange={filter => {

@@ -8,6 +8,7 @@ import {
   Link2,
   PanelRightClose,
   PanelRightOpen,
+  Printer,
   RefreshCw,
   Save,
   Search,
@@ -474,7 +475,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
               padding: '0 10px',
               height: 30,
               borderRadius: 8,
-              background: 'rgba(17,20,28,0.9)',
+              background: 'var(--theme-rail, rgba(17,20,28,0.9))',
               border: '1px solid var(--border-strong)',
             }}
           >
@@ -528,7 +529,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
               zIndex: 8,
             }}
           >
-            <div style={{ pointerEvents: 'auto', textAlign: 'center', padding: 18, borderRadius: 12, background: 'rgba(17,20,28,0.94)', border: '1px solid var(--border-strong)' }}>
+            <div style={{ pointerEvents: 'auto', textAlign: 'center', padding: 18, borderRadius: 12, background: 'var(--theme-rail, rgba(17,20,28,0.94))', border: '1px solid var(--border-strong)' }}>
               <div style={{ color: 'var(--rose)', fontWeight: 600, marginBottom: 6 }}>{t(lang, 'graphErrorTitle')}</div>
               <div style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 10 }}>{graphError}</div>
               <button type="button" className="btn btn-primary" onClick={reloadGraph}>
@@ -608,6 +609,11 @@ export const BrainView: React.FC<BrainViewProps> = ({
             >
               <Eye size={14} />
             </button>
+            {previewMode && (
+              <button type="button" className="icon-btn" title={t(lang, 'printNote')} onClick={() => window.print()}>
+                <Printer size={14} />
+              </button>
+            )}
             <button
               type="button"
               className={`icon-btn ${speakingId === 'note_studio' ? 'active' : ''}`}
@@ -727,7 +733,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
 
         {/* Editor or Markdown Preview */}
         {previewMode ? (
-          <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px' }}>
+          <div className="note-preview">
             <MarkdownView
               text={body}
               onWikilink={onWikilink}
@@ -755,7 +761,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
 
         {/* Backlinks Footer */}
         {(backlinks.length > 0 || (activeNote?.links?.length || 0) > 0) && (
-          <div style={{ padding: '9px 14px', borderTop: '1px solid var(--border)', fontSize: 11.5, background: 'rgba(12,14,19,0.5)' }}>
+          <div style={{ padding: '9px 14px', borderTop: '1px solid var(--border)', fontSize: 11.5, background: 'var(--theme-rail, rgba(12,14,19,0.5))' }}>
             {activeNote && activeNote.links.length > 0 && (
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginBottom: backlinks.length ? 6 : 0 }}>
                 <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>

@@ -535,7 +535,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
           justifyContent: 'space-between',
           padding: '8px 24px',
           borderBottom: '1px solid var(--border)',
-          background: 'rgba(17,20,28,0.45)',
+          background: 'var(--theme-rail, rgba(17,20,28,0.45))',
           gap: 10,
           flexWrap: 'wrap',
         }}
