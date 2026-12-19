@@ -1,3 +1,4 @@
+import { starterRooms, starterMemo, starterNote, starterBoard, originalMemoPatch } from './lib/starter';
 import React from 'react';
 import {
   Archive,
@@ -5,7 +6,6 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
-  Copy,
   FolderOpen,
   Home as HomeIcon,
   Inbox,
@@ -25,7 +25,6 @@ import {
   RefreshCw,
   Search,
   Settings as SettingsIcon,
-  Share2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -114,12 +113,17 @@ export function App() {
   const [pendingSyncCount, setPendingSyncCount] = React.useState<number>(() => getPendingSyncCount());
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [view, setView] = React.useState<ActiveView>('home');
-  const [channelsDoc, setChannelsDoc] = React.useState<ChannelsDoc>({ categories: [], channels: [] });
-  const [memos, setMemos] = React.useState<Memo[]>([]);
-  const [notes, setNotes] = React.useState<Note[]>([]);
-  const [canvases, setCanvases] = React.useState<CanvasSummary[]>([]);
+  const [rawChannelsDoc, setChannelsDoc] = React.useState<ChannelsDoc>({ categories: [], channels: [] });
+  const [rawMemos, setMemos] = React.useState<Memo[]>([]);
+  const [rawNotes, setNotes] = React.useState<Note[]>([]);
+  const [rawCanvases, setCanvases] = React.useState<CanvasSummary[]>([]);
   const [stats, setStats] = React.useState<StatsData>(DEFAULT_STATS);
   const [settings, setSettings] = React.useState<Settings>(DEFAULT_SETTINGS);
+  const lang = settings.uiLanguage || 'en';
+  const channelsDoc = React.useMemo(() => starterRooms(lang, rawChannelsDoc), [lang, rawChannelsDoc]);
+  const memos = React.useMemo(() => rawMemos.map(m => starterMemo(lang, m)), [lang, rawMemos]);
+  const notes = React.useMemo(() => rawNotes.map(n => starterNote(lang, n)), [lang, rawNotes]);
+  const canvases = React.useMemo(() => rawCanvases.map(c => starterBoard(lang, c)), [lang, rawCanvases]);
   const [whisper, setWhisper] = React.useState<WhisperStatus>(DEFAULT_WHISPER);
   const [vaultPath, setVaultPath] = React.useState('');
   const [screenPenAvailable, setScreenPenAvailable] = React.useState(false);
@@ -127,7 +131,14 @@ export function App() {
   const [activeChannelId, setActiveChannelId] = React.useState<string>('inbox');
   const [activeNoteId, setActiveNoteId] = React.useState<string | null>(null);
   const [activeCanvasId, setActiveCanvasId] = React.useState<string | null>(null);
-  const [selectedDate, setSelectedDate] = React.useState<string | null>(null);
+  const [filterByDate, setFilterByDate] = React.useState(() => {
+    try { return localStorage.getItem('atrium.streamCalendar') === 'filter'; }
+    catch { return false; }
+  });
+  const [streamDay, setStreamDay] = React.useState<{ date: string } | null>(null);
+  React.useEffect(() => { setStreamDay(null); }, [activeChannelId, view]);
+  const [calendarKind, setCalendarKind] = React.useState<'task' | 'event'>();
+  React.useEffect(() => { if (view !== 'calendar') setCalendarKind(undefined); }, [view]);
   const [calendarDate, setCalendarDate] = React.useState<string>(toIsoDate(new Date()));
   const [selectedTag, setSelectedTag] = React.useState<string | null>(null);
 
@@ -160,7 +171,30 @@ export function App() {
   const [addChCat, setAddChCat] = React.useState<string | null>(null);
   const [newChName, setNewChName] = React.useState('');
   const [newChDesc, setNewChDesc] = React.useState('');
-  const [ctxMenu, setCtxMenu] = React.useState<{ channelId: string; x: number; y: number } | null>(null);
+  const supportsRefreshMenu = view === 'home' || view === 'stream';
+  const [refreshMenu, setRefreshMenu] = React.useState<{ x: number; y: number } | null>(null);
+  const refreshButton = React.useRef<HTMLButtonElement>(null);
+
+  React.useLayoutEffect(() => {
+    const button = refreshButton.current;
+    if (!refreshMenu || !button) return;
+    const menu = button.parentElement!;
+    menu.style.left = Math.max(4, Math.min(refreshMenu.x, window.innerWidth - menu.offsetWidth - 4)) + 'px';
+    menu.style.top = Math.max(4, Math.min(refreshMenu.y, window.innerHeight - menu.offsetHeight - 4)) + 'px';
+    button.focus({ preventScroll: true });
+    const close = () => setRefreshMenu(null);
+    const outside = (e: PointerEvent) => { if (!menu.contains(e.target as Node)) close(); };
+    window.addEventListener('pointerdown', outside, true);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [refreshMenu]);
+
+  const [ctxMenu, setCtxMenu] = React.useState<{ channelId: string | null; x: number; y: number } | null>(null);
   const [renameCh, setRenameCh] = React.useState<{ id: string; name: string; description: string; color: string } | null>(null);
   const [deleteCh, setDeleteCh] = React.useState<Channel | null>(null);
   const [archivedOpen, setArchivedOpen] = React.useState(false);
@@ -326,6 +360,15 @@ export function App() {
       ? null
       : channelsDoc.channels.find((c) => c.id === activeChannelId) || null;
 
+  const roomDays = React.useMemo(() => {
+    const days: Record<string, { count: number }> = {};
+    for (const memo of memos) {
+      if (activeChannel && memo.channel !== activeChannel.id) continue;
+      (days[memo.date] ??= { count: 0 }).count++;
+    }
+    return days;
+  }, [memos, activeChannel]);
+
   const refreshNotes = async () => {
     const res = await api.listNotes();
     setNotes(res.notes);
@@ -359,7 +402,8 @@ export function App() {
   };
 
   const handleUpdateMemo = async (id: string, patch: Partial<Memo>) => {
-    const res = await api.updateMemo(id, patch);
+    const raw = rawMemos.find(m => m.id === id);
+    const res = await api.updateMemo(id, raw ? originalMemoPatch(lang, raw, patch) : patch);
     setMemos((prev) => prev.map((m) => (m.id === id ? res.memo : m)));
     setStats(res.stats);
   };
@@ -467,9 +511,11 @@ export function App() {
 
   const handleSaveRenameChannel = async () => {
     if (!renameCh || !renameCh.name.trim()) return;
+    const raw = rawChannelsDoc.channels.find(c => c.id === renameCh.id);
+    const shown = channelsDoc.channels.find(c => c.id === renameCh.id);
     const res = await api.updateChannel(renameCh.id, {
-      name: renameCh.name.trim(),
-      description: renameCh.description.trim(),
+      name: raw && renameCh.name.trim() === shown?.name ? raw.name : renameCh.name.trim(),
+      description: raw && renameCh.description.trim() === shown?.description ? raw.description : renameCh.description.trim(),
       color: renameCh.color,
     });
     setChannelsDoc(res.channelsDoc);
@@ -525,13 +571,13 @@ export function App() {
         >
           <span className="ch-dot" style={{ background: ch.color || fallbackColor }} />
           <span className="ch-name">{ch.name}</span>
-          {ch.unread && <span className="ch-unread-dot" title="Unread" />}
+          {ch.unread && <span className="ch-unread-dot" title={t(lang, 'tipUnread')} />}
           {!ch.unread && count > 0 && <span className="ch-count">{count}</span>}
         </button>
         <button
           type="button"
           className="ch-more-btn"
-          title="Topic options (Pin, Rename, Move, Fork, Archive, Delete)"
+          title={t(lang, 'channelOptions')}
           onClick={(e) => {
             e.stopPropagation();
             const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -551,17 +597,20 @@ export function App() {
 
   const handleWikilink = async (target: string) => {
     const low = target.trim().toLowerCase();
-    const cv = canvases.find((c) => c.id.toLowerCase() === low || c.title.toLowerCase() === low);
+    const cv = canvases.find((c) => c.id.toLowerCase() === low || c.title.toLowerCase() === low)
+      ?? rawCanvases.find(c => c.title.toLowerCase() === low);
     if (cv) {
       handleOpenCanvas(cv.id);
       return;
     }
-    const ch = channelsDoc.channels.find((c) => c.id.toLowerCase() === low || c.name.toLowerCase() === low);
+    const ch = channelsDoc.channels.find((c) => c.id.toLowerCase() === low || c.name.toLowerCase() === low)
+      ?? rawChannelsDoc.channels.find(c => c.name.toLowerCase() === low);
     if (ch) {
       handleOpenChannel(ch.id);
       return;
     }
-    const nt = notes.find((n) => n.id.toLowerCase() === low || n.title.toLowerCase() === low);
+    const nt = notes.find((n) => n.id.toLowerCase() === low || n.title.toLowerCase() === low)
+      ?? rawNotes.find(n => n.title.toLowerCase() === low);
     if (nt) {
       setActiveNoteId(nt.id);
       setView('brain');
@@ -621,7 +670,7 @@ export function App() {
     try {
       const res = await api.llmBundle();
       await navigator.clipboard.writeText(res.markdown);
-      showToast('Copied LLM Second Brain context bundle to clipboard');
+      showToast(t(lang, 'llmCopied'));
     } catch (err: any) {
       showToast(err.message || 'Copy failed');
     }
@@ -672,14 +721,15 @@ export function App() {
   };
 
   const handleClearDates = async (dates: string[], includeEntries: boolean) => {
-    await Promise.all(
-      dates.map((d) => api.saveDaily(d, { focus: '', mood: '', body: '' }))
-    );
+    let latestStats = stats;
+    for (const d of dates) {
+      const saved = await api.saveDaily(d, { focus: '', mood: '', body: '' });
+      if (saved.stats) latestStats = saved.stats;
+    }
     let clearedEntries = 0;
     if (includeEntries) {
       const dateSet = new Set(dates);
       const targets = memos.filter((m) => dateSet.has(m.date) && !m.offline);
-      let latestStats = stats;
       for (const m of targets) {
         const res = await api.deleteMemo(m.id);
         latestStats = res.stats;
@@ -688,13 +738,13 @@ export function App() {
       if (targets.length > 0) {
         const delIds = new Set(targets.map((m) => m.id));
         setMemos((prev) => prev.filter((m) => !delIds.has(m.id)));
-        setStats(latestStats);
       }
     }
+    setStats(latestStats);
     return { clearedEntries };
   };
 
-  const lang = settings.uiLanguage || 'en';
+
 
   const topbarTitle =
     view === 'home'
@@ -745,6 +795,17 @@ export function App() {
   return (
     <div
       className={`app-shell ${railCollapsed ? 'rail-collapsed' : ''}`}
+      onContextMenu={e => {
+        if (!supportsRefreshMenu || e.defaultPrevented || !(e.target instanceof Element)) return;
+        // Leave room menus, message content, links and editing controls alone.
+        const background = view === 'home'
+          ? '.hm-wrap, .hm-inner, .hm-hero, .hm-grid, .hm-card, .hm-search-row, .hm-icons, .hm-nav-strip'
+          : '.stream-scroll, .stream-inner, .stream-wrap, .composer-dock, .stream-inner > .empty-state';
+        if (!e.target.matches(background) && !e.target.matches('.split-handle, .channels-scroll')) return;
+        e.preventDefault();
+        setCtxMenu(null);
+        setRefreshMenu({ x: e.clientX, y: e.clientY });
+      }}
       onDragOver={(e) => {
         if (Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
       }}
@@ -789,7 +850,7 @@ export function App() {
           <button
             type="button"
             className="icon-btn desktop-only-btn"
-            title={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={t(lang, railCollapsed ? 'expandSidebar' : 'collapseSidebar')}
             onClick={() => setRailCollapsed((c) => !c)}
           >
             {railCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
@@ -797,7 +858,7 @@ export function App() {
           <button
             type="button"
             className="icon-btn mobile-only-btn"
-            title="Close menu"
+            title={t(lang, 'tipCloseMenu')}
             onClick={() => setMobileMenuOpen(false)}
           >
             <X size={16} />
@@ -813,7 +874,7 @@ export function App() {
         )}
 
         {/* Primary View Modes */}
-        <nav className="mode-nav" aria-label="Workspace modes">
+        <nav className="mode-nav" aria-label={t(lang, 'tipViews')}>
           <button
             type="button"
             className={`mode-btn ${view === 'home' ? 'active' : ''}`}
@@ -903,7 +964,7 @@ export function App() {
                         type="button"
                         className="icon-btn"
                         style={{ width: 20, height: 20 }}
-                        title={`Rename ${cat.name}`}
+                        title={`${t(lang, 'renameCategory')} · ${cat.name}`}
                         onClick={() => handleRenameCategory(cat.id, cat.name)}
                       >
                         <Pencil size={10.5} />
@@ -912,7 +973,7 @@ export function App() {
                         type="button"
                         className="icon-btn"
                         style={{ width: 20, height: 20 }}
-                        title={`New channel in ${cat.name}`}
+                        title={`${t(lang, 'newChannel')} · ${cat.name}`}
                         onClick={() => {
                           setAddChCat(cat.id);
                           setNewChName('');
@@ -984,7 +1045,7 @@ export function App() {
           <button
             type="button"
             className="rail-pill-btn"
-            title={`${t(lang, 'settingsTitle')} (${voiceEngineBadge(resolveVoiceEngine(settings, whisper), whisper)})`}
+            title={`${t(lang, 'settingsTitle')} (${voiceEngineBadge(resolveVoiceEngine(settings, whisper), whisper, lang)})`}
             onClick={() => setSettingsOpen(true)}
             style={railCollapsed ? { justifyContent: 'center', padding: 0 } : undefined}
           >
@@ -998,7 +1059,7 @@ export function App() {
       {!railCollapsed && (
         <div
           className={`split-handle ${railResize.dragging ? 'dragging' : ''}`}
-          title="Drag to resize sidebar (double-click to reset)"
+          title={t(lang, 'tipResize')}
           onPointerDown={railResize.onPointerDown}
           onDoubleClick={railResize.reset}
         />
@@ -1068,37 +1129,18 @@ export function App() {
                 <span className="hide-on-mobile">{syncing ? t(lang, 'syncing') : t(lang, 'sync')}</span>
                 {pendingSyncCount > 0 && <span className="sync-count">{pendingSyncCount}</span>}
               </button>
-              {view === 'stream' && activeChannel && (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="Channel options"
-                  onClick={(e) => {
-                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                    setCtxMenu({ channelId: activeChannel.id, x: r.left - 180, y: r.bottom + 6 });
-                  }}
-                >
-                  <MoreHorizontal size={16} />
-                </button>
-              )}
               <button
                 type="button"
-                className="pill-tab hide-on-mobile"
-                title={t(lang, 'shareModalTitle')}
-                onClick={() => {
-                  setDroppedPack(null);
-                  setShareOpen(true);
+                className="icon-btn"
+                title={view === 'stream' && activeChannel ? t(lang, 'channelOptions') : t(lang, 'more')}
+                aria-haspopup="menu"
+                onClick={e => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setCtxMenu({ channelId: view === 'stream' && activeChannel ? activeChannel.id : null,
+                    x: r.right - 220, y: r.bottom + 6 });
                 }}
               >
-                <Share2 size={13} /> {t(lang, 'shareBtn')}
-              </button>
-              <button
-                type="button"
-                className="pill-tab hide-on-mobile"
-                title={t(lang, 'copyLlmBtn')}
-                onClick={handleCopyLlmBundle}
-              >
-                <Copy size={13} /> {t(lang, 'llmBundle')}
+                <MoreHorizontal size={16} />
               </button>
               <button
                 type="button"
@@ -1124,6 +1166,8 @@ export function App() {
 
         {view === 'home' && (
           <HomeView
+            syncVersion={syncVersion}
+            onStatsChange={setStats}
             settings={settings}
             channels={channelsDoc.channels}
             memos={memos}
@@ -1141,7 +1185,8 @@ export function App() {
               if (cvId) setActiveCanvasId(cvId);
               setView('canvas');
             }}
-            onOpenCalendar={(d) => {
+            onOpenCalendar={(d, kind) => {
+              setCalendarKind(kind);
               if (d) setCalendarDate(d);
               setView('calendar');
             }}
@@ -1165,12 +1210,15 @@ export function App() {
             memos={memos}
             notes={notes}
             canvases={canvases}
-            selectedDate={selectedDate}
+            selectedDate={filterByDate ? streamDay?.date ?? null : null}
+            jumpTarget={filterByDate ? null : streamDay}
+            onClearDate={() => setStreamDay(null)}
+            onClearTag={() => setSelectedTag(null)}
             selectedTag={selectedTag}
             settings={settings}
             whisper={whisper}
             onClearFilters={() => {
-              setSelectedDate(null);
+              setStreamDay(null);
               setSelectedTag(null);
             }}
             onCreateMemo={handleCreateMemo}
@@ -1193,6 +1241,7 @@ export function App() {
         {view === 'brain' && (
           <BrainView
             notes={notes}
+            rawNotes={rawNotes}
             channels={channelsDoc.channels}
             activeNoteId={activeNoteId}
             settings={settings}
@@ -1232,6 +1281,7 @@ export function App() {
 
         {view === 'calendar' && (
           <CalendarView
+            initialKind={calendarKind}
             lang={lang}
             heatmap={stats.heatmap}
             memos={memos}
@@ -1240,6 +1290,7 @@ export function App() {
             onSelectDate={setCalendarDate}
             onOpenChannel={handleOpenChannel}
             onUpdateMemo={handleUpdateMemo}
+            onStatsChange={setStats}
             onClearDates={handleClearDates}
             onWikilink={handleWikilink}
             onTag={(tag) => {
@@ -1255,7 +1306,7 @@ export function App() {
       {view === 'stream' && drawerOpen && (
         <div
           className={`split-handle ${drawerResize.dragging ? 'dragging' : ''}`}
-          title="Drag to resize inspector (double-click to reset)"
+          title={t(lang, 'tipResize')}
           onPointerDown={drawerResize.onPointerDown}
           onDoubleClick={drawerResize.reset}
         />
@@ -1267,10 +1318,11 @@ export function App() {
           <div className="drawer-section">
             <HeatmapCalendar
               lang={lang}
-              heatmap={stats.heatmap}
-              selectedDate={selectedDate}
+              heatmap={roomDays}
+              streamMode={filterByDate ? 'filter' : 'jump'}
+              selectedDate={streamDay?.date ?? null}
               onSelectDate={(d) => {
-                setSelectedDate(d);
+                setStreamDay(d ? { date: d } : null);
                 if (d) setCalendarDate(d);
               }}
             />
@@ -1406,9 +1458,29 @@ export function App() {
       )}
 
       {/* Channel Context Menu */}
+      {refreshMenu && supportsRefreshMenu && (
+        <div className="ctx-menu" role="menu" style={{ minWidth: 148 }} onContextMenu={e => e.preventDefault()}>
+          <button
+            ref={refreshButton}
+            type="button"
+            role="menuitem"
+            className="ctx-item"
+            onBlur={() => setRefreshMenu(null)}
+            onKeyDown={e => { if (e.key === 'Escape') setRefreshMenu(null); }}
+            onClick={() => {
+              setRefreshMenu(null);
+              handleSync();
+            }}
+          >
+            <RefreshCw size={14} className="ctx-ico" />
+            {t(lang, 'refreshStream')}
+          </button>
+        </div>
+      )}
+
       {ctxMenu && (() => {
         const ch = channelsDoc.channels.find((c) => c.id === ctxMenu.channelId);
-        if (!ch) return null;
+        if (ctxMenu.channelId && !ch) return null;
         return (
           <ChannelContextMenu
             lang={lang}
@@ -1421,6 +1493,11 @@ export function App() {
             onOpenInExplorer={(c) => api.openVault(c.id).catch(() => { })}
             onCopyMarkdown={handleCopyChannelMarkdown}
             onDownloadMarkdown={handleDownloadChannelMarkdown}
+            onShare={() => {
+              setDroppedPack(null);
+              setShareOpen(true);
+            }}
+            onCopyLlm={handleCopyLlmBundle}
             onShareRoom={handleShareRoom}
             onTogglePin={handleTogglePinChannel}
             onToggleUnread={handleToggleUnreadChannel}
@@ -1584,6 +1661,13 @@ export function App() {
       {/* Settings Modal */}
       <SettingsModal
         open={settingsOpen}
+        filterByDate={filterByDate}
+        onDateModeChange={filter => {
+          setStreamDay(null);
+          setFilterByDate(filter);
+          try { localStorage.setItem('atrium.streamCalendar', filter ? 'filter' : 'jump'); }
+          catch { showToast(t(lang, 'storageUnavailable')); }
+        }}
         settings={settings}
         whisper={whisper}
         vaultPath={vaultPath}

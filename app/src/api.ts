@@ -1,3 +1,4 @@
+import { writeItems, type CalendarItem } from './lib/calendar';
 import type {
   Attachment,
   AuthStatus,
@@ -144,7 +145,7 @@ export const api = {
 
   getDaily: (day: string) => req<DailyNote>(`/api/daily/${encodeURIComponent(day)}`),
   saveDaily: (day: string, payload: { focus: string; mood: string; body: string }) =>
-    req<DailyNote>(`/api/daily/${encodeURIComponent(day)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+    req<DailyNote & { stats?: StatsData }>(`/api/daily/${encodeURIComponent(day)}`, { method: 'PUT', body: JSON.stringify(payload) }),
 
   listCanvases: () => req<{ canvases: CanvasSummary[] }>('/api/canvases'),
   getCanvas: (id: string) => req<{ canvas: CanvasDoc }>(`/api/canvases/${encodeURIComponent(id)}`),
@@ -260,3 +261,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 };
+
+// Both Calendar and Home write a whole daily file. Reject a stale snapshot.
+export async function saveCalendarItems(day: DailyNote, items: CalendarItem[]) {
+  const current = await api.getDaily(day.date);
+  if (current.body !== day.body || current.focus !== day.focus || current.mood !== day.mood) return null;
+  return api.saveDaily(day.date, { ...writeItems(items), mood: day.mood });
+}

@@ -1,10 +1,11 @@
+import { starterTarget } from '../lib/starter';
 import React from 'react';
 import {
   ArrowDownUp,
+  CalendarDays,
   Check,
   CheckSquare,
   Edit3,
-  ExternalLink,
   FilePlus2,
   FileText,
   Highlighter,
@@ -32,7 +33,7 @@ import { MarkdownView } from './MarkdownView';
 import { formatDateHeading, formatTimeShort, toggleTaskLine, useTTS } from '../lib/tts';
 import { resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
 import { localeOf, t } from '../lib/i18n';
-import { HighlightList, RichLinkCard } from './RichLinkCard';
+import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from './RichLinkCard';
 import { triggerDownload } from './SharePackModal';
 
 interface StreamViewProps {
@@ -42,6 +43,9 @@ interface StreamViewProps {
   notes: Note[];
   canvases: CanvasSummary[];
   selectedDate: string | null;
+  jumpTarget: { date: string } | null;
+  onClearDate: () => void;
+  onClearTag: () => void;
   selectedTag: string | null;
   settings: Settings;
   whisper: WhisperStatus;
@@ -66,6 +70,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
   notes,
   canvases,
   selectedDate,
+  jumpTarget,
+  onClearDate,
+  onClearTag,
   selectedTag,
   settings,
   whisper,
@@ -86,6 +93,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const [hlTargetId, setHlTargetId] = React.useState<string | null>(null);
   const [hlQuote, setHlQuote] = React.useState('');
   const [hlNote, setHlNote] = React.useState('');
+  const [hlTimestamp, setHlTimestamp] = React.useState('');
+  const [hlUrl, setHlUrl] = React.useState<string | undefined>(undefined);
+  const [hlIsYoutube, setHlIsYoutube] = React.useState(false);
   const [draft, setDraft] = React.useState('');
   const [attachments, setAttachments] = React.useState<Attachment[]>([]);
   const [pendingAudioUrl, setPendingAudioUrl] = React.useState<string | null>(null);
@@ -137,15 +147,21 @@ export const StreamView: React.FC<StreamViewProps> = ({
     if (channel) setTargetChannel(channel.id);
   }, [channel?.id]);
 
-  // Filter memos
-  const filtered = React.useMemo(() => {
-    let list = memos;
-    if (channel) list = list.filter((m) => m.channel === channel.id);
-    if (selectedDate) list = list.filter((m) => m.date === selectedDate);
+  const roomEntries = React.useMemo(
+    () => channel ? memos.filter(m => m.channel === channel.id) : memos, [memos, channel]
+  );
+  const scoped = React.useMemo(() => {
+    let list = roomEntries;
+    if (selectedDate) list = list.filter(m => m.date === selectedDate);
     if (selectedTag) {
       const low = selectedTag.toLowerCase();
-      list = list.filter((m) => m.tags.some((t) => t.toLowerCase() === low || t.toLowerCase().startsWith(low + '/')));
+      list = list.filter(m => m.tags.some(tag => tag.toLowerCase() === low || tag.toLowerCase().startsWith(low + '/')));
     }
+    return list;
+  }, [roomEntries, selectedDate, selectedTag]);
+
+  const filtered = React.useMemo(() => {
+    let list = scoped;
     if (filterKind === 'pinned') list = list.filter((m) => m.pinned);
     if (filterKind === 'tasks') list = list.filter((m) => m.tasks.length > 0);
     if (filterKind === 'highlights') list = list.filter((m) => (m.highlights?.length || 0) > 0);
@@ -158,7 +174,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
         : b.created.localeCompare(a.created)
     );
     return sorted;
-  }, [memos, channel, selectedDate, selectedTag, filterKind, settings.streamOrder]);
+  }, [scoped, filterKind, settings.streamOrder]);
 
   // Group by date
   const grouped = React.useMemo(() => {
@@ -171,12 +187,29 @@ export const StreamView: React.FC<StreamViewProps> = ({
     return out;
   }, [filtered]);
 
-  // Scroll to bottom when switching channels in chat mode
-  React.useEffect(() => {
-    if (settings.streamOrder === 'chat') {
-      endRef.current?.scrollIntoView({ behavior: 'auto' });
+  const jumpRef = React.useRef<HTMLDivElement>(null);
+  const targetDate = selectedDate || jumpTarget?.date;
+  const dayCount = targetDate ? roomEntries.filter(m => m.date === targetDate).length : 0;
+  const visibleCount = targetDate ? grouped.find(g => g.date === targetDate)?.items.length ?? 0 : 0;
+  const hasTarget = visibleCount > 0;
+  const showEmptyState = grouped.length === 0 && !targetDate;
+  const hasOtherFilters = Boolean(selectedTag || filterKind !== 'all');
+  const dateLabel = targetDate && new Date(targetDate + 'T12:00:00').toLocaleDateString(
+    localeOf(lang), { day: 'numeric', month: 'long', year: 'numeric' }
+  );
+
+  React.useLayoutEffect(() => {
+    if (jumpTarget && hasTarget) {
+      jumpRef.current?.scrollIntoView({ block: 'start' });
+    } else if (!jumpTarget && settings.streamOrder === 'chat') {
+      endRef.current?.scrollIntoView({ block: 'end' });
     }
-  }, [channel?.id, settings.streamOrder]);
+  }, [channel?.id, settings.streamOrder, jumpTarget, hasTarget, selectedDate]);
+
+  const showAllEntries = () => {
+    setFilterKind('all');
+    onClearFilters();
+  };
 
   // Autocomplete candidates
   const acItems = React.useMemo(() => {
@@ -184,8 +217,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
     const q = acQuery.q.toLowerCase();
     if (acQuery.type === 'link') {
       const all = [
-        ...notes.map((n) => ({ label: n.title, value: n.title, kind: 'note' })),
-        ...canvases.map((c) => ({ label: c.title, value: c.title, kind: 'canvas' })),
+        ...notes.map((n) => ({ label: n.title, value: starterTarget(lang, n.id, n.title), kind: 'note' })),
+        ...canvases.map((c) => ({ label: c.title, value: starterTarget(lang, c.id, c.title), kind: 'canvas' })),
         ...channels.map((c) => ({ label: `#${c.name}`, value: c.id, kind: 'channel' })),
       ];
       return all.filter((x) => x.label.toLowerCase().includes(q)).slice(0, 8);
@@ -195,7 +228,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
       .filter((t) => t.toLowerCase().includes(q))
       .slice(0, 8)
       .map((t) => ({ label: `#${t}`, value: t, kind: 'tag' }));
-  }, [acQuery, notes, canvases, channels, memos]);
+  }, [acQuery, lang, notes, canvases, channels, memos]);
 
   const checkAutocomplete = (value: string, cursor: number) => {
     const before = value.slice(0, cursor);
@@ -466,8 +499,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
     [channels]
   );
 
-  const activeFilterBar = selectedDate || selectedTag;
-  const pinnedCount = memos.filter((m) => (!channel || m.channel === channel.id) && m.pinned).length;
+  const pinnedCount = scoped.filter(m => m.pinned).length;
 
   return (
     <div className="stream-wrap">
@@ -492,7 +524,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
               className={`pill-tab ${filterKind === k ? 'active' : ''}`}
               onClick={() => setFilterKind(k)}
             >
-              {k === 'all' && `${t(lang, 'all')} (${filtered.length})`}
+              {k === 'all' && `${t(lang, 'all')} (${scoped.length})`}
               {k === 'pinned' && (
                 <>
                   <Pin size={12} /> {t(lang, 'pinned')}{pinnedCount ? ` (${pinnedCount})` : ''}
@@ -523,18 +555,42 @@ export const StreamView: React.FC<StreamViewProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          {activeFilterBar && (
-            <button type="button" className="tag-chip active" onClick={onClearFilters}>
-              {selectedDate ? `${selectedDate}` : `#${selectedTag}`} ×
+          {selectedTag && (
+            <button type="button" className="tag-chip active" onClick={onClearTag}>
+              #{selectedTag} ×
             </button>
           )}
         </div>
       </div>
 
+      {(selectedDate || (jumpTarget && !hasTarget)) && (
+        <div className="stream-date-bar" role="status">
+          <CalendarDays size={15} />
+          <span>
+            {dayCount === 0
+              ? <>{t(lang, 'emptyDay')} {dateLabel} · {t(lang, 'otherDays')} · {roomEntries.length}</>
+              : !hasTarget
+                ? <>{dateLabel} · {t(lang, 'hiddenDay')}</>
+                : <>{t(lang, 'onlyDay')} {dateLabel} · {t(lang, 'tipEntries')} · {visibleCount}</>}
+          </span>
+          {hasTarget ? (
+            <button type="button" className="btn" onClick={onClearDate}>{t(lang, 'showDates')}</button>
+          ) : (
+            <button type="button" className="btn" onClick={showAllEntries}>{t(lang, 'showEntries')}</button>
+          )}
+        </div>
+      )}
+
       {/* Scrollable Timeline */}
       <div className="stream-scroll">
         <div className="stream-inner">
-          {grouped.length === 0 ? (
+          {showEmptyState && hasOtherFilters && (
+            <div className="empty-state">
+              <span>{t(lang, 'noResults')}</span>
+              <button type="button" className="btn" onClick={showAllEntries}>{t(lang, 'showEntries')}</button>
+            </div>
+          )}
+          {showEmptyState && !hasOtherFilters && (
             <div className="empty-state">
               <Sparkles size={26} style={{ opacity: 0.45 }} />
               <div style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>
@@ -542,10 +598,11 @@ export const StreamView: React.FC<StreamViewProps> = ({
               </div>
               <div style={{ fontSize: 12.5 }}>{t(lang, 'emptyDesc')}</div>
             </div>
-          ) : (
-            grouped.map((group) => (
+          )}
+          {grouped.map((group) => (
               <React.Fragment key={group.date}>
-                <div className="date-divider">
+                <div className="date-divider" data-jump={jumpTarget?.date === group.date || undefined}
+                  ref={jumpTarget?.date === group.date ? jumpRef : undefined}>
                   {formatDateHeading(group.date, localeOf(lang), t(lang, 'today'), t(lang, 'yesterday'))}
                 </div>
                 {group.items.map((memo) => {
@@ -619,9 +676,13 @@ export const StreamView: React.FC<StreamViewProps> = ({
                             title={t(lang, 'addHighlightTip')}
                             onClick={() => {
                               const sel = window.getSelection()?.toString().trim() || '';
+                              const firstUrl = memo.urls?.[0];
                               setHlTargetId(memo.id);
                               setHlQuote(sel);
                               setHlNote('');
+                              setHlTimestamp('');
+                              setHlUrl(firstUrl);
+                              setHlIsYoutube(firstUrl ? detectLinkMeta(firstUrl).provider === 'youtube' : false);
                             }}
                           >
                             <Highlighter size={13.5} />
@@ -800,41 +861,85 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                     />
                                   );
                                 }
-                                let host = u;
-                                try {
-                                  host = new URL(u).hostname;
-                                } catch {}
                                 return (
-                                  <a key={u} href={u} target="_blank" rel="noreferrer" className="url-card">
-                                    <ExternalLink size={13} style={{ flexShrink: 0 }} />
-                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                      <strong style={{ color: 'var(--text-primary)', marginRight: 6 }}>{host}</strong>
-                                      {u}
-                                    </span>
-                                  </a>
+                                  <DisabledLinkCard
+                                    key={u}
+                                    url={u}
+                                    lang={lang}
+                                    onEnablePreviews={() => {
+                                      onUpdateSettings({ richLinkPreviews: true });
+                                      onToast('Link previews & thumbnails enabled (can be turned off in Settings)');
+                                    }}
+                                    onAddNote={(linkUrl, isYt) => {
+                                      const sel = window.getSelection()?.toString().trim() || '';
+                                      setHlTargetId(memo.id);
+                                      setHlQuote(sel);
+                                      setHlNote('');
+                                      setHlTimestamp('');
+                                      setHlUrl(linkUrl);
+                                      setHlIsYoutube(isYt);
+                                    }}
+                                  />
                                 );
                               })}
                             </div>
                           )}
 
                           {hlTargetId === memo.id && (
-                            <div className="hl-editor" style={{ marginTop: 8 }}>
-                              <textarea
-                                autoFocus
-                                rows={2}
-                                className="field-textarea"
-                                placeholder={t(lang, 'highlightQuotePh')}
-                                value={hlQuote}
-                                onChange={(e) => setHlQuote(e.target.value)}
-                              />
-                              <div className="hl-editor-row">
-                                <input
-                                  className="field-input"
-                                  style={{ flex: 1, fontSize: 12.5 }}
-                                  placeholder={t(lang, 'whyResonatedPh')}
+                            <div className="hl-editor" style={{ marginTop: 8, borderRadius: 10, border: '1px solid rgba(229, 169, 76, 0.35)' }}>
+                              <div className="hl-field">
+                                <label className="hl-field-lbl">Quote / sentence (optional)</label>
+                                <textarea
+                                  autoFocus
+                                  rows={2}
+                                  className="field-textarea"
+                                  placeholder={t(lang, 'highlightQuotePh')}
+                                  value={hlQuote}
+                                  onChange={(e) => setHlQuote(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') setHlTargetId(null);
+                                  }}
+                                />
+                              </div>
+                              <div className="hl-field">
+                                <label className="hl-field-lbl">Your note / thoughts</label>
+                                <textarea
+                                  rows={3}
+                                  className="field-textarea"
+                                  placeholder={t(lang, 'highlightNotePh')}
                                   value={hlNote}
                                   onChange={(e) => setHlNote(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') setHlTargetId(null);
+                                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && (hlQuote.trim() || hlNote.trim())) {
+                                      const hl = {
+                                        id: `hl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                                        quote: hlQuote.trim(),
+                                        note: hlNote.trim() || undefined,
+                                        timestamp: hlTimestamp.trim() || undefined,
+                                        url: hlUrl,
+                                      };
+                                      onUpdateMemo(memo.id, { highlights: [...(memo.highlights || []), hl] });
+                                      setHlTargetId(null);
+                                      onToast(t(lang, 'highlightSaved'));
+                                    }
+                                  }}
                                 />
+                              </div>
+                              <div className="hl-editor-row">
+                                {hlIsYoutube && (
+                                  <input
+                                    className="field-input"
+                                    style={{ width: 96, fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                                    placeholder="04:12"
+                                    title={t(lang, 'tipTime')}
+                                    value={hlTimestamp}
+                                    onChange={(e) => setHlTimestamp(e.target.value)}
+                                  />
+                                )}
+                                <span style={{ flex: 1, fontSize: 11, color: 'var(--text-muted)' }}>
+                                  Enter = new line · Ctrl+Enter = save
+                                </span>
                                 <button type="button" className="btn btn-ghost" style={{ height: 30 }} onClick={() => setHlTargetId(null)}>
                                   {t(lang, 'cancel')}
                                 </button>
@@ -842,12 +947,14 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                   type="button"
                                   className="btn btn-primary"
                                   style={{ height: 30 }}
-                                  disabled={!hlQuote.trim()}
+                                  disabled={!hlQuote.trim() && !hlNote.trim()}
                                   onClick={() => {
                                     const hl = {
-                                      id: `hl_${Date.now()}`,
+                                      id: `hl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                                       quote: hlQuote.trim(),
                                       note: hlNote.trim() || undefined,
+                                      timestamp: hlTimestamp.trim() || undefined,
+                                      url: hlUrl,
                                     };
                                     onUpdateMemo(memo.id, { highlights: [...(memo.highlights || []), hl] });
                                     setHlTargetId(null);
@@ -863,6 +970,11 @@ export const StreamView: React.FC<StreamViewProps> = ({
                           <HighlightList
                             highlights={memo.highlights || []}
                             lang={lang}
+                            onUpdate={(updated) => {
+                              const next = (memo.highlights || []).map((h) => (h.id === updated.id ? updated : h));
+                              onUpdateMemo(memo.id, { highlights: next });
+                              onToast(t(lang, 'highlightSaved'));
+                            }}
                             onDelete={(hlId) => {
                               const next = (memo.highlights || []).filter((h) => h.id !== hlId);
                               onUpdateMemo(memo.id, { highlights: next });
@@ -874,8 +986,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                   );
                 })}
               </React.Fragment>
-            ))
-          )}
+          ))}
           <div ref={endRef} />
         </div>
       </div>
@@ -987,7 +1098,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
               <button
                 type="button"
                 className={`comp-btn ${recording ? 'recording' : ''} ${transcribing ? 'busy' : ''}`}
-                title={`Active voice mode: ${voiceEngineBadge(activeVoiceEngine, whisper)} (change in Settings)`}
+                title={`${t(lang, 'voiceEngine')} · ${voiceEngineBadge(activeVoiceEngine, whisper, lang)} (${t(lang, 'tipSettings')})`}
                 onClick={toggleRecording}
                 disabled={transcribing}
               >
@@ -1009,7 +1120,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
               <button
                 type="button"
                 className="lang-chip"
-                title="Whisper dictation language (click to cycle Auto EN/BG -> EN -> BG)"
+                title={t(lang, 'tipDictation')}
                 onClick={cycleLang}
               >
                 <Languages size={11} style={{ marginRight: 3, verticalAlign: -1 }} />
@@ -1028,7 +1139,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
               <button
                 type="button"
                 className="comp-btn"
-                title="Attach image or file"
+                title={t(lang, 'tipAttach')}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <ImagePlus size={14} />
@@ -1037,7 +1148,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
               <button
                 type="button"
                 className="comp-btn"
-                title="Insert checklist item"
+                title={t(lang, 'tipChecklist')}
                 onClick={() => {
                   setDraft((p) => (p ? `${p}\n- [ ] ` : '- [ ] '));
                   textareaRef.current?.focus();

@@ -8,6 +8,8 @@ import { t, UI_LANGUAGES } from '../lib/i18n';
 
 interface SettingsModalProps {
   open: boolean;
+  filterByDate: boolean;
+  onDateModeChange: (filter: boolean) => void;
   settings: Settings;
   whisper: WhisperStatus;
   vaultPath: string;
@@ -42,6 +44,8 @@ function loadOpenSections(): Record<SectionKey, boolean> {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  filterByDate,
+  onDateModeChange,
   settings,
   whisper,
   vaultPath,
@@ -130,8 +134,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const lang: UILanguage = settings.uiLanguage || 'en';
   const hw = whisper.hardware;
   const resolved = resolveVoiceEngine(settings, whisper);
-  const badge = voiceEngineBadge(resolved, whisper);
-  const autoBadge = voiceEngineBadge(resolveVoiceEngine({ ...settings, voiceEngine: 'auto' }, whisper), whisper);
+  const badge = voiceEngineBadge(resolved, whisper, lang);
+  const autoBadge = voiceEngineBadge(resolveVoiceEngine({ ...settings, voiceEngine: 'auto' }, whisper), whisper, lang);
   const hasBrowser = browserSpeechSupported();
   const isCpuLarge = !whisper.cuda && (settings.whisperModel || '').includes('large');
 
@@ -232,6 +236,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </select>
             </div>
           </div>
+
+          <section className="stream-calendar-setting">
+            <label htmlFor="stream-calendar-mode">{t(lang, 'streamCalendar')} · {t(lang, 'deviceOnly')}</label>
+            <select id="stream-calendar-mode" className="field-select"
+              aria-describedby="stream-calendar-help" value={filterByDate ? 'filter' : 'jump'}
+              onChange={e => onDateModeChange(e.target.value === 'filter')}>
+              <option value="jump">{t(lang, 'jumpDay')}</option>
+              <option value="filter">{t(lang, 'filterDay')}</option>
+            </select>
+            <span id="stream-calendar-help">{t(lang, filterByDate ? 'filterHelp' : 'jumpHelp')}</span>
+          </section>
 
           {/* Adaptive Hardware Tier Card */}
           {hw && (

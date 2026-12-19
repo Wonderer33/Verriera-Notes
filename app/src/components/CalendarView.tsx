@@ -1,7 +1,10 @@
+import { starterDaily, starterFocus } from '../lib/starter';
+import { appConfirm } from './AppDialog';
+import { emptyItem, readItems, timeLabel, type CalendarItem } from '../lib/calendar';
 import React from 'react';
-import { CalendarDays, CheckSquare, ChevronLeft, ChevronRight, Eraser, Mic, Network, Save, Share2, Trash2, X } from 'lucide-react';
-import type { Channel, DailyNote, DayHeat, Memo, UILanguage } from '../types';
-import { api } from '../api';
+import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, Network, Save, Share2, Trash2, X } from 'lucide-react';
+import type { Channel, DailyNote, DayHeat, Memo, StatsData, UILanguage } from '../types';
+import { api, saveCalendarItems } from '../api';
 import { formatDateHeading, formatTimeShort, toIsoDate, toggleTaskLine } from '../lib/tts';
 import { MarkdownView } from './MarkdownView';
 import { useColumnResize } from '../lib/useColumnResize';
@@ -14,9 +17,11 @@ interface CalendarViewProps {
   memos: Memo[];
   channels: Channel[];
   selectedDate: string;
+  initialKind?: CalendarItem['kind'];
   onSelectDate: (date: string) => void;
   onOpenChannel: (slug: string) => void;
   onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
+  onStatsChange?: (stats: StatsData) => void;
   onClearDates: (dates: string[], includeEntries: boolean) => Promise<{ clearedEntries: number }>;
   onWikilink: (target: string) => void;
   onTag: (tag: string) => void;
@@ -29,9 +34,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   memos,
   channels,
   selectedDate,
+  initialKind,
   onSelectDate,
   onOpenChannel,
   onUpdateMemo,
+  onStatsChange,
   onClearDates,
   onWikilink,
   onTag,
@@ -42,17 +49,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     return Number.isNaN(d.getTime()) ? new Date() : new Date(d.getFullYear(), d.getMonth(), 1);
   });
   const [daily, setDaily] = React.useState<DailyNote | null>(null);
-  const [focus, setFocus] = React.useState('');
-  const [body, setBody] = React.useState('');
+  const [draft, setDraft] = React.useState(emptyItem);
+  const [editing, setEditing] = React.useState<number | null>(null);
+  const [allDay, setAllDay] = React.useState(true);
+  const pendingKind = React.useRef(initialKind);
+  const titleRef = React.useRef<HTMLInputElement>(null);
+  const resetDraft = () => {
+    setAllDay(true);
+    setDraft(emptyItem);
+    setEditing(null);
+  };
   const [includeEntries, setIncludeEntries] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [clearModal, setClearModal] = React.useState<'day' | 'week' | null>(null);
   const [clearing, setClearing] = React.useState(false);
+  const layoutRef = React.useRef<HTMLDivElement>(null);
+  const [layoutWidth, setLayoutWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const layout = layoutRef.current!;
+    const measure = () => setLayoutWidth(layout.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(layout);
+    return () => observer.disconnect();
+  }, []);
+  const maxNotesWidth = Math.max(280, Math.min(layoutWidth - 321, Math.round(window.innerWidth * 0.58)));
   const calResize = useColumnResize({
     storageKey: 'atrium.calRightWidth',
-    defaultSize: 400,
+    defaultSize: Math.max(280, Math.round(layoutWidth * 0.423)),
     min: 280,
-    max: () => Math.max(420, Math.round(window.innerWidth * 0.58)),
+    max: maxNotesWidth,
     direction: 'right',
   });
 
@@ -72,25 +98,65 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       .then((d) => {
         if (!current) return;
         setDaily(d);
-        setFocus(d.focus);
-        setBody(d.body);
+        resetDraft();
+        if (pendingKind.current) {
+          setDraft({ ...emptyItem, kind: pendingKind.current });
+          pendingKind.current = undefined;
+          requestAnimationFrame(() => titleRef.current?.focus());
+        }
       })
       .catch((err) => { if (current) onToast(err.message); });
     return () => { current = false; };
   }, [selectedDate]);
 
-  const handleSaveDaily = async () => {
+  const items = React.useMemo(() => ready ? readItems(daily) : [], [daily, ready]);
+  const displayItems = React.useMemo(() => items.map(item => item.kind === 'note'
+    ? { ...item, ...starterDaily(lang, selectedDate, item.title, item.body) } : item), [items, selectedDate, lang]);
+  const original = editing === null ? emptyItem : displayItems[editing];
+  const dirty = Object.keys(emptyItem).some(key => {
+    const field = key as keyof CalendarItem;
+    return draft[field] !== original?.[field];
+  });
+  const canDiscard = async () => !dirty || appConfirm({
+    title: t(lang, 'calDiscard'), message: selectedDate, cancelText: t(lang, 'cancel'),
+  });
+  const selectDay = async (date: string) => {
+    if (date !== selectedDate && !saving && await canDiscard()) onSelectDate(date);
+  };
+  const invalidTime = Boolean(draft.start && draft.end && draft.end <= draft.start);
+  const canSave = ready && !saving && !invalidTime && (allDay || draft.start !== '') &&
+    Boolean(draft.title.trim() || (draft.kind === 'note' && draft.body.trim()));
+
+  const persist = async (next: CalendarItem[], reset = true) => {
     if (!ready || saving) return;
     setSaving(true);
     try {
-      const saved = await api.saveDaily(selectedDate, { focus, mood: daily?.mood || 'focused', body });
-      setDaily((prev) => prev?.date === saved.date ? saved : prev);
-      onToast(`Saved daily note ${selectedDate}`);
+      const saved = await saveCalendarItems(daily, next);
+      if (!saved) {
+        onToast(t(lang, 'calChanged'));
+        return;
+      }
+      const { stats, ...data } = saved;
+      setDaily(prev => prev?.date === data.date ? data : prev);
+      if (reset) resetDraft();
+      if (stats) onStatsChange?.(stats);
     } catch (err: any) {
       onToast(err.message);
     } finally {
       setSaving(false);
     }
+  };
+
+  const submit = () => {
+    if (!canSave) return;
+    const item = { ...draft, title: draft.title.trim(), body: draft.body.trimEnd() };
+    if (editing !== null) {
+      if (item.title === original.title) item.title = items[editing].title;
+      if (item.body === original.body) item.body = items[editing].body;
+    }
+    const next = [...items];
+    next[editing ?? items.length] = item;
+    persist(next);
   };
 
   const dayMemos = React.useMemo(
@@ -124,8 +190,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     try {
       const res = await onClearDates(dates, includeEntries);
       if (dates.includes(selectedDate)) {
-        setFocus('');
-        setBody('');
+        resetDraft();
         setDaily((prev) => (prev ? { ...prev, focus: '', body: '' } : prev));
       }
       const label = clearModal === 'day' ? selectedDate : `${weekDates[0]} – ${weekDates[6]}`;
@@ -161,10 +226,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
 
   return (
-    <div className="cal-layout">
+    <div ref={layoutRef} className="cal-layout">
       {/* Left: Month Calendar Grid */}
       <div className="cal-left">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <CalendarDays size={18} style={{ color: 'var(--accent)' }} />
             <h2 style={{ margin: 0, fontSize: 18, letterSpacing: '-0.02em' }}>{monthLabel}</h2>
@@ -175,7 +240,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               className="btn"
               style={{ height: 28, fontSize: 12 }}
               title={t(lang, 'clearSchedule')}
-              onClick={() => setClearModal('day')}
+              disabled={saving} onClick={async () => { if (await canDiscard()) setClearModal('day'); }}
             >
               <Eraser size={13} /> {t(lang, 'clearDay')}
             </button>
@@ -184,14 +249,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               className="btn"
               style={{ height: 28, fontSize: 12 }}
               title={t(lang, 'clearWeekHint')}
-              onClick={() => setClearModal('week')}
+              disabled={saving} onClick={async () => { if (await canDiscard()) setClearModal('week'); }}
             >
               <Eraser size={13} /> {t(lang, 'clearWeek')}
             </button>
             <button type="button" className="btn" style={{ height: 28 }} onClick={() => {
               const now = new Date();
               setCursor(new Date(now.getFullYear(), now.getMonth(), 1));
-              onSelectDate(toIsoDate(now));
+              selectDay(toIsoDate(now));
             }}>
               {t(lang, 'today')}
             </button>
@@ -204,7 +269,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 6, marginTop: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6, marginTop: 14 }}>
           {dow.map((d) => (
             <div key={d} style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', fontWeight: 600 }}>
               {d}
@@ -217,6 +282,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             if (day === null) return <div key={`e_${i}`} />;
             const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
             const heat = heatmap[iso];
+            const preview = starterFocus(lang, heat?.dailyFocus || '');
             const isToday = iso === today;
             const isSel = iso === selectedDate;
             return (
@@ -224,7 +290,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 key={iso}
                 type="button"
                 className={`cal-day-card ${isToday ? 'today' : ''} ${isSel ? 'selected' : ''}`}
-                onClick={() => onSelectDate(iso)}
+                aria-label={iso} aria-pressed={isSel} onClick={() => selectDay(iso)}
               >
                 <div style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: isToday ? 700 : 500, color: isToday ? 'var(--accent)' : 'var(--text-primary)' }}>
@@ -236,8 +302,28 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     </span>
                   ) : null}
                 </div>
-                {heat && (
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 'auto' }}>
+                {heat?.hasDaily && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: 10.2,
+                      color: 'var(--accent)',
+                      marginTop: 2,
+                      maxWidth: '100%',
+                      overflow: 'hidden',
+                    }}
+                    title={preview || t(lang, 'dailyNote')}
+                  >
+                    <FileText size={10} style={{ flexShrink: 0 }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {preview || t(lang, 'dailyNote')}
+                    </span>
+                  </div>
+                )}
+                {heat && (heat.voice > 0 || heat.sketch > 0 || heat.tasks > 0) && (
+                  <div style={{ display: 'flex', gap: 4, marginTop: 'auto' }}>
                     {heat.voice > 0 && <span className="memo-badge voice" style={{ fontSize: 9.5 }}><Mic size={9} />{heat.voice}</span>}
                     {heat.sketch > 0 && <span className="memo-badge sketch" style={{ fontSize: 9.5 }}><Network size={9} />{heat.sketch}</span>}
                     {heat.tasks > 0 && <span className="memo-badge pin" style={{ fontSize: 9.5 }}><CheckSquare size={9} />{heat.tasks}</span>}
@@ -283,7 +369,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     style={{ border: 0, cursor: 'pointer', color: chMap[t.memo.channel]?.color }}
                     onClick={() => onOpenChannel(t.memo.channel)}
                   >
-                    #{t.memo.channel}
+                    #{chMap[t.memo.channel]?.name || t.memo.channel}
                   </button>
                 </div>
               ))}
@@ -295,13 +381,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       {/* Draggable Split Handle */}
       <div
         className={`split-handle ${calResize.dragging ? 'dragging' : ''}`}
-        title="Drag to resize Daily Note panel (double-click to reset)"
+        title={t(lang, 'tipResize')}
         onPointerDown={calResize.onPointerDown}
         onDoubleClick={calResize.reset}
       />
 
       {/* Right: Selected Day Journal & Memos */}
-      <div className="cal-right" style={{ width: calResize.size }}>
+      <div className="cal-right" style={{ width: Math.min(calResize.size, maxNotesWidth) }}>
         <div>
           <div style={{ fontSize: 11, color: 'var(--accent)', fontFamily: 'var(--font-mono)', marginBottom: 2 }}>
             {t(lang, 'dailyNote')} · vault/daily/{selectedDate}.md
@@ -311,37 +397,106 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </h3>
         </div>
 
-        <label className="field-label">
-          {t(lang, 'mainFocus')}
-          <input
-            className="field-input"
-            placeholder={t(lang, 'focusPh')}
-            disabled={!ready} value={ready ? focus : ''}
-            onChange={(e) => setFocus(e.target.value)}
-          />
-        </label>
+        <form className="cal-editor" onSubmit={e => { e.preventDefault(); submit(); }}
+          onKeyDown={e => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+              e.preventDefault();
+              submit();
+            }
+          }}>
+          <fieldset disabled={!ready || saving}>
+            <div className="cal-row">
+              {editing !== null && <strong>{t(lang, 'edit')}</strong>}
+              {(['note', 'task', 'event'] as const).map(kind => (
+                <button key={kind} type="button" aria-pressed={draft.kind === kind}
+                  className={`pill-tab ${draft.kind === kind ? 'active' : ''}`}
+                  onClick={() => {
+                    if (kind === 'note') setAllDay(true);
+                    setDraft({ ...draft, kind,
+                      start: kind === 'note' ? '' : draft.start,
+                      end: kind === 'note' ? '' : draft.end,
+                      done: kind === 'task' && draft.done,
+                    });
+                  }}>{t(lang, kind)}</button>
+              ))}
+            </div>
+            <input ref={titleRef} className="field-input" aria-label={t(lang, 'calTitle')}
+              placeholder={t(lang, 'calTitle')} value={draft.title}
+              onChange={e => setDraft({ ...draft, title: e.target.value })} />
+            {draft.kind !== 'note' && (
+              <>
+                <label className="cal-row">
+                  <input type="checkbox" checked={allDay}
+                    onChange={e => {
+                      setAllDay(e.target.checked);
+                      setDraft({ ...draft, start: e.target.checked ? '' : '09:00', end: '' });
+                    }} />
+                  {t(lang, 'calAllDay')}
+                </label>
+                {!allDay && (
+                  <div className="cal-row">
+                    <label className="field-label">{t(lang, 'calStart')}
+                      <input type="time" className="field-input" value={draft.start}
+                        onChange={e => setDraft({ ...draft, start: e.target.value })} />
+                    </label>
+                    <label className="field-label">{t(lang, 'calEnd')}
+                      <input type="time" className="field-input" value={draft.end}
+                        onChange={e => setDraft({ ...draft, end: e.target.value })} />
+                    </label>
+                  </div>
+                )}
+                {invalidTime && <span role="alert">{t(lang, 'calInvalid')}</span>}
+              </>
+            )}
+            <textarea className="field-textarea" rows={3} aria-label={t(lang, 'calDetails')}
+              placeholder={t(lang, 'calDetails') + ' · Markdown / [[links]]'} value={draft.body}
+              onChange={e => setDraft({ ...draft, body: e.target.value })} />
+            <div className="cal-row" style={{ justifyContent: 'flex-end' }}>
+              {(editing !== null || dirty) && (
+                <button type="button" className="btn btn-ghost" onClick={resetDraft}>{t(lang, 'cancel')}</button>
+              )}
+              <button type="submit" className="btn btn-primary" disabled={!canSave}>
+                {editing === null ? <Plus size={14} /> : <Save size={14} />}
+                {saving ? t(lang, 'saving') : editing === null ? t(lang, 'calAdd') : t(lang, 'save')}
+              </button>
+            </div>
+          </fieldset>
+        </form>
 
-        <label className="field-label">
-          {t(lang, 'reflection')}
-          <textarea
-            className="field-textarea"
-            rows={7}
-            placeholder={t(lang, 'reflectionPh')}
-            disabled={!ready} value={ready ? body : ''}
-            onChange={(e) => setBody(e.target.value)}
-          />
-        </label>
+        {displayItems.map((item, index) => (
+          <article className="memo-card cal-item" key={index}>
+            <div className="cal-row">
+              {item.kind === 'task' && (
+                <input type="checkbox" checked={item.done} aria-label={item.title}
+                  disabled={saving || editing === index}
+                  onChange={() => persist(items.map((x, i) => i === index ? { ...x, done: !x.done } : x), false)} />
+              )}
+              <span style={{ flex: 1, color: 'var(--accent)' }}>
+                {t(lang, item.kind)} {item.kind !== 'note' && (timeLabel(item) || t(lang, 'calAllDay'))}
+              </span>
+              <button className="icon-btn" title={t(lang, 'edit')} disabled={saving}
+                onClick={async () => {
+                  if (!await canDiscard()) return;
+                  setAllDay(!item.start);
+                  setDraft(item);
+                  setEditing(index);
+                  titleRef.current?.focus();
+                }}><Pencil size={14} /></button>
+              <button className="icon-btn" title={t(lang, 'delete')} disabled={saving || editing !== null}
+                onClick={async () => {
+                  if (await appConfirm({ title: t(lang, 'delete'), message: item.title || item.body.slice(0, 120),
+                    danger: true, confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel') })) {
+                    persist(items.filter((_, i) => i !== index), false);
+                  }
+                }}><Trash2 size={14} /></button>
+            </div>
+            {item.title && <strong style={{ textDecoration: item.done ? 'line-through' : undefined }}>{item.title}</strong>}
+            {item.body && <MarkdownView text={item.body} onWikilink={onWikilink} onTag={onTag} onChannel={onOpenChannel} />}
+          </article>
+        ))}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            style={{ marginRight: 'auto', color: 'var(--text-secondary)' }}
-            onClick={() => setClearModal('day')}
-          >
-            <Eraser size={13} /> {t(lang, 'clearDay')}
-          </button>
-          <label style={{ fontSize: 12, width: '100%' }}>
+        <div className="cal-row">
+          <label style={{ flex: 1, minWidth: 140 }}>
             <input type="checkbox" checked={includeEntries} onChange={(e) => setIncludeEntries(e.target.checked)} />
             {t(lang, 'shareDayEntries')}
           </label>
@@ -365,9 +520,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           >
             <Share2 size={13} /> {t(lang, 'shareBtn')}
           </button>
-          <button type="button" className="btn btn-primary" onClick={handleSaveDaily} disabled={!ready || saving}>
-            <Save size={13} /> {saving ? t(lang, 'saving') : t(lang, 'saveDaily')}
-          </button>
         </div>
 
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
@@ -387,7 +539,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       style={{ border: 0, cursor: 'pointer', color: chMap[m.channel]?.color }}
                       onClick={() => onOpenChannel(m.channel)}
                     >
-                      #{m.channel}
+                      #{chMap[m.channel]?.name || m.channel}
                     </button>
                     <span className="memo-time">{formatTimeShort(m.created)}</span>
                   </div>
@@ -442,10 +594,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   {t(lang, 'cancel')}
                 </button>
                 <button type="button" className="btn" disabled={clearing} onClick={() => handleConfirmClear(false)}>
-                  {t(lang, 'clearDailyOnly')}
+                  {t(lang, 'calClear')}
                 </button>
                 <button type="button" className="btn btn-danger" disabled={clearing} onClick={() => handleConfirmClear(true)}>
-                  <Trash2 size={13} /> {t(lang, 'clearDailyAndEntries')}
+                  <Trash2 size={13} /> {t(lang, 'calClearAll')}
                 </button>
               </div>
             </div>

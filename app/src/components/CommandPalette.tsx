@@ -1,3 +1,4 @@
+import { starterMemo } from '../lib/starter';
 import React from 'react';
 import {
   CalendarDays,
@@ -116,14 +117,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     const mItems = memoHits.map((m) => ({
       key: `memo_${m.id}`,
-      label: m.body.replace(/\s+/g, ' ').slice(0, 68),
-      hint: `#${m.channel}`,
+      label: starterMemo(lang, m).body.replace(/\s+/g, ' ').slice(0, 68),
+      hint: `#${channels.find(c => c.id === m.channel)?.name || m.channel}`,
       icon: 'memo',
       run: () => onOpenChannel(m.channel),
     }));
 
     return [...chItems, ...noteItems, ...cvItems, ...mItems, ...actions];
-  }, [q, channels, notes, canvases, memoHits, onTogglePen, onOpenCalendar, onCopyLlmBundle, onOpenChannel, onOpenNote, onOpenCanvas]);
+  }, [q, lang, channels, notes, canvases, memoHits, onTogglePen, onOpenCalendar, onCopyLlmBundle, onOpenChannel, onOpenNote, onOpenCanvas]);
 
   if (!open) return null;
 

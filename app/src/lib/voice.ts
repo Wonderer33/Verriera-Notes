@@ -1,4 +1,5 @@
-import type { Settings, VoiceEngine, WhisperStatus } from '../types';
+import { t } from './i18n';
+import type { UILanguage, Settings, VoiceEngine, WhisperStatus } from '../types';
 
 export type ResolvedVoiceEngine = Exclude<VoiceEngine, 'auto'>;
 
@@ -20,11 +21,11 @@ export function resolveVoiceEngine(settings: Settings, whisper: WhisperStatus): 
   return hasLocal ? 'local' : 'record';
 }
 
-export function voiceEngineBadge(engine: ResolvedVoiceEngine, whisper: WhisperStatus): string {
+export function voiceEngineBadge(engine: ResolvedVoiceEngine, whisper: WhisperStatus, lang: UILanguage): string {
   if (engine === 'local') return whisper.cuda ? 'Whisper GPU' : 'Whisper CPU';
-  if (engine === 'cloud') return `Cloud (${whisper.cloud?.provider || 'API'})`;
-  if (engine === 'browser') return 'Live Voice';
-  return 'Voice Clip';
+  if (engine === 'cloud') return `${t(lang, 'voiceCloudLabel')} (${whisper.cloud?.provider || 'API'})`;
+  if (engine === 'browser') return t(lang, 'voiceLiveLabel');
+  return t(lang, 'voiceRecordLabel');
 }
 
 export interface BrowserDictationController {

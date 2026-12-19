@@ -1,5 +1,6 @@
 /* Verriera Notes — Calm, tactile, obsidian-dark daily knowledge studio */
 :root {
+  color-scheme: dark;
   --bg-app: #0c0e13;
   --bg-rail: #11141c;
   --bg-surface: #161a24;
@@ -75,12 +76,44 @@ body,
   background: rgba(255, 255, 255, 0.16);
 }
 
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 button,
 input,
 textarea,
 select {
   font-family: inherit;
   color: inherit;
+}
+
+select {
+  color-scheme: dark;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+select option,
+select optgroup {
+  background-color: #161a24;
+  color: var(--text-primary);
+}
+
+select option:checked,
+select option:hover {
+  background-color: #252c3e;
+  color: var(--text-primary);
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--text-primary);
+  -webkit-box-shadow: 0 0 0 1000px #0d1017 inset;
+  caret-color: var(--text-primary);
 }
 
 button {
@@ -501,6 +534,27 @@ body.col-resizing * {
 .ctx-submenu.left::before {
   left: auto;
   right: -8px;
+}
+
+@media (max-height: 450px), (max-width: 460px) {
+  .ctx-menu {
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
+
+  .ctx-menu > * {
+    flex-shrink: 0;
+  }
+
+  .ctx-menu .ctx-submenu {
+    position: static;
+    margin-top: 0 !important;
+    box-shadow: none;
+  }
+
+  .ctx-menu .ctx-submenu::before {
+    display: none;
+  }
 }
 
 .ctx-item {
@@ -1251,18 +1305,43 @@ body.col-resizing * {
 }
 
 .hl-editor {
-  padding: 10px;
+  padding: 12px;
   border-top: 1px solid var(--border);
   background: rgba(229, 169, 76, 0.05);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 9px;
+}
+
+.hl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hl-field-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
 }
 
 .hl-editor-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+.disabled-link-card {
+  background: rgba(16, 19, 27, 0.72);
+}
+
+.hl-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .hl-list {
@@ -1321,12 +1400,13 @@ body.col-resizing * {
 }
 
 .hl-del {
-  opacity: 0;
+  opacity: 0.4;
   width: 22px;
   height: 22px;
 }
 
-.hl-item:hover .hl-del {
+.hl-item:hover .hl-del,
+.hl-del:focus {
   opacity: 1;
 }
 
@@ -1556,6 +1636,19 @@ body.col-resizing * {
   font-family: var(--font-mono);
 }
 
+select.lang-chip {
+  background-color: #161a24;
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  cursor: pointer;
+}
+
+select.lang-chip:hover,
+select.lang-chip:focus {
+  border-color: var(--border-accent);
+  outline: none;
+}
+
 /* Autocomplete popup */
 .ac-popover {
   position: absolute;
@@ -1625,6 +1718,82 @@ body.col-resizing * {
   place-items: center;
   transition: all 0.12s;
   padding: 0;
+}
+
+.heat-cell[data-has-entries] {
+  position: relative;
+}
+
+.heat-cell[data-has-entries]::after,
+.stream-day-key span:first-child::before {
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.heat-cell[data-has-entries]::after {
+  position: absolute;
+  bottom: 8%;
+}
+
+.stream-day-key {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.stream-day-key span:first-child::before {
+  margin: 0 6px 2px 0;
+}
+
+.stream-day-key span:last-child,
+.date-divider[data-jump] {
+  color: var(--accent);
+}
+
+.date-divider[data-jump] {
+  scroll-margin-top: 12px;
+  font-weight: 650;
+}
+
+.stream-date-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 24px;
+  font-size: 13px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+}
+
+.stream-date-bar span {
+  flex: 1 1 190px;
+}
+
+.stream-date-bar .btn {
+  height: 28px;
+  font-size: 12px;
+}
+
+.stream-calendar-setting {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.stream-calendar-setting span {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
 }
 
 .heat-cell:hover {
@@ -1713,12 +1882,55 @@ body.col-resizing * {
 
 .cal-month-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
   margin-top: 12px;
 }
 
+.cal-editor fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.cal-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.cal-row .field-label {
+  min-width: 0;
+  flex: 1 1 108px;
+  color-scheme: dark;
+}
+
+.cal-editor [role="alert"] {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.cal-right > * {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+
+.cal-right .cal-item {
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  font-size: 13px;
+}
+
 .cal-day-card {
+  min-width: 0;
+  overflow: hidden;
   min-height: 86px;
   padding: 7px 8px;
   border-radius: 10px;
@@ -2311,6 +2523,63 @@ body.col-resizing * {
   text-transform: uppercase;
   color: var(--text-muted);
   margin-bottom: 12px;
+}
+
+.hm-schedule:last-child {
+  grid-column: 1 / -1;
+}
+
+.hm-schedule-header,
+.hm-schedule-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hm-schedule-header {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.hm-schedule .hm-card-label {
+  gap: 8px;
+  margin: 0;
+}
+
+.hm-schedule svg,
+.hm-schedule-time {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.hm-schedule .btn {
+  height: 28px;
+  font-size: 12px;
+}
+
+.hm-schedule .hm-row {
+  align-items: baseline;
+}
+
+.hm-schedule-time {
+  flex: 0 0 92px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.hm-schedule .hm-row button {
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: inherit;
+  background: transparent;
+  border: none;
+}
+
+.hm-schedule .hm-row button:hover {
+  color: var(--accent);
 }
 
 .hm-meta-num {

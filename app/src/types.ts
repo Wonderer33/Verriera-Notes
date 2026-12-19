@@ -211,6 +211,8 @@ export interface DayHeat {
   voice: number;
   sketch: number;
   tasks: number;
+  hasDaily?: boolean;
+  dailyFocus?: string;
 }
 
 export interface StatsData {
@@ -291,6 +293,7 @@ export type HomeWidgetId =
   | 'clock'
   | 'stats'
   | 'quickLaunch'
+  | 'schedule'
   | 'tasks'
   | 'routine'
   | 'calendar'

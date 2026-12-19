@@ -24,7 +24,9 @@ import { t } from '../lib/i18n';
 
 interface ChannelContextMenuProps {
   lang: UILanguage;
-  channel: Channel;
+  channel?: Channel;
+  onShare: () => void;
+  onCopyLlm: () => void;
   categories: Category[];
   x: number;
   y: number;
@@ -55,6 +57,8 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
   onOpenInExplorer,
   onCopyMarkdown,
   onDownloadMarkdown,
+  onShare,
+  onCopyLlm,
   onShareRoom,
   onTogglePin,
   onToggleUnread,
@@ -68,10 +72,25 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
   const [sub, setSub] = React.useState<'open' | 'move' | 'more' | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
 
-  // Clamp menu within viewport
-  const left = Math.min(x, window.innerWidth - 236);
-  const top = Math.min(y, window.innerHeight - 360);
-  const flipSubLeft = left + 224 + 190 > window.innerWidth;
+  const [flipSubLeft, setFlipSubLeft] = React.useState(false);
+  React.useLayoutEffect(() => {
+    const menu = menuRef.current!;
+    const place = () => {
+      const left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8));
+      menu.style.left = left + 'px';
+      menu.style.top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+      setFlipSubLeft(left + menu.offsetWidth + 200 > window.innerWidth);
+      const child = menu.querySelector<HTMLElement>('.ctx-submenu');
+      if (child) {
+        child.style.marginTop = '0';
+        const overflow = child.getBoundingClientRect().bottom + 8 - window.innerHeight;
+        if (overflow > 0) child.style.marginTop = -overflow + 'px';
+      }
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [x, y, lang, channel, sub]);
 
   React.useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -82,6 +101,7 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
         onClose();
         return;
       }
+      if (!channel || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'p') { onTogglePin(channel); onClose(); }
       else if (k === 'u') { onToggleUnread(channel); onClose(); }
@@ -102,139 +122,149 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
     <div
       ref={menuRef}
       className="ctx-menu"
-      style={{ left: Math.max(8, left), top: Math.max(8, top) }}
       role="menu"
     >
-      {/* Open in > */}
-      <div
-        className="ctx-row-wrap"
-        onMouseEnter={() => setSub('open')}
-        onMouseLeave={() => setSub((s) => (s === 'open' ? null : s))}
-      >
-        <button type="button" className={`ctx-item ${sub === 'open' ? 'hover' : ''}`}>
-          <ExternalLink size={14} className="ctx-ico" />
-          <span>{t(lang, 'openIn')}</span>
-          <ChevronRight size={13} className="ctx-right" />
-        </button>
-        {sub === 'open' && (
-          <div className={`ctx-submenu ${flipSubLeft ? 'left' : ''}`}>
-            <button type="button" className="ctx-item" onClick={() => { onOpenNewWindow(channel); onClose(); }}>
-              <ExternalLink size={13} className="ctx-ico" />
-              <span>{t(lang, 'newWindow')}</span>
-              <span className="ctx-key">1</span>
-            </button>
-            <button type="button" className="ctx-item" onClick={() => { onOpenInExplorer(channel); onClose(); }}>
-              <FolderOpen size={13} className="ctx-ico" />
-              <span>{t(lang, 'explorerVault')}</span>
-              <span className="ctx-key">2</span>
-            </button>
-            <button type="button" className="ctx-item" onClick={() => { onCopyMarkdown(channel); onClose(); }}>
-              <Copy size={13} className="ctx-ico" />
-              <span>{t(lang, 'copyMd')}</span>
-              <span className="ctx-key">3</span>
-            </button>
-          </div>
-        )}
-      </div>
-
-      <button type="button" className="ctx-item" onClick={() => { onTogglePin(channel); onClose(); }}>
-        {channel.pinned ? <PinOff size={14} className="ctx-ico" /> : <Pin size={14} className="ctx-ico" />}
-        <span>{channel.pinned ? t(lang, 'unpin') : t(lang, 'pin')}</span>
-        <span className="ctx-key">P</span>
+      <button type="button" className="ctx-item" title={t(lang, 'shareModalTitle')} onClick={() => { onClose(); onShare(); }}>
+        <Share2 size={14} className="ctx-ico" />
+        <span>{t(lang, 'shareBtn')}</span>
       </button>
-
-      <button type="button" className="ctx-item" onClick={() => { onToggleUnread(channel); onClose(); }}>
-        {channel.unread ? <MailOpen size={14} className="ctx-ico" /> : <Mail size={14} className="ctx-ico" />}
-        <span>{channel.unread ? t(lang, 'markRead') : t(lang, 'markUnread')}</span>
-        <span className="ctx-key">U</span>
+      <button type="button" className="ctx-item" title={t(lang, 'copyLlmBtn')} onClick={() => { onClose(); onCopyLlm(); }}>
+        <Copy size={14} className="ctx-ico" />
+        <span>{t(lang, 'llmBundle')}</span>
       </button>
-
-      <button type="button" className="ctx-item" onClick={() => { onRename(channel); onClose(); }}>
-        <Pencil size={14} className="ctx-ico" />
-        <span>{t(lang, 'rename')}</span>
-        <span className="ctx-key">R</span>
-      </button>
-
-      <div className="ctx-sep" />
-
-      {/* Move > */}
-      <div
-        className="ctx-row-wrap"
-        onMouseEnter={() => setSub('move')}
-        onMouseLeave={() => setSub((s) => (s === 'move' ? null : s))}
-      >
-        <button type="button" className={`ctx-item ${sub === 'move' ? 'hover' : ''}`}>
-          <FolderInput size={14} className="ctx-ico" />
-          <span>{t(lang, 'move')}</span>
-          <ChevronRight size={13} className="ctx-right" />
-        </button>
-        {sub === 'move' && (
-          <div className={`ctx-submenu ${flipSubLeft ? 'left' : ''}`}>
-            {categories.map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                className="ctx-item"
-                disabled={cat.id === channel.category}
-                style={cat.id === channel.category ? { opacity: 0.45 } : undefined}
-                onClick={() => { onMove(channel, cat.id); onClose(); }}
-              >
-                <span className="ch-dot" style={{ width: 7, height: 7, borderRadius: '50%', background: cat.color, flexShrink: 0 }} />
-                <span>{cat.name}</span>
+      {channel && <>
+        <div className="ctx-sep" />
+        {/* Open in > */}
+        <div
+          className="ctx-row-wrap"
+          onMouseEnter={() => setSub('open')}
+          onMouseLeave={() => setSub((s) => (s === 'open' ? null : s))}
+        >
+          <button type="button" className={`ctx-item ${sub === 'open' ? 'hover' : ''}`}>
+            <ExternalLink size={14} className="ctx-ico" />
+            <span>{t(lang, 'openIn')}</span>
+            <ChevronRight size={13} className="ctx-right" />
+          </button>
+          {sub === 'open' && (
+            <div className={`ctx-submenu ${flipSubLeft ? 'left' : ''}`}>
+              <button type="button" className="ctx-item" onClick={() => { onOpenNewWindow(channel); onClose(); }}>
+                <ExternalLink size={13} className="ctx-ico" />
+                <span>{t(lang, 'newWindow')}</span>
+                <span className="ctx-key">1</span>
               </button>
-            ))}
-          </div>
-        )}
-      </div>
+              <button type="button" className="ctx-item" onClick={() => { onOpenInExplorer(channel); onClose(); }}>
+                <FolderOpen size={13} className="ctx-ico" />
+                <span>{t(lang, 'explorerVault')}</span>
+                <span className="ctx-key">2</span>
+              </button>
+              <button type="button" className="ctx-item" onClick={() => { onCopyMarkdown(channel); onClose(); }}>
+                <Copy size={13} className="ctx-ico" />
+                <span>{t(lang, 'copyMd')}</span>
+                <span className="ctx-key">3</span>
+              </button>
+            </div>
+          )}
+        </div>
 
-      <button type="button" className="ctx-item" onClick={() => { onFork(channel); onClose(); }}>
-        <GitFork size={14} className="ctx-ico" />
-        <span>{t(lang, 'fork')}</span>
-        <span className="ctx-key">F</span>
-      </button>
-
-      {/* More > */}
-      <div
-        className="ctx-row-wrap"
-        onMouseEnter={() => setSub('more')}
-        onMouseLeave={() => setSub((s) => (s === 'more' ? null : s))}
-      >
-        <button type="button" className={`ctx-item ${sub === 'more' ? 'hover' : ''}`}>
-          <MoreHorizontal size={14} className="ctx-ico" />
-          <span>{t(lang, 'more')}</span>
-          <ChevronRight size={13} className="ctx-right" />
+        <button type="button" className="ctx-item" onClick={() => { onTogglePin(channel); onClose(); }}>
+          {channel.pinned ? <PinOff size={14} className="ctx-ico" /> : <Pin size={14} className="ctx-ico" />}
+          <span>{channel.pinned ? t(lang, 'unpin') : t(lang, 'pin')}</span>
+          <span className="ctx-key">P</span>
         </button>
-        {sub === 'more' && (
-          <div className={`ctx-submenu ${flipSubLeft ? 'left' : ''}`}>
-            <button type="button" className="ctx-item" onClick={() => { onShareRoom(channel); onClose(); }}>
-              <Share2 size={13} className="ctx-ico" style={{ color: 'var(--accent)' }} />
-              <span>{t(lang, 'shareRoomPack')}</span>
-            </button>
-            <button type="button" className="ctx-item" onClick={() => { onDownloadMarkdown(channel); onClose(); }}>
-              <Download size={13} className="ctx-ico" />
-              <span>{t(lang, 'exportMd')}</span>
-            </button>
-            <button type="button" className="ctx-item" onClick={() => { onClearMemos(channel); onClose(); }}>
-              <Eraser size={13} className="ctx-ico" />
-              <span>{t(lang, 'clearAllMemos')}</span>
-            </button>
-          </div>
-        )}
-      </div>
 
-      <div className="ctx-sep" />
+        <button type="button" className="ctx-item" onClick={() => { onToggleUnread(channel); onClose(); }}>
+          {channel.unread ? <MailOpen size={14} className="ctx-ico" /> : <Mail size={14} className="ctx-ico" />}
+          <span>{channel.unread ? t(lang, 'markRead') : t(lang, 'markUnread')}</span>
+          <span className="ctx-key">U</span>
+        </button>
 
-      <button type="button" className="ctx-item" onClick={() => { onToggleArchive(channel); onClose(); }}>
-        {channel.archived ? <ArchiveRestore size={14} className="ctx-ico" /> : <Archive size={14} className="ctx-ico" />}
-        <span>{channel.archived ? t(lang, 'restore') : t(lang, 'archive')}</span>
-        <span className="ctx-key">A</span>
-      </button>
+        <button type="button" className="ctx-item" onClick={() => { onRename(channel); onClose(); }}>
+          <Pencil size={14} className="ctx-ico" />
+          <span>{t(lang, 'rename')}</span>
+          <span className="ctx-key">R</span>
+        </button>
 
-      <button type="button" className="ctx-item danger" onClick={() => { onDelete(channel); onClose(); }}>
-        <Trash2 size={14} className="ctx-ico" />
-        <span>{t(lang, 'delete')}</span>
-        <span className="ctx-key">Backspace</span>
-      </button>
+        <div className="ctx-sep" />
+
+        {/* Move > */}
+        <div
+          className="ctx-row-wrap"
+          onMouseEnter={() => setSub('move')}
+          onMouseLeave={() => setSub((s) => (s === 'move' ? null : s))}
+        >
+          <button type="button" className={`ctx-item ${sub === 'move' ? 'hover' : ''}`}>
+            <FolderInput size={14} className="ctx-ico" />
+            <span>{t(lang, 'move')}</span>
+            <ChevronRight size={13} className="ctx-right" />
+          </button>
+          {sub === 'move' && (
+            <div className={`ctx-submenu ${flipSubLeft ? 'left' : ''}`}>
+              {categories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className="ctx-item"
+                  disabled={cat.id === channel.category}
+                  style={cat.id === channel.category ? { opacity: 0.45 } : undefined}
+                  onClick={() => { onMove(channel, cat.id); onClose(); }}
+                >
+                  <span className="ch-dot" style={{ width: 7, height: 7, borderRadius: '50%', background: cat.color, flexShrink: 0 }} />
+                  <span>{cat.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <button type="button" className="ctx-item" onClick={() => { onFork(channel); onClose(); }}>
+          <GitFork size={14} className="ctx-ico" />
+          <span>{t(lang, 'fork')}</span>
+          <span className="ctx-key">F</span>
+        </button>
+
+        {/* More > */}
+        <div
+          className="ctx-row-wrap"
+          onMouseEnter={() => setSub('more')}
+          onMouseLeave={() => setSub((s) => (s === 'more' ? null : s))}
+        >
+          <button type="button" className={`ctx-item ${sub === 'more' ? 'hover' : ''}`}>
+            <MoreHorizontal size={14} className="ctx-ico" />
+            <span>{t(lang, 'more')}</span>
+            <ChevronRight size={13} className="ctx-right" />
+          </button>
+          {sub === 'more' && (
+            <div className={`ctx-submenu ${flipSubLeft ? 'left' : ''}`}>
+              <button type="button" className="ctx-item" onClick={() => { onShareRoom(channel); onClose(); }}>
+                <Share2 size={13} className="ctx-ico" style={{ color: 'var(--accent)' }} />
+                <span>{t(lang, 'shareRoomPack')}</span>
+              </button>
+              <button type="button" className="ctx-item" onClick={() => { onDownloadMarkdown(channel); onClose(); }}>
+                <Download size={13} className="ctx-ico" />
+                <span>{t(lang, 'exportMd')}</span>
+              </button>
+              <button type="button" className="ctx-item" onClick={() => { onClearMemos(channel); onClose(); }}>
+                <Eraser size={13} className="ctx-ico" />
+                <span>{t(lang, 'clearAllMemos')}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="ctx-sep" />
+
+        <button type="button" className="ctx-item" onClick={() => { onToggleArchive(channel); onClose(); }}>
+          {channel.archived ? <ArchiveRestore size={14} className="ctx-ico" /> : <Archive size={14} className="ctx-ico" />}
+          <span>{channel.archived ? t(lang, 'restore') : t(lang, 'archive')}</span>
+          <span className="ctx-key">A</span>
+        </button>
+
+        <button type="button" className="ctx-item danger" onClick={() => { onDelete(channel); onClose(); }}>
+          <Trash2 size={14} className="ctx-ico" />
+          <span>{t(lang, 'delete')}</span>
+          <span className="ctx-key">Backspace</span>
+        </button>
+      </>}
     </div>
   );
 };

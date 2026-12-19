@@ -6,7 +6,8 @@ import { localeOf, t, weekdaysNarrow } from '../lib/i18n';
 
 interface HeatmapCalendarProps {
   lang: UILanguage;
-  heatmap: Record<string, DayHeat>;
+  heatmap: Record<string, Pick<DayHeat, 'count'>>;
+  streamMode?: 'jump' | 'filter';
   selectedDate: string | null;
   onSelectDate: (date: string | null) => void;
 }
@@ -14,11 +15,12 @@ interface HeatmapCalendarProps {
 export const HeatmapCalendar: React.FC<HeatmapCalendarProps> = ({
   lang,
   heatmap,
+  streamMode,
   selectedDate,
   onSelectDate,
 }) => {
   const [cursor, setCursor] = React.useState(() => {
-    const d = new Date();
+    const d = selectedDate ? new Date(selectedDate + 'T12:00:00') : new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
 
@@ -40,14 +42,19 @@ export const HeatmapCalendar: React.FC<HeatmapCalendarProps> = ({
       <div className="heat-header">
         <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)' }}>
           {monthLabel}
+          {streamMode && (
+            <span style={{ color: 'var(--text-secondary)', fontWeight: 500, whiteSpace: 'nowrap' }}>
+              {' · '}{t(lang, 'streamNotes')}
+            </span>
+          )}
         </span>
-        <div style={{ display: 'flex', gap: 2 }}>
+        <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
           <button
             type="button"
             className="icon-btn"
             style={{ width: 24, height: 24 }}
             onClick={() => setCursor(new Date(year, month - 1, 1))}
-            title="Previous month"
+            title={t(lang, 'tipPrevMonth')}
           >
             <ChevronLeft size={14} />
           </button>
@@ -56,7 +63,7 @@ export const HeatmapCalendar: React.FC<HeatmapCalendarProps> = ({
             className="icon-btn"
             style={{ width: 24, height: 24 }}
             onClick={() => setCursor(new Date(year, month + 1, 1))}
-            title="Next month"
+            title={t(lang, 'tipNextMonth')}
           >
             <ChevronRight size={14} />
           </button>
@@ -74,6 +81,7 @@ export const HeatmapCalendar: React.FC<HeatmapCalendarProps> = ({
           const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
           const info = heatmap[iso];
           const count = info?.count || 0;
+          const dayLabel = `${iso} · ${t(lang, 'tipEntries')} · ${count}`;
           const isToday = iso === today;
           const isSel = iso === selectedDate;
           return (
@@ -81,8 +89,11 @@ export const HeatmapCalendar: React.FC<HeatmapCalendarProps> = ({
               key={iso}
               type="button"
               className={`heat-cell ${isToday ? 'today' : ''} ${isSel ? 'selected' : ''}`}
-              title={`${iso}: ${count} ${count === 1 ? 'entry' : 'entries'}`}
-              onClick={() => onSelectDate(isSel ? null : iso)}
+              data-has-entries={streamMode && count > 0 ? true : undefined}
+              aria-pressed={isSel}
+              aria-label={dayLabel}
+              title={dayLabel}
+              onClick={() => onSelectDate(isSel && streamMode !== 'jump' ? null : iso)}
             >
               {day}
             </button>
@@ -90,14 +101,22 @@ export const HeatmapCalendar: React.FC<HeatmapCalendarProps> = ({
         })}
       </div>
 
-      {selectedDate && (
+      {streamMode && (
+        <div className="stream-day-key">
+          <span>{t(lang, 'datesWithEntries')}</span>
+          <span title={t(lang, streamMode === 'jump' ? 'jumpHelp' : 'filterHelp')}>
+            {t(lang, streamMode === 'jump' ? 'jumpDay' : 'filterDay')}
+          </span>
+        </div>
+      )}
+      {selectedDate && streamMode !== 'jump' && (
         <button
           type="button"
           className="pill-tab"
           style={{ marginTop: 8, width: '100%', justifyContent: 'center', fontSize: 11.5 }}
           onClick={() => onSelectDate(null)}
         >
-          {t(lang, 'clearFilter')} ({selectedDate})
+          {t(lang, streamMode ? 'showDates' : 'clearFilter')}
         </button>
       )}
     </div>

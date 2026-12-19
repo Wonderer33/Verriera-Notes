@@ -1,3 +1,4 @@
+import { starterShape } from '../lib/starter';
 import React from 'react';
 import {
   ArrowUpRight,
@@ -628,7 +629,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       y: wy,
       w: 10,
       h: 10,
-      text: tool === 'frame' ? 'Pillar / Section' : '',
+      text: tool === 'frame' ? t(lang, 'cv_frame') : '',
       stroke,
       fill: tool === 'frame' ? 'rgba(255,255,255,0.02)' : fill,
       strokeWidth,
@@ -923,7 +924,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const title = await appPrompt({
       title: t(lang, 'newBoard'),
       label: t(lang, 'newBoardPrompt'),
-      placeholder: 'Project plan',
+      placeholder: t(lang, 'cv_plan'),
       confirmText: t(lang, 'createBtn'),
       cancelText: t(lang, 'cancel'),
     });
@@ -968,6 +969,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const renderNode = (n: CanvasNode, isPreview = false) => {
+    const display = (text: string) => starterShape(lang, doc?.id || '', n.id, text);
     const isSel = selectedSet.has(n.id) && !isPreview;
     const isSingleSel = isSel && selectedIds.length === 1;
     const isLightBg = doc?.background === 'white';
@@ -999,7 +1001,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             <g transform={`translate(${mx},${my})`}>
               <rect x={-36} y={-10} width={72} height={20} rx={5} fill="#0e1118" stroke={sc} strokeWidth={0.8} />
               <text textAnchor="middle" dominantBaseline="central" fontSize={10.5} fill="#e2e8f0" fontFamily="Inter, Segoe UI, sans-serif">
-                {n.label}
+                {display(n.label)}
               </text>
             </g>
           )}
@@ -1042,7 +1044,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             return;
           }
           setEditingId(n.id);
-          setEditingText(n.text || '');
+          setEditingText(display(n.text || ''));
         }}
         style={{ cursor: tool === 'select' ? 'move' : 'inherit' }}
       >
@@ -1053,7 +1055,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           <>
             <rect width={w} height={h} rx={12} fill={fl} stroke={sc} strokeWidth={1.3} strokeDasharray="7 5" opacity={0.75} />
             <text x={12} y={-8} fontSize={12} fontWeight={600} fill={sc} fontFamily="Inter, Segoe UI, sans-serif">
-              {n.text || 'Frame'}
+              {display(n.text || t(lang, 'cv_frame'))}
             </text>
           </>
         )}
@@ -1077,7 +1079,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             </text>
             <foreignObject x={10} y={24} width={w - 20} height={h - 32}>
               <div style={{ fontSize: 12, lineHeight: 1.45, color: '#e2e8f0', overflow: 'hidden', fontFamily: 'Inter, Segoe UI, sans-serif' }}>
-                {n.text}
+                {display(n.text || '')}
               </div>
             </foreignObject>
           </>
@@ -1102,7 +1104,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 fontFamily: 'Inter, "Segoe UI", sans-serif',
               }}
             >
-              {n.text}
+              {display(n.text || '')}
             </div>
           </foreignObject>
         )}
@@ -1133,9 +1135,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   if (!doc) {
     return (
       <div className="empty-state" style={{ flex: 1 }}>
-        <p>No concept canvas yet.</p>
+        <p>{t(lang, 'cv_empty')}</p>
         <button type="button" className="btn btn-primary" onClick={handleNewCanvas}>
-          <Plus size={14} /> Create First Canvas
+          <Plus size={14} /> {t(lang, 'newBoard')}
         </button>
       </div>
     );
@@ -1157,6 +1159,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       : { backgroundColor: '#090b0f' };
 
   const editingNode = editingId ? nodeMap.get(editingId) : null;
+  const finishTextEdit = () => {
+    if (editingNode && editingText !== starterShape(lang, doc.id, editingNode.id, editingNode.text || '')) {
+      commitNodes(doc.nodes.map(n => n.id === editingNode.id ? { ...n, text: editingText } : n));
+    }
+    setEditingId(null);
+  };
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
@@ -1221,10 +1229,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           }}>
             <Share2 size={13} />
           </button>
-          <button type="button" className="pill-tab" title="Export PNG" onClick={exportPNG}>
+          <button type="button" className="pill-tab" title={t(lang, 'tipPng')} onClick={exportPNG}>
             <Download size={13} />
           </button>
-          <button type="button" className="pill-tab" title="Delete board" onClick={handleDeleteCanvas}>
+          <button type="button" className="pill-tab" title={t(lang, 'delete')} onClick={handleDeleteCanvas}>
             <Trash2 size={13} />
           </button>
         </div>
@@ -1236,35 +1244,35 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         <div className="canvas-floating-tools">
           {(
             [
-              ['select', MousePointer2, 'Select & box-select (V) · Shift+click · Ctrl+A'],
-              ['hand', Hand, 'Pan (H / Space)'],
-              ['rect', Square, 'Rectangle (R)'],
-              ['diamond', Diamond, 'Diamond (D)'],
-              ['ellipse', Circle, 'Ellipse (O)'],
-              ['arrow', ArrowUpRight, 'Smart Arrow (A)'],
-              ['line', Minus, 'Line (L)'],
-              ['pen', Pen, 'Freehand Pen (P)'],
-              ['highlighter', Highlighter, 'Highlighter (M)'],
-              ['text', Type, 'Text (T)'],
-              ['frame', Frame, 'Pillar Frame (F)'],
-              ['eraser', Eraser, 'Eraser (E)'],
+              ['select', MousePointer2, '(V) · Ctrl+A'],
+              ['hand', Hand, '(H / Space)'],
+              ['rect', Square, '(R)'],
+              ['diamond', Diamond, '(D)'],
+              ['ellipse', Circle, '(O)'],
+              ['arrow', ArrowUpRight, '(A)'],
+              ['line', Minus, '(L)'],
+              ['pen', Pen, '(P)'],
+              ['highlighter', Highlighter, '(M)'],
+              ['text', Type, '(T)'],
+              ['frame', Frame, '(F)'],
+              ['eraser', Eraser, '(E)'],
             ] as const
           ).map(([id, Icon, label]) => (
             <button
               key={id}
               type="button"
               className={`cv-tool-btn ${tool === id ? 'active' : ''}`}
-              title={label}
+              title={t(lang, `cv_${id}`) + ' ' + label}
               onClick={() => setTool(id)}
             >
               <Icon size={15} />
             </button>
           ))}
           <div className="cv-divider" />
-          <button type="button" className="cv-tool-btn" title="Undo (Ctrl+Z)" onClick={undo}>
+          <button type="button" className="cv-tool-btn" title={t(lang, 'cv_undo') + ' (Ctrl+Z)'} onClick={undo}>
             <Undo2 size={15} />
           </button>
-          <button type="button" className="cv-tool-btn" title="Redo (Ctrl+Y)" onClick={redo}>
+          <button type="button" className="cv-tool-btn" title={t(lang, 'cv_redo') + ' (Ctrl+Y)'} onClick={redo}>
             <Redo2 size={15} />
           </button>
         </div>
@@ -1370,7 +1378,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 scheduleSave(updated);
               }}
             >
-              {t(lang, 'bg')}: {doc.background}
+              {t(lang, 'bg')}: {t(lang, `cv_${doc.background}`)}
             </button>
           </div>
 
@@ -1446,7 +1454,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   setSelectedIds([node.id]);
                 }}
               >
-                <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>#{m.channel}</span>
+                <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>#{channels.find(c => c.id === m.channel)?.name || m.channel}</span>
                 <span style={{ fontSize: 11.5, color: 'var(--text-primary)', lineHeight: 1.35 }}>
                   {m.body.slice(0, 75)}{m.body.length > 75 ? '…' : ''}
                 </span>
@@ -1498,17 +1506,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             autoFocus
             value={editingText}
             onChange={(e) => setEditingText(e.target.value)}
-            onBlur={() => {
-              commitNodes(doc.nodes.map((n) => (n.id === editingNode.id ? { ...n, text: editingText } : n)));
-              setEditingId(null);
-            }}
+            onBlur={finishTextEdit}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 setEditingId(null);
               }
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                commitNodes(doc.nodes.map((n) => (n.id === editingNode.id ? { ...n, text: editingText } : n)));
-                setEditingId(null);
+                finishTextEdit();
               }
             }}
             style={{
@@ -1552,7 +1556,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           >
             <ZoomIn size={13} />
           </button>
-          <button type="button" className="cv-tool-btn" style={{ width: 26, height: 26 }} title="Fit all concepts" onClick={fitView}>
+          <button type="button" className="cv-tool-btn" style={{ width: 26, height: 26 }} title={t(lang, 'cv_fit')} onClick={fitView}>
             <Maximize2 size={13} />
           </button>
         </div>

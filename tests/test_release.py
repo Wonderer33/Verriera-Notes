@@ -185,3 +185,13 @@ class ReleaseTests(unittest.TestCase):
 
         self.assertIsNone(asyncio.run(self.app["_read_limited_body"](BigStreamReq(), 20)))
         self.assertEqual(len(asyncio.run(self.app["_read_limited_body"](BigStreamReq(), 30))), 30)
+
+    def test_daily_note_heatmap(self):
+        day = "2026-12-20"
+        saved = self.api("daily", {"focus": "Test 123", "body": "Plan details"}, method="PUT", params={"day": day})
+        self.assertEqual(saved["focus"], "Test 123")
+        heat = saved["stats"]["heatmap"][day]
+        self.assertTrue(heat["hasDaily"])
+        self.assertEqual(heat["dailyFocus"], "Test 123")
+        cleared = self.api("daily", {"focus": "", "body": ""}, method="PUT", params={"day": day})
+        self.assertFalse(cleared["stats"]["heatmap"].get(day, {}).get("hasDaily", False))

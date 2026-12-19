@@ -1583,6 +1583,22 @@ def build_heatmap_and_stats() -> Dict[str, Any]:
             else:
                 open_tasks += 1
 
+    if DAILY_DIR.is_dir():
+        for p in sorted(DAILY_DIR.glob("*.md")):
+            d = p.stem
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+                continue
+            try:
+                meta, dbody = parse_frontmatter(p.read_text(encoding="utf-8"))
+            except OSError:
+                continue
+            dfocus = str(meta.get("focus") or "").strip()
+            if dfocus or dbody.strip():
+                slot = by_day.setdefault(d, {"count": 0, "voice": 0, "sketch": 0, "tasks": 0})
+                slot["hasDaily"] = True
+                if dfocus:
+                    slot["dailyFocus"] = dfocus[:80]
+
     tags = [{"tag": k, "count": v} for k, v in sorted(tag_counts.items(), key=lambda x: (-x[1], x[0].lower()))]
     today = today_str()
     return {
@@ -2177,7 +2193,9 @@ async def api_daily(request: Request):
         if request.method == "GET":
             return JSONResponse(get_daily_note(day))
         payload = await request.json()
-        return JSONResponse(save_daily_note(day, payload))
+        saved = save_daily_note(day, payload)
+        saved["stats"] = build_heatmap_and_stats()
+        return JSONResponse(saved)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
 

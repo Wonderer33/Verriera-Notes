@@ -663,18 +663,18 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
       />
 
       {active && (
-        <div className="pen-toolbar" role="toolbar" aria-label="Screen Pen">
+        <div className="pen-toolbar" role="toolbar" aria-label={t(lang, 'screenPen')}>
           {(
             [
-              ['select', MousePointer2, 'Select & box-select (V) · Delete removes selected'],
-              ['pen', Pen, 'Pen (Shift=straight)'],
-              ['highlighter', Highlighter, 'Highlighter'],
-              ['eraser', Eraser, 'Eraser'],
-              ['line', Minus, 'Line'],
-              ['arrow', ArrowUpRight, 'Arrow'],
-              ['rect', Square, 'Rectangle'],
-              ['ellipse', Circle, 'Ellipse'],
-              ['text', Type, 'Text'],
+              ['select', MousePointer2, t(lang, 'tipPenSelect')],
+              ['pen', Pen, t(lang, 'tipPenStraight')],
+              ['highlighter', Highlighter, t(lang, 'cv_highlighter')],
+              ['eraser', Eraser, t(lang, 'cv_eraser')],
+              ['line', Minus, t(lang, 'cv_line')],
+              ['arrow', ArrowUpRight, t(lang, 'tipArrow')],
+              ['rect', Square, t(lang, 'cv_rect')],
+              ['ellipse', Circle, t(lang, 'cv_ellipse')],
+              ['text', Type, t(lang, 'cv_text')],
             ] as const
           ).map(([id, Icon, label]) => (
             <button
@@ -693,7 +693,7 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
               type="button"
               className="btn btn-danger"
               style={{ height: 28, padding: '0 8px', fontSize: 11, marginLeft: 2 }}
-              title="Delete selected drawings (Delete)"
+              title={t(lang, 'tipPenDelete')}
               onClick={deleteSelected}
             >
               <Trash2 size={12} /> {selectedIds.length}
@@ -708,7 +708,7 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
               type="button"
               className={`swatch ${color === c ? 'active' : ''}`}
               style={{ background: c }}
-              title={`Color ${c}`}
+              title={`${t(lang, 'color')} ${c}`}
               onClick={() => pickColor(c)}
             />
           ))}
@@ -716,14 +716,14 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
             type="color"
             value={color}
             onChange={(e) => pickColor(e.target.value)}
-            title="Custom color"
+            title={t(lang, 'tipCustomColor')}
             style={{ width: 22, height: 22, border: 0, background: 'transparent', cursor: 'pointer', padding: 0 }}
           />
           <button
             type="button"
             className="swatch"
             style={{ background: lastColor, borderStyle: 'dashed' }}
-            title="Previous color"
+            title={t(lang, 'tipPreviousColor')}
             onClick={() => pickColor(lastColor)}
           />
 
@@ -731,7 +731,7 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
 
           <span
             style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-secondary)', width: 28, textAlign: 'center' }}
-            title="Scroll wheel or [ ] to adjust thickness"
+            title={t(lang, 'tipThickness')}
           >
             {width}px
           </span>
@@ -740,11 +740,7 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
             type="button"
             className={`cv-tool-btn ${permanent ? 'active' : ''}`}
             style={{ width: 'auto', padding: '0 7px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-            title={
-              permanent
-                ? 'Permanent ink ON — saved to vault/screenpen.json, survives closing Verriera Notes until manually deleted'
-                : 'Permanent ink OFF — new strokes are session-only (existing permanent ink stays)'
-            }
+            title={t(lang, permanent ? 'tipPermanent' : 'tipTemporary')}
             onClick={() => {
               const next = !permanent;
               setPermanent(next);
@@ -758,7 +754,7 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
           <button
             type="button"
             className={`cv-tool-btn ${fading ? 'active' : ''}`}
-            title="Fading ink (fades after 3s like ScreenPen)"
+            title={t(lang, 'tipFade')}
             onClick={() => setFading((f) => !f)}
           >
             <Flame size={15} />
@@ -766,15 +762,27 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
           <button
             type="button"
             className={`cv-tool-btn ${board !== 'none' ? 'active' : ''}`}
-            title={`Backdrop: ${board} (click to cycle Transparent / Blackboard / Whiteboard)`}
+            title={t(lang, `tipBoard_${board}`)}
+            aria-label={t(lang, `tipBoard_${board}`)}
             onClick={() => setBoard((b) => (b === 'none' ? 'black' : b === 'black' ? 'white' : 'none'))}
           >
-            <span style={{ fontSize: 10, fontWeight: 700 }}>{board === 'none' ? 'BG' : board === 'black' ? 'BLK' : 'WHT'}</span>
+            <span
+              aria-hidden="true"
+              style={{
+                width: 16,
+                height: 16,
+                borderRadius: 3,
+                boxShadow: '0 0 0 1px #b8c0cc',
+                background: board === 'none'
+                  ? 'conic-gradient(#d7dce4 25%, #697381 0 50%, #d7dce4 0 75%, #697381 0) 0 0 / 8px 8px'
+                  : board,
+              }}
+            />
           </button>
           <button
             type="button"
             className="cv-tool-btn"
-            title={hidden ? 'Show ink' : 'Hide ink'}
+            title={t(lang, hidden ? 'tipShowInk' : 'tipHideInk')}
             onClick={() => setHidden((h) => !h)}
           >
             {hidden ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -782,20 +790,20 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
 
           <div className="cv-divider" />
 
-          <button type="button" className="cv-tool-btn" title="Undo (Ctrl+Z)" onClick={undo}>
+          <button type="button" className="cv-tool-btn" title={t(lang, 'cv_undo') + ' (Ctrl+Z)'} onClick={undo}>
             <Undo2 size={15} />
           </button>
-          <button type="button" className="cv-tool-btn" title="Redo (Ctrl+Y)" onClick={redo}>
+          <button type="button" className="cv-tool-btn" title={t(lang, 'cv_redo') + ' (Ctrl+Y)'} onClick={redo}>
             <Redo2 size={15} />
           </button>
-          <button type="button" className="cv-tool-btn" title="Clear all ink" onClick={clearAll}>
+          <button type="button" className="cv-tool-btn" title={t(lang, 'tipClearInk')} onClick={clearAll}>
             <Trash2 size={15} />
           </button>
           <button
             type="button"
             className="cv-tool-btn"
             style={{ color: 'var(--emerald)' }}
-            title="Save drawing snapshot to active channel"
+            title={t(lang, 'tipSaveInk')}
             onClick={handleSnapshot}
           >
             <Camera size={15} />
@@ -804,13 +812,13 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
             <button
               type="button"
               className="cv-tool-btn"
-              title="Launch desktop ScreenPen.exe over all apps"
+              title={t(lang, 'tipDesktopPen')}
               onClick={onLaunchDesktopPen}
             >
               <ExternalLink size={14} />
             </button>
           )}
-          <button type="button" className="cv-tool-btn" title="Exit Pen, keep ink (Esc / Right-click)" onClick={onClose}>
+          <button type="button" className="cv-tool-btn" title={t(lang, 'tipExitPen')} onClick={onClose}>
             <X size={16} />
           </button>
         </div>

@@ -27,6 +27,8 @@ import type {
   Channel,
   CustomHomeWidget,
   CustomWidgetKind,
+  DailyNote,
+  UILanguage,
   HomeConfig,
   HomeWidgetId,
   Memo,
@@ -34,6 +36,8 @@ import type {
   Settings,
   StatsData,
 } from '../types';
+import { api, saveCalendarItems } from '../api';
+import { readItems, scheduleRows, timeLabel } from '../lib/calendar';
 import { HeatmapCalendar } from './HeatmapCalendar';
 import { VerrieraLogo } from './VerrieraLogo';
 import { buildTimestampUrl } from './RichLinkCard';
@@ -42,7 +46,7 @@ import { toIsoDate, toggleTaskLine } from '../lib/tts';
 
 export const DEFAULT_HOME_CONFIG: HomeConfig = {
   title: 'Verriera Notes',
-  widgets: ['stats', 'clock', 'routine', 'calendar', 'tasks', 'highlights'],
+  widgets: ['stats', 'clock', 'routine', 'calendar', 'tasks', 'highlights', 'schedule'],
   hidden: [],
   routine: [
     "Check today's focus & open tasks",
@@ -52,7 +56,7 @@ export const DEFAULT_HOME_CONFIG: HomeConfig = {
   customWidgets: [],
 };
 
-const CORE_WIDGETS: HomeWidgetId[] = ['stats', 'clock', 'routine', 'calendar', 'tasks', 'highlights'];
+const CORE_WIDGETS: HomeWidgetId[] = ['stats', 'clock', 'routine', 'calendar', 'tasks', 'highlights', 'schedule'];
 
 const WIDGET_LABELS: Record<HomeWidgetId, MessageKey> = {
   stats: 'widgetStats',
@@ -61,6 +65,7 @@ const WIDGET_LABELS: Record<HomeWidgetId, MessageKey> = {
   calendar: 'widgetCalendar',
   tasks: 'widgetTasks',
   highlights: 'widgetHighlights',
+  schedule: 'widgetSchedule',
   quickLaunch: 'widgetQuickLaunch',
 };
 
@@ -106,7 +111,9 @@ interface HomeViewProps {
   onOpenStream: (channelId?: string) => void;
   onOpenBrain: (noteId?: string) => void;
   onOpenCanvas: (canvasId?: string) => void;
-  onOpenCalendar: (date?: string) => void;
+  onOpenCalendar: (date?: string, kind?: 'task' | 'event') => void;
+  syncVersion: number;
+  onStatsChange: (stats: StatsData) => void;
   onOpenShare: () => void;
   onSync?: () => void;
   syncing?: boolean;
@@ -114,6 +121,92 @@ interface HomeViewProps {
   onCreateMemo: (payload: Partial<Memo> & { body: string }) => Promise<void>;
   onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
   onToast: (msg: string) => void;
+}
+
+type ScheduleProps = Pick<HomeViewProps, 'onOpenCalendar' | 'onStatsChange' | 'onToast'> & {
+  date: string;
+  lang: UILanguage;
+};
+
+function TodaySchedule({ date, lang, onOpenCalendar, onStatsChange, onToast }: ScheduleProps) {
+  const [day, setDay] = React.useState<DailyNote | null>(null);
+  const [failed, setFailed] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
+  const [saving, setSaving] = React.useState(false);
+
+  React.useEffect(() => {
+    let current = true;
+    setDay(null);
+    setFailed(false);
+    api.getDaily(date).then(data => {
+      if (current) setDay(data);
+    }).catch(() => { if (current) setFailed(true); });
+    return () => { current = false; };
+  }, [date, attempt]);
+
+  const items = React.useMemo(() => day ? readItems(day) : [], [day]);
+  const rows = scheduleRows(items);
+  const toggle = async (index: number) => {
+    if (!day || saving) return;
+    setSaving(true);
+    try {
+      const next = items.map((item, i) => i === index ? { ...item, done: !item.done } : item);
+      const saved = await saveCalendarItems(day, next);
+      if (!saved) {
+        onToast(t(lang, 'scheduleChanged'));
+        setAttempt(n => n + 1);
+        return;
+      }
+      setDay(saved);
+      if (saved.stats) onStatsChange(saved.stats);
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : t(lang, 'scheduleError'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="hm-schedule-header">
+        <div className="hm-card-label">
+          <CalendarDays size={15} />
+          {t(lang, 'widgetSchedule')}
+          {rows.length > 0 && <span className="hm-meta-num">{rows.length}</span>}
+        </div>
+        <div className="hm-schedule-actions">
+          <button type="button" className="btn" disabled={saving} onClick={() => onOpenCalendar(date, 'task')}>
+            <Plus size={13} /> {t(lang, 'scheduleTask')}
+          </button>
+          <button type="button" className="btn" disabled={saving} onClick={() => onOpenCalendar(date, 'event')}>
+            <Plus size={13} /> {t(lang, 'scheduleEvent')}
+          </button>
+        </div>
+      </div>
+      {failed ? (
+        <div className="hm-muted" role="alert">
+          {t(lang, 'scheduleError')} <button type="button" className="btn" onClick={() => setAttempt(n => n + 1)}>{t(lang, 'retry')}</button>
+        </div>
+      ) : !day || !rows.length ? (
+        <div className="hm-muted" role="status">{t(lang, day ? 'scheduleEmpty' : 'scheduleLoading')}</div>
+      ) : (
+        <div className="hm-list">
+          {rows.map(({ item, index }) => (
+            <div className="hm-row" key={index}>
+              <span className="hm-schedule-time">{timeLabel(item) || t(lang, 'calAllDay')}</span>
+              {item.kind === 'task' ? (
+                <input type="checkbox" checked={item.done} disabled={saving} aria-label={item.title}
+                  onChange={() => toggle(index)} />
+              ) : <CalendarDays size={14} aria-label={t(lang, 'event')} />}
+              <button type="button" disabled={saving} onClick={() => onOpenCalendar(date)} title={t(lang, 'calendar')}>
+                <span className={item.done ? 'done' : ''}>{item.title}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -128,6 +221,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenBrain,
   onOpenCanvas,
   onOpenCalendar,
+  syncVersion,
+  onStatsChange,
   onOpenShare,
   onSync,
   syncing,
@@ -137,6 +232,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onToast,
 }) => {
   const lang = settings.uiLanguage || 'en';
+  const routineLabel = (item: string) => {
+    const index = DEFAULT_HOME_CONFIG.routine.indexOf(item);
+    const keys = ['routineFocus', 'routineIdeas', 'routineReview'] as const;
+    return index < 0 || lang === 'en' ? item : t(lang, keys[index]);
+  };
   const cfg: HomeConfig = React.useMemo(() => {
     const raw = settings.homeConfig;
     if (!raw) return DEFAULT_HOME_CONFIG;
@@ -343,10 +443,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, [memos]);
 
   const recentHighlights = React.useMemo(() => {
-    const out: { id: string; quote: string; timestamp?: string; url?: string; channel: string }[] = [];
+    const out: { id: string; quote: string; note?: string; timestamp?: string; url?: string; channel: string }[] = [];
     for (const m of [...memos].reverse()) {
       for (const h of m.highlights || []) {
-        out.push({ id: h.id, quote: h.quote, timestamp: h.timestamp, url: h.url, channel: m.channel });
+        out.push({ id: h.id, quote: h.quote, note: h.note, timestamp: h.timestamp, url: h.url, channel: m.channel });
         if (out.length >= 4) return out;
       }
     }
@@ -431,7 +531,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               className="hm-edit-act"
               disabled={idx <= 0}
               onClick={() => nudgeWidget(id, -1)}
-              title="Move left"
+              title={t(lang, 'tipLeft')}
             >
               <ArrowLeft size={12} />
             </button>
@@ -440,7 +540,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               className="hm-edit-act"
               disabled={idx < 0 || idx >= visibleWidgets.length - 1}
               onClick={() => nudgeWidget(id, 1)}
-              title="Move right"
+              title={t(lang, 'tipRight')}
             >
               <ArrowRight size={12} />
             </button>
@@ -527,7 +627,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   checked={!!routineDone[idx]}
                   onChange={() => toggleRoutineDone(idx)}
                 />
-                <span className={routineDone[idx] ? 'done' : ''}>{item}</span>
+                <span className={routineDone[idx] ? 'done' : ''}>{routineLabel(item)}</span>
                 {customizing && (
                   <button
                     type="button"
@@ -582,6 +682,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
       );
     }
 
+    if (id === 'schedule') {
+      return wrapCard(
+        id, t(lang, 'widgetSchedule'), 'hm-schedule',
+        <TodaySchedule key={todayIso + '-' + syncVersion} date={todayIso} lang={lang}
+          onOpenCalendar={onOpenCalendar} onStatsChange={onStatsChange} onToast={onToast} />
+      );
+    }
+
     if (id === 'tasks') {
       return wrapCard(
         id,
@@ -623,7 +731,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     className="hm-ch-link"
                     onClick={() => onOpenStream(tk.memo.channel)}
                   >
-                    #{tk.memo.channel}
+                    #{channels.find(c => c.id === tk.memo.channel)?.name || tk.memo.channel}
                   </button>
                 </div>
               ))
@@ -650,14 +758,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 const jump = h.url ? buildTimestampUrl(h.url, h.timestamp) : '';
                 return (
                   <div key={h.id} className="hm-hl-row">
-                    <div className="hm-hl-quote">{h.quote}</div>
+                    <div className="hm-hl-quote">{h.quote || h.note}</div>
                     <div className="hm-hl-meta">
                       <button
                         type="button"
                         className="hm-ch-link"
                         onClick={() => onOpenStream(h.channel)}
                       >
-                        #{h.channel}
+                        #{channels.find(c => c.id === h.channel)?.name || h.channel}
                       </button>
                       {h.timestamp &&
                         (jump ? (

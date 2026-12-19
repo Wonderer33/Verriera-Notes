@@ -1,3 +1,4 @@
+import { starterGraphLabel, starterLink } from '../lib/starter';
 import React from 'react';
 import {
   BookOpen,
@@ -26,6 +27,7 @@ import { triggerDownload } from './SharePackModal';
 
 interface BrainViewProps {
   notes: Note[];
+  rawNotes: Note[];
   channels: Channel[];
   activeNoteId: string | null;
   settings: Settings;
@@ -42,6 +44,7 @@ interface BrainViewProps {
 export const BrainView: React.FC<BrainViewProps> = ({
   notes,
   channels,
+  rawNotes,
   activeNoteId,
   settings,
   onSelectNote,
@@ -99,6 +102,14 @@ export const BrainView: React.FC<BrainViewProps> = ({
       setFocusedNodeId(`note:${activeNote.id}`);
     }
   }, [activeNote?.id]);
+
+  // A language switch must not discard an in-progress edit.
+  React.useEffect(() => {
+    if (activeNote && !dirty) {
+      setTitle(activeNote.title);
+      setBody(activeNote.body);
+    }
+  }, [lang, activeNote, dirty]);
 
   const reloadGraph = React.useCallback(() => {
     setGraphError(null);
@@ -160,8 +171,8 @@ export const BrainView: React.FC<BrainViewProps> = ({
 
     const idSet = new Set(allowed.map((n) => n.id));
     const edges = graph.edges.filter((e) => idSet.has(e.source) && idSet.has(e.target));
-    return { nodes: allowed, edges };
-  }, [graph, showMemos, showTags, showDaily, localDepth, focusedNodeId]);
+    return { nodes: allowed.map(n => ({ ...n, label: starterGraphLabel(lang, n) })), edges };
+  }, [graph, lang, showMemos, showTags, showDaily, localDepth, focusedNodeId]);
 
   React.useEffect(() => {
     const prevMap = new Map(simRef.current.nodes.map((n) => [n.id, n]));
@@ -401,9 +412,10 @@ export const BrainView: React.FC<BrainViewProps> = ({
   };
 
   const saveCurrentNote = async () => {
+    const raw = rawNotes.find(n => n.id === activeNote?.id);
     const res = await api.saveNote(activeNote?.id || null, {
-      title: title.trim() || 'Untitled Concept',
-      body,
+      title: raw && title === activeNote?.title ? raw.title : title.trim() || t(lang, 'newConcept'),
+      body: raw && body === activeNote?.body ? raw.body : body,
       channel: noteChannel,
     });
     setDirty(false);
@@ -416,7 +428,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
   const handleNewNote = () => {
     onSelectNote(null);
     setTitle('');
-    setBody('# New Concept\n\nWrite ideas and connect with [[Knowledge Graph Guide]] #idea\n');
+    setBody('# ' + t(lang, 'newConcept') + '\n\n' + t(lang, 'noteBodyPh') + '\n');
     setNoteChannel(channels[0]?.id || 'ideas');
     setDirty(true);
     setPreviewMode(false);
@@ -425,13 +437,14 @@ export const BrainView: React.FC<BrainViewProps> = ({
   const backlinks = React.useMemo(() => {
     if (!activeNote) return [];
     const lowTitle = activeNote.title.toLowerCase();
+    const rawTitle = rawNotes.find(n => n.id === activeNote.id)?.title.toLowerCase();
     const lowId = activeNote.id.toLowerCase();
     return notes.filter(
       (n) =>
         n.id !== activeNote.id &&
-        n.links.some((l) => l.toLowerCase() === lowTitle || l.toLowerCase() === lowId)
+        n.links.some((l) => l.toLowerCase() === lowTitle || l.toLowerCase() === rawTitle || l.toLowerCase() === lowId)
     );
-  }, [notes, activeNote]);
+  }, [notes, rawNotes, activeNote]);
 
   const handleImport = async () => {
     setImporting(true);
@@ -560,7 +573,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
       {notePaneOpen && (
         <div
           className={`split-handle ${noteResize.dragging ? 'dragging' : ''}`}
-          title="Drag to resize Note Studio (double-click to reset)"
+          title={t(lang, 'tipResize')}
           onPointerDown={noteResize.onPointerDown}
           onDoubleClick={noteResize.reset}
         />
@@ -750,7 +763,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
                 </span>
                 {activeNote.links.map((lk) => (
                   <button key={lk} type="button" className="wikilink-chip" style={{ fontSize: 11 }} onClick={() => onWikilink(lk)}>
-                    {lk}
+                    {starterLink(lang, lk)}
                   </button>
                 ))}
               </div>

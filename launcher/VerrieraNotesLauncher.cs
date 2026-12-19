@@ -14,8 +14,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("Verriera Notes contributors")]
 [assembly: AssemblyProduct("Verriera Notes")]
 [assembly: AssemblyCopyright("MIT License - Verriera Notes contributors")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace VerrieraNotesLauncher
 {

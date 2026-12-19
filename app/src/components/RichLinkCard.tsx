@@ -2,8 +2,11 @@ import React from 'react';
 import {
   BookMarked,
   Captions,
+  Check,
+  Edit3,
   ExternalLink,
   Highlighter,
+  Image as ImageIcon,
   Loader2,
   Play,
   Search,
@@ -66,6 +69,101 @@ function parsePastedTranscript(raw: string): TranscriptLine[] {
   return out;
 }
 
+export function detectLinkMeta(url: string): { provider: 'youtube' | 'x' | 'reddit' | 'web'; site: string; videoId: string | null } {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (host.includes('youtu.be')) {
+      const vid = u.pathname.replace(/^\/+/, '').split('/')[0];
+      return { provider: 'youtube', site: 'YouTube', videoId: /^[A-Za-z0-9_-]{11}$/.test(vid) ? vid : null };
+    }
+    if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
+      const v = u.searchParams.get('v');
+      if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return { provider: 'youtube', site: 'YouTube', videoId: v };
+      const m = u.pathname.match(/\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})/);
+      return { provider: 'youtube', site: 'YouTube', videoId: m ? m[1] : null };
+    }
+    if (host === 'x.com' || host === 'twitter.com' || host === 'mobile.twitter.com' || host === 'fxtwitter.com') {
+      return { provider: 'x', site: 'X', videoId: null };
+    }
+    if (host.includes('reddit.com') || host === 'redd.it') {
+      return { provider: 'reddit', site: 'Reddit', videoId: null };
+    }
+    return { provider: 'web', site: host || url, videoId: null };
+  } catch {
+    return { provider: 'web', site: url, videoId: null };
+  }
+}
+
+interface DisabledLinkCardProps {
+  url: string;
+  lang: UILanguage;
+  onEnablePreviews: () => void;
+  onAddNote: (url: string, isYoutube: boolean) => void;
+}
+
+export const DisabledLinkCard: React.FC<DisabledLinkCardProps> = ({
+  url,
+  lang,
+  onEnablePreviews,
+  onAddNote,
+}) => {
+  const meta = detectLinkMeta(url);
+  const isYt = meta.provider === 'youtube';
+  return (
+    <div className={`rich-link-card disabled-link-card provider-${meta.provider}`}>
+      <div className="rl-main" style={{ alignItems: 'center' }}>
+        <div className="rl-body">
+          <div className="rl-meta">
+            <span className={`rl-badge ${meta.provider}`}>{meta.site}</span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              Previews are off for privacy
+            </span>
+          </div>
+          <a
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="rl-title"
+            style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12.6, fontWeight: 500, color: 'var(--sky)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {url}
+          </a>
+          <div className="rl-actions" style={{ flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="rl-act-btn highlight"
+              onClick={onEnablePreviews}
+              title={t(lang, 'tipPreview')}
+            >
+              <ImageIcon size={12} /> {isYt ? 'Show thumbnail' : 'Show preview'}
+            </button>
+            <button
+              type="button"
+              className="rl-act-btn"
+              onClick={() => onAddNote(url, isYt)}
+              title={t(lang, 'addHighlightTip')}
+            >
+              <Highlighter size={12} /> Note / Highlight
+            </button>
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className="rl-act-btn"
+              style={{ marginLeft: 'auto', textDecoration: 'none' }}
+              title={t(lang, 'tipBrowser')}
+            >
+              <ExternalLink size={12} />
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 interface RichLinkCardProps {
   url: string;
   lang: UILanguage;
@@ -94,8 +192,10 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
   const [txLang, setTxLang] = React.useState('');
   const [txSearch, setTxSearch] = React.useState('');
   const [txPaste, setTxPaste] = React.useState('');
+  const [imgFailed, setImgFailed] = React.useState(false);
 
   React.useEffect(() => {
+    setImgFailed(false);
     if (previewCache.has(url)) {
       setPreview(previewCache.get(url)!);
       setLoading(false);
@@ -106,21 +206,21 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
     api
       .linkPreview(url)
       .then((data) => {
-        previewCache.set(url, data);
+        if (!data.partial) previewCache.set(url, data);
         if (alive) setPreview(data);
       })
       .catch(() => {
         if (alive) {
-          let host = url;
-          try { host = new URL(url).hostname; } catch {}
+          const meta = detectLinkMeta(url);
           setPreview({
             url,
-            provider: 'web',
-            site: host,
-            title: host,
+            provider: meta.provider,
+            site: meta.site,
+            title: meta.site,
             description: '',
             author: '',
-            image: '',
+            image: meta.videoId ? `https://i.ytimg.com/vi/${meta.videoId}/hqdefault.jpg` : '',
+            videoId: meta.videoId,
             partial: true,
           });
         }
@@ -164,7 +264,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
   };
 
   const saveHighlight = () => {
-    if (!quote.trim()) return;
+    if (!quote.trim() && !note.trim()) return;
     onAddHighlight({
       id: `hl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       quote: quote.trim(),
@@ -189,6 +289,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
 
   const p = preview!;
   const isYt = p.provider === 'youtube';
+  const thumbSrc = p.image || (p.videoId ? `https://i.ytimg.com/vi/${p.videoId}/hqdefault.jpg` : '');
   const filteredLines = txSearch.trim()
     ? txLines.filter((l) => l.text.toLowerCase().includes(txSearch.toLowerCase()))
     : txLines;
@@ -196,9 +297,21 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
   return (
     <div className={`rich-link-card provider-${p.provider}`}>
       <div className="rl-main">
-        {p.image && (
+        {thumbSrc && !imgFailed && (
           <a href={url} target="_blank" rel="noreferrer" className={`rl-thumb ${isYt ? 'yt' : ''}`} onClick={(e) => e.stopPropagation()}>
-            <img src={p.image} alt={p.title || p.site} loading="lazy" />
+            <img
+              src={thumbSrc}
+              alt={p.title || p.site}
+              loading="lazy"
+              onError={(e) => {
+                const fallback = p.videoId ? `https://i.ytimg.com/vi/${p.videoId}/hqdefault.jpg` : '';
+                if (fallback && e.currentTarget.src !== fallback) {
+                  e.currentTarget.src = fallback;
+                } else {
+                  setImgFailed(true);
+                }
+              }}
+            />
             {isYt && (
               <span className="rl-play-badge">
                 <Play size={14} fill="currentColor" />
@@ -223,7 +336,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
               onClick={() => openHighlightForm()}
               title={t(lang, 'addHighlightTip')}
             >
-              <Highlighter size={12} /> {t(lang, 'addHighlight')}
+              <Highlighter size={12} /> Note / Highlight
             </button>
             {isYt && (
               <button
@@ -241,43 +354,62 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
         </div>
       </div>
 
-      {/* Inline Book-Underline Form */}
+      {/* Inline Quote / Personal Note Editor */}
       {showAdd && (
         <div className="hl-editor">
-          <textarea
-            autoFocus
-            rows={2}
-            className="field-textarea"
-            placeholder={t(lang, 'highlightQuotePh')}
-            value={quote}
-            onChange={(e) => setQuote(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveHighlight();
-              if (e.key === 'Escape') setShowAdd(false);
-            }}
-          />
+          <div className="hl-field">
+            <label className="hl-field-lbl">Quote / sentence (optional)</label>
+            <textarea
+              autoFocus
+              rows={2}
+              className="field-textarea"
+              placeholder={t(lang, 'highlightQuotePh')}
+              value={quote}
+              onChange={(e) => setQuote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveHighlight();
+                if (e.key === 'Escape') setShowAdd(false);
+              }}
+            />
+          </div>
+          <div className="hl-field">
+            <label className="hl-field-lbl">Your note / thoughts</label>
+            <textarea
+              rows={3}
+              className="field-textarea"
+              placeholder="Write your thoughts, takeaways, or why this mattered… (Ctrl+Enter to save)"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveHighlight();
+                if (e.key === 'Escape') setShowAdd(false);
+              }}
+            />
+          </div>
           <div className="hl-editor-row">
             {isYt && (
               <input
                 className="field-input"
-                style={{ width: 92, fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                style={{ width: 96, fontFamily: 'var(--font-mono)', fontSize: 12 }}
                 placeholder="04:12"
+                title={t(lang, 'tipTime')}
                 value={timestamp}
                 onChange={(e) => setTimestamp(e.target.value)}
               />
             )}
-            <input
-              className="field-input"
-              style={{ flex: 1, fontSize: 12.5 }}
-              placeholder={t(lang, 'whyResonatedPh')}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') saveHighlight(); }}
-            />
+            <span style={{ flex: 1, fontSize: 11, color: 'var(--text-muted)' }}>
+              Enter = new line · Ctrl+Enter = save
+            </span>
             <button type="button" className="btn btn-ghost" style={{ height: 30 }} onClick={() => setShowAdd(false)}>
               {t(lang, 'cancel')}
             </button>
-            <button type="button" className="btn btn-primary" style={{ height: 30 }} disabled={!quote.trim()} onClick={saveHighlight}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ height: 30 }}
+              disabled={!quote.trim() && !note.trim()}
+              onClick={saveHighlight}
+            >
               <Highlighter size={12} /> {t(lang, 'save')}
             </button>
           </div>
@@ -393,43 +525,153 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
 interface HighlightListProps {
   highlights: Highlight[];
   lang: UILanguage;
+  onUpdate?: (hl: Highlight) => void;
   onDelete: (id: string) => void;
 }
 
-export const HighlightList: React.FC<HighlightListProps> = ({ highlights, lang, onDelete }) => {
+export const HighlightList: React.FC<HighlightListProps> = ({ highlights, lang, onUpdate, onDelete }) => {
+  const [editId, setEditId] = React.useState<string | null>(null);
+  const [eQuote, setEQuote] = React.useState('');
+  const [eNote, setENote] = React.useState('');
+  const [eTs, setETs] = React.useState('');
+
   if (!highlights?.length) return null;
+
+  const startEdit = (h: Highlight) => {
+    setEditId(h.id);
+    setEQuote(h.quote || '');
+    setENote(h.note || '');
+    setETs(h.timestamp || '');
+  };
+
+  const commitEdit = (h: Highlight) => {
+    if (!eQuote.trim() && !eNote.trim()) return;
+    onUpdate?.({
+      ...h,
+      quote: eQuote.trim(),
+      note: eNote.trim() || undefined,
+      timestamp: eTs.trim() || undefined,
+    });
+    setEditId(null);
+  };
+
   return (
     <div className="hl-list">
       {highlights.map((h) => {
         const jumpUrl = h.url ? buildTimestampUrl(h.url, h.timestamp) : '';
+        const isYt = h.url ? detectLinkMeta(h.url).provider === 'youtube' : Boolean(h.timestamp);
+        if (editId === h.id && onUpdate) {
+          return (
+            <div key={h.id} className="hl-editor" style={{ borderRadius: 9, border: '1px solid rgba(229, 169, 76, 0.35)' }}>
+              <div className="hl-field">
+                <label className="hl-field-lbl">Quote / sentence (optional)</label>
+                <textarea
+                  autoFocus
+                  rows={2}
+                  className="field-textarea"
+                  placeholder={t(lang, 'highlightQuotePh')}
+                  value={eQuote}
+                  onChange={(e) => setEQuote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) commitEdit(h);
+                    if (e.key === 'Escape') setEditId(null);
+                  }}
+                />
+              </div>
+              <div className="hl-field">
+                <label className="hl-field-lbl">Your note / thoughts</label>
+                <textarea
+                  rows={3}
+                  className="field-textarea"
+                  placeholder="Write your thoughts, takeaways, or why this mattered…"
+                  value={eNote}
+                  onChange={(e) => setENote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) commitEdit(h);
+                    if (e.key === 'Escape') setEditId(null);
+                  }}
+                />
+              </div>
+              <div className="hl-editor-row">
+                {isYt && (
+                  <input
+                    className="field-input"
+                    style={{ width: 96, fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                    placeholder="04:12"
+                    value={eTs}
+                    onChange={(e) => setETs(e.target.value)}
+                  />
+                )}
+                <span style={{ flex: 1 }} />
+                <button type="button" className="btn btn-ghost" style={{ height: 28 }} onClick={() => setEditId(null)}>
+                  {t(lang, 'cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ height: 28 }}
+                  disabled={!eQuote.trim() && !eNote.trim()}
+                  onClick={() => commitEdit(h)}
+                >
+                  <Check size={12} /> {t(lang, 'save')}
+                </button>
+              </div>
+            </div>
+          );
+        }
+
         return (
           <div key={h.id} className="hl-item">
             <div className="hl-quote-row">
               <BookMarked size={12} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 3 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="hl-quote">{h.quote}</div>
-                {(h.timestamp || h.note) && (
+                {h.quote && <div className="hl-quote">{h.quote}</div>}
+                {h.note && (
+                  <div
+                    className="hl-note"
+                    style={{
+                      marginTop: h.quote ? 4 : 0,
+                      whiteSpace: 'pre-wrap',
+                      color: h.quote ? 'var(--text-secondary)' : 'var(--text-primary)',
+                      fontSize: h.quote ? 12.2 : 13,
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    {h.note}
+                  </div>
+                )}
+                {h.timestamp && (
                   <div className="hl-meta">
-                    {h.timestamp &&
-                      (jumpUrl ? (
-                        <a href={jumpUrl} target="_blank" rel="noreferrer" className="hl-ts-pill">
-                          {h.timestamp}
-                        </a>
-                      ) : (
-                        <span className="hl-ts-pill">{h.timestamp}</span>
-                      ))}
-                    {h.note && <span className="hl-note">{h.note}</span>}
+                    {jumpUrl ? (
+                      <a href={jumpUrl} target="_blank" rel="noreferrer" className="hl-ts-pill">
+                        {h.timestamp}
+                      </a>
+                    ) : (
+                      <span className="hl-ts-pill">{h.timestamp}</span>
+                    )}
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                className="memo-act-btn hl-del"
-                title={t(lang, 'delete')}
-                onClick={() => onDelete(h.id)}
-              >
-                <Trash2 size={12} />
-              </button>
+              <div className="hl-actions">
+                {onUpdate && (
+                  <button
+                    type="button"
+                    className="memo-act-btn hl-del"
+                    title={t(lang, 'edit')}
+                    onClick={() => startEdit(h)}
+                  >
+                    <Edit3 size={12} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="memo-act-btn hl-del"
+                  title={t(lang, 'delete')}
+                  onClick={() => onDelete(h.id)}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
             </div>
           </div>
         );

@@ -9,13 +9,14 @@ interface Options {
 }
 
 export function useColumnResize({ storageKey, defaultSize, min, max, direction }: Options) {
-  const [size, setSize] = React.useState<number>(() => {
+  const [customSize, setSize] = React.useState<number | null>(() => {
     try {
       const saved = Number(localStorage.getItem(storageKey));
       if (Number.isFinite(saved) && saved >= min) return saved;
     } catch {}
-    return defaultSize;
+    return null;
   });
+  const size = customSize ?? defaultSize;
   const [dragging, setDragging] = React.useState(false);
   const startRef = React.useRef<{ x: number; size: number } | null>(null);
 
@@ -23,8 +24,9 @@ export function useColumnResize({ storageKey, defaultSize, min, max, direction }
 
   const onPointerDown = React.useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
       e.preventDefault();
-      startRef.current = { x: e.clientX, size };
+      startRef.current = { x: e.clientX, size: Math.min(size, getMax()) };
       setDragging(true);
       document.body.classList.add('col-resizing');
 
@@ -52,11 +54,11 @@ export function useColumnResize({ storageKey, defaultSize, min, max, direction }
   );
 
   const reset = React.useCallback(() => {
-    setSize(defaultSize);
+    setSize(null);
     try {
-      localStorage.setItem(storageKey, String(defaultSize));
+      localStorage.removeItem(storageKey);
     } catch {}
-  }, [defaultSize, storageKey]);
+  }, [storageKey]);
 
   return { size, setSize, dragging, onPointerDown, reset };
 }
