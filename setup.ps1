@@ -67,7 +67,7 @@ if ($hasGpu) {
     $ans = Read-Host "Install local faster-whisper + CUDA libraries now? (y/N)"
     if ($ans -match '^[Yy]') {
         Write-Host "Installing faster-whisper + CUDA runtime..." -ForegroundColor Cyan
-        & $venvPy -m pip install faster-whisper nvidia-cublas-cu12 nvidia-cudnn-cu12
+        & $venvPy -m pip install faster-whisper==1.2.1 nvidia-cublas-cu12 nvidia-cudnn-cu12
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Whisper install had warnings/errors - Verriera Notes will still work using Live Voice, Voice Clips, and Cloud API." -ForegroundColor Yellow
         }
@@ -84,7 +84,7 @@ if ($hasGpu) {
     $ans = Read-Host "Optional: install lightweight CPU faster-whisper (base/small, ~200-500MB later)? (y/N)"
     if ($ans -match '^[Yy]') {
         Write-Host "Installing CPU-friendly faster-whisper..." -ForegroundColor Cyan
-        & $venvPy -m pip install faster-whisper
+        & $venvPy -m pip install faster-whisper==1.2.1
         if ($LASTEXITCODE -ne 0) { Write-Warning "Local transcription was not installed." }
     }
 }

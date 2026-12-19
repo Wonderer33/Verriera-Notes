@@ -32,6 +32,7 @@ import { api } from '../api';
 import { appConfirm, appPrompt } from './AppDialog';
 import { resolveVoiceEngine, startBrowserDictation, type BrowserDictationController } from '../lib/voice';
 import { t } from '../lib/i18n';
+import { liveDictationLanguage } from '../lib/languages';
 import { triggerDownload } from './SharePackModal';
 
 type CanvasTool =
@@ -871,7 +872,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         onEnd: () => {
           setRecording(false);
           browserRecRef.current = null;
-          if (collected.trim()) dropVoiceBox(collected.trim(), settings.whisperLanguage === 'bg' ? 'BG live' : 'EN live');
+          if (collected.trim()) dropVoiceBox(collected.trim(), `${liveDictationLanguage(settings.whisperLanguage).toUpperCase()} live`);
         },
       });
       onToast('Speak now — click Stop to drop the concept box');

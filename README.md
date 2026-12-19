@@ -1,6 +1,8 @@
 # Verriera Notes
 
-Verriera Notes is a Windows notebook for capturing a thought, connecting it to other notes, and drawing out a plan. Write in rooms, follow [[wikilinks]] in a graph, sketch on a canvas, or keep a daily journal. The data lives in Markdown, JSON and attachment files.
+Verriera Notes is a local-first notebook for capturing a thought, connecting it to other notes, and drawing out a plan. Write in rooms, follow [[wikilinks]] in a graph, sketch on a canvas, or keep a daily journal. The data lives in Markdown, JSON and attachment files.
+
+The ready-made downloads are for **Windows x64**. On **macOS and Linux** you can run it from source: see [macOS and Linux](#macos-and-linux-run-from-source).
 
 ## Standalone Windows x64 ZIP
 
@@ -17,6 +19,30 @@ Optional local speech recognition requires internet for installation and the fir
 3. Start `Verriera Notes.exe`. The tray menu opens the app or stops the server. The default address is http://127.0.0.1:4177. Run one copy at a time.
 
 Press **Ctrl+K** to search and **Alt+P** to draw over the app. Type **[[** to link notes or **#** to add tags. The first launch creates a short tour in an empty vault.
+
+## macOS and Linux (run from source)
+
+The app is a Python server (Starlette) plus a React interface that runs in your browser, so it also runs on macOS and Linux. There is no installer, tray launcher or standalone ZIP for these systems yet, and they are less tested than Windows, so please open an issue if something breaks.
+
+You need Python 3.10 or later and Node.js 20 or later. From the project folder:
+
+~~~bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+npm --prefix app ci
+npm --prefix app run build
+.venv/bin/python server.py
+~~~
+
+Then open http://127.0.0.1:4177. Stop the server with Ctrl+C. Notes are saved in `vault/` inside the project folder; to keep them elsewhere, set `VERRIERA_NOTES_DATA` to another folder and the vault is created inside it.
+
+Optional local speech recognition: `.venv/bin/pip install faster-whisper==1.2.1`. It runs on the CPU (NVIDIA GPUs are used on Linux when CUDA is installed). Voice clips, browser dictation and cloud transcription work without it.
+
+Differences from Windows: the cloud transcription key is stored in plain text in `vault/cloud_key.json` (Windows encrypts it for your user account), and the external screen pen program is Windows-only. The in-app pen works everywhere.
+
+## Voice languages
+
+Local and cloud transcription accept every language Whisper supports (about 100). Pick one under **Settings → Default Language**, or use the language chip next to the voice button to switch between Auto, English and your interface language. **Auto-detect** chooses between English and the interface language, which keeps mixed-language dictation (for example English and Bulgarian) accurate; with an English interface it detects any language. Browser live dictation uses your browser's speech service and follows the same setting.
 
 ## Build from source
 
@@ -53,7 +79,7 @@ Back up the entire `vault/` folder privately while the app is stopped. For the s
 
 New installations bind to localhost. Local users and programs on the PC can access the running service. Phone access is optional and uses unencrypted HTTP. Use a trusted private network only. A paired device can read and change the vault. Keep the PIN and QR code private and regenerate the PIN to revoke access.
 
-Local and Auto voice modes use local Whisper or record a clip. Model downloads may be required. Browser dictation and some system voices may use online services. Cloud transcription sends audio to the selected provider. Its key is saved in plain text in `vault/cloud_key.json`. Rich previews are off on new installs. Enabling them contacts external websites and can disclose URLs. Requesting captions may contact YouTube. Previously saved settings are retained.
+Local and Auto voice modes use local Whisper or record a clip. Model downloads may be required. Browser dictation and some system voices may use online services. Cloud transcription sends audio to the selected provider. On Windows its key is encrypted for your user account with DPAPI in `vault/cloud_key.json`; on macOS and Linux it is saved there in plain text. Rich previews are off on new installs. Enabling them contacts external websites and can disclose URLs. Requesting captions may contact YouTube. Previously saved settings are retained.
 
 ## License
 

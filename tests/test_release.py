@@ -195,3 +195,83 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(heat["dailyFocus"], "Test 123")
         cleared = self.api("daily", {"focus": "", "body": ""}, method="PUT", params={"day": day})
         self.assertFalse(cleared["stats"]["heatmap"].get(day, {}).get("hasDaily", False))
+
+    def test_request_body_limit(self):
+        limiter_cls = self.app["_BodyLimitMiddleware"]
+
+        async def echo(scope, receive, send):
+            body = b""
+            more = True
+            while more:
+                message = await receive()
+                body += message.get("body", b"")
+                more = message.get("more_body", False)
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": str(len(body)).encode()})
+
+        def call(path, chunks, content_length=None):
+            headers = [(b"content-length", str(content_length).encode())] if content_length is not None else []
+            scope = {"type": "http", "method": "POST", "path": path, "headers": headers}
+            messages = [{"type": "http.request", "body": c, "more_body": i < len(chunks) - 1}
+                        for i, c in enumerate(chunks)]
+            sent = []
+
+            async def receive():
+                return messages.pop(0) if messages else {"type": "http.disconnect"}
+
+            async def send(message):
+                sent.append(message)
+
+            asyncio.run(limiter_cls(echo)(scope, receive, send))
+            return sent[0]["status"], b"".join(m.get("body", b"") for m in sent[1:])
+
+        with patch.dict(self.app["_BodyLimitMiddleware"].__call__.__globals__,
+                        {"MAX_REQUEST_BODY_BYTES": 10, "MAX_IMPORT_BODY_BYTES": 20}):
+            self.assertEqual(call("/api/memos", [b"12345", b"67890"]), (200, b"10"))
+            self.assertEqual(call("/api/memos", [b"123456", b"78901"])[0], 413)
+            self.assertEqual(call("/api/memos", [b"1"], content_length=11)[0], 413)
+            self.assertEqual(call("/api/share/import", [b"x" * 15]), (200, b"15"))
+            self.assertEqual(call("/api/share/import", [b"x" * 21])[0], 413)
+
+    def test_voice_languages(self):
+        auto_languages, pick_language = self.app["auto_languages"], self.app["pick_language"]
+        self.assertEqual(auto_languages("bg"), ("en", "bg"))
+        self.assertEqual(auto_languages("es"), ("en", "es"))
+        self.assertIsNone(auto_languages("en"))
+        probs = [("ru", 0.5), ("bg", 0.3), ("en", 0.1), ("es", 0.1)]
+        # A Bulgarian interface keeps auto-detect on English/Bulgarian even when Russian scores higher.
+        self.assertEqual(pick_language(probs, ("en", "bg"))[0], "bg")
+        self.assertEqual(pick_language(probs)[0], "ru")
+        self.assertEqual(pick_language([], None), ("en", 0.0))
+        service = self.app["whisper_service"]
+        with patch.object(type(service), "available", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "Unsupported language"):
+                service.transcribe(b"audio", "xx")
+
+    def test_pair_endpoint_hardening(self):
+        from starlette.requests import Request as HTTPRequest
+
+        def pair(body, client="192.0.2.7"):
+            sent = False
+
+            async def receive():
+                nonlocal sent
+                if sent:
+                    return {"type": "http.disconnect"}
+                sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            req = HTTPRequest({"type": "http", "method": "POST", "path": "/api/auth/pair",
+                               "headers": [], "client": (client, 5000)}, receive)
+            return asyncio.run(self.app["api_auth_pair"](req)).status_code
+
+        self.assertEqual(pair(b"not json"), 400)
+        self.assertEqual(pair(b"[1, 2]"), 400)
+        failed = self.app["_failed_pairs"]
+        failed["198.51.100.1"] = [0.0]  # a failure from long ago
+        self.assertEqual(pair(b'{"pin": "000000x"}'), 403)
+        self.assertNotIn("198.51.100.1", failed)
+        self.assertIn("192.0.2.7", failed)
+        pin = self.app["_load_lan_auth"]()["pin"]
+        self.assertEqual(pair(json.dumps({"pin": pin}).encode()), 200)
+        self.assertNotIn("192.0.2.7", failed)

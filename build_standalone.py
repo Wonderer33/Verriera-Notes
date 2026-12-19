@@ -42,7 +42,7 @@ def build():
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
             out.write(ROOT / "Verriera Notes.exe", "Verriera Notes.exe")
             for name in ("server.py", "LICENSE", "THIRD_PARTY_NOTICES.txt",
-                         "Add Voice Recognition.cmd", "install_voice.py"):
+                         "Add Voice Recognition.cmd", "install_voice.py", "requirements-voice.txt"):
                 out.write(ROOT / name, "Files/" + name)
             dist = ROOT / "app" / "dist"
             assets = re.findall(r'"/(assets/index-[\w-]+\.(?:css|js))"', (dist / "index.html").read_text("utf8"))

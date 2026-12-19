@@ -33,7 +33,7 @@ export interface BrowserDictationController {
 }
 
 export function startBrowserDictation(
-  language: 'auto' | 'en' | 'bg',
+  language: string,
   callbacks: {
     onText: (finalText: string) => void;
     onError: (msg: string) => void;
@@ -48,7 +48,8 @@ export function startBrowserDictation(
     return { stop: () => {} };
   }
   const rec = new SR();
-  rec.lang = language === 'bg' ? 'bg-BG' : 'en-US';
+  const spoken = language === 'auto' ? 'en' : language;
+  rec.lang = spoken === 'en' ? 'en-US' : spoken === 'bg' ? 'bg-BG' : spoken;
   rec.continuous = true;
   rec.interimResults = false;
   rec.onresult = (ev: any) => {

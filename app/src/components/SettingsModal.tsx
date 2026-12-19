@@ -5,6 +5,7 @@ import type { PhoneInfo, Settings, UILanguage, WhisperStatus } from '../types';
 import { api } from '../api';
 import { browserSpeechSupported, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
 import { t, UI_LANGUAGES } from '../lib/i18n';
+import { sortedLanguages } from '../lib/languages';
 
 interface SettingsModalProps {
   open: boolean;
@@ -314,9 +315,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => onSave({ whisperLanguage: e.target.value as any })}
                 >
                   <option value="auto">{t(lang, 'langAuto')}</option>
-                  <option value="en">{t(lang, 'langEn')}</option>
-                  <option value="bg">{t(lang, 'langBg')}</option>
+                  {sortedLanguages(lang).map(({ code, name }) => (
+                    <option key={code} value={code}>
+                      {name}
+                    </option>
+                  ))}
                 </select>
+                <span style={{ fontSize: 11.2, color: 'var(--text-muted)', lineHeight: 1.45 }}>{t(lang, 'langAutoHint')}</span>
               </label>
             </div>
 
@@ -491,7 +496,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={!!settings.lanAccess}
                     onChange={(e) => {
                       onSave({ lanAccess: e.target.checked });
-                      onToast(t(lang, 'lanRestartHint'));
+                      onToast(
+                        e.target.checked
+                          ? `${t(lang, 'phoneHttpsNote')} ${t(lang, 'lanRestartHint')}`
+                          : t(lang, 'lanRestartHint')
+                      );
                     }}
                   />
                   <span className="mini-switch-track" />
@@ -515,6 +524,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <li>{t(lang, 'phoneStep3')}</li>
                         <li>{t(lang, 'phoneStep4')}</li>
                       </ol>
+                      <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--rose)', lineHeight: 1.45 }}>
+                        {t(lang, 'phoneHttpsNote')}
+                      </div>
                     </div>
 
                     {phoneInfo && (
@@ -542,9 +554,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 <RefreshCw size={11.5} className={rotatingPin ? 'spin' : ''} /> {t(lang, 'regeneratePin')}
                               </button>
                             </div>
-                          </div>
-                          <div style={{ fontSize: 11.2, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                            {t(lang, 'phoneHttpsNote')}
                           </div>
                         </div>
                       </div>

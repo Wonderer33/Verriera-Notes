@@ -15,6 +15,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -63,10 +64,21 @@ MAX_AUDIO_BYTES = 25_000_000
 MAX_UPLOAD_BYTES = 25_000_000
 MAX_IMPORT_ASSETS = 100
 MAX_IMPORT_TOTAL_BYTES = 50_000_000
+# Request bodies: the largest upload (25 MB) plus multipart overhead, and share packs whose
+# attachments arrive base64-encoded (50 MB decoded is ~67 MB) next to their notes.
+MAX_REQUEST_BODY_BYTES = 32_000_000
+MAX_IMPORT_BODY_BYTES = 80_000_000
 MAX_SECONDS = 300
 SAMPLE_RATE = 16000
 IDLE_UNLOAD_SECONDS = 900
-ALLOWED_LANGS = ("en", "bg")
+# Every language Whisper can transcribe. Mirrors WHISPER_LANGUAGES in app/src/lib/languages.ts.
+WHISPER_LANGUAGES = (
+    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it", "id", "hi", "fi", "vi",
+    "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur", "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk",
+    "te", "fa", "lv", "bn", "sr", "az", "sl", "kn", "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw",
+    "gl", "mr", "pa", "si", "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo",
+    "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln", "ha", "ba", "jw", "su", "yue",
+)
 DEFAULT_VOCAB = "Verriera Notes, Markdown, canvas, YouTube."
 _DLL_HANDLES: list = []
 
@@ -256,8 +268,22 @@ def _add_cuda_dlls() -> None:
                     os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
 
 
-def pick_language(probabilities, allowed: Sequence[str] = ALLOWED_LANGS) -> Tuple[str, float]:
-    scores = {lang: float(dict(probabilities or []).get(lang, 0.0)) for lang in allowed}
+def auto_languages(ui_language: str) -> Optional[Tuple[str, ...]]:
+    """Languages auto-detect chooses between: English and the interface language, or any (None) for an English UI.
+
+    Narrowing the choice keeps short, code-switched clips (for example English and Bulgarian) from being
+    mistaken for a close neighbour such as Russian or Macedonian.
+    """
+    if ui_language in WHISPER_LANGUAGES and ui_language != "en":
+        return ("en", ui_language)
+    return None
+
+
+def pick_language(probabilities, allowed: Optional[Sequence[str]] = None) -> Tuple[str, float]:
+    probs = {str(lang): float(p) for lang, p in (probabilities or [])}
+    if allowed is None:
+        allowed = [lang for lang in probs if lang in WHISPER_LANGUAGES] or ["en"]
+    scores = {lang: probs.get(lang, 0.0) for lang in allowed}
     best = max(allowed, key=lambda lang: scores[lang])
     total = sum(scores.values())
     return best, (scores[best] / total if total > 0 else 0.0)
@@ -432,12 +458,13 @@ class WhisperService:
             raise RuntimeError("Audio recording is too large (max 25 MB).")
         if language in ("", None, "auto"):
             lang_arg = None
-        elif language in ALLOWED_LANGS:
+        elif language in WHISPER_LANGUAGES:
             lang_arg = language
         else:
-            raise RuntimeError("Language must be auto, en, or bg.")
+            raise RuntimeError("Unsupported language. Use auto or a Whisper language code such as en, es or de.")
 
         st = load_settings()
+        candidates = auto_languages(str(st.get("uiLanguage") or "en"))
         target_model = model_name or st.get("whisperModel") or self.installed_models()[0]
         started = time.monotonic()
         audio = decode_audio(data)
@@ -456,7 +483,7 @@ class WhisperService:
             detected = lang_arg
             if auto:
                 _, info = model.transcribe(audio, language=None)
-                detected, share = pick_language(getattr(info, "all_language_probs", None))
+                detected, share = pick_language(getattr(info, "all_language_probs", None), candidates)
             if auto and mixed:
                 parts = list(_phrases(audio))
                 texts = []
@@ -464,7 +491,7 @@ class WhisperService:
                     part_lang = detected
                     if len(parts) > 1:
                         _, info = model.transcribe(part, language=None)
-                        best, pshare = pick_language(getattr(info, "all_language_probs", None))
+                        best, pshare = pick_language(getattr(info, "all_language_probs", None), candidates)
                         if pshare >= 0.72:
                             part_lang = best
                     segments, _ = model.transcribe(
@@ -759,7 +786,7 @@ def cloud_transcribe(data: bytes, filename: str, language: str = "auto") -> Dict
 
     add_field("model", model)
     add_field("response_format", "verbose_json")
-    if language in ("en", "bg"):
+    if language in WHISPER_LANGUAGES:
         add_field("language", language)
     parts.append(
         (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_name}\"\r\n"
@@ -3265,9 +3292,17 @@ _failed_pairs: Dict[str, List[float]] = {}
 
 async def api_auth_pair(request: Request):
     import hmac
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "Send the PIN as JSON."}, status_code=400)
     host = request.client.host if request.client else ""
     now = time.monotonic()
+    # Forget failures older than the one-minute window so the tracker cannot grow without bound.
+    for seen_host in [h for h, times in _failed_pairs.items() if not times or times[-1] <= now - 60]:
+        del _failed_pairs[seen_host]
     recent = [t for t in _failed_pairs.get(host, []) if t > now - 60]
     if len(recent) >= 5:
         return JSONResponse({"error": "Wait one minute before trying again."}, status_code=429)
@@ -3364,6 +3399,10 @@ async def api_open_vault(request: Request):
                 subprocess.Popen(["explorer.exe", f"/select,{select_file}"])
             else:
                 os.startfile(str(target))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", str(select_file)] if select_file else ["open", str(target)])
+        elif shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", str(select_file.parent if select_file else target)])
         return JSONResponse({"ok": True, "path": str(select_file or target)})
     except Exception as exc:
         return JSONResponse({"error": str(exc)}, status_code=500)
@@ -3511,7 +3550,52 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
         return response
 
 
+class _BodyLimitMiddleware:
+    """Reject request bodies over the size limit before any endpoint parses them."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+        limit = MAX_IMPORT_BODY_BYTES if scope["path"] == "/api/share/import" else MAX_REQUEST_BODY_BYTES
+        too_large = JSONResponse({"error": "Request is too large."}, status_code=413)
+        declared = dict(scope.get("headers") or []).get(b"content-length", b"")
+        if declared.isdigit() and int(declared) > limit:
+            await too_large(scope, receive, send)
+            return
+        chunks: List[bytes] = []
+        size = 0
+        more = True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            size += len(chunk)
+            if size > limit:
+                await too_large(scope, receive, send)
+                return
+            chunks.append(chunk)
+            more = message.get("more_body", False)
+        body = b"".join(chunks)
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if replayed:
+                return await receive()
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay, send)
+
+
 app = Starlette(routes=routes)
+# The last middleware added runs first: host, origin and PIN checks happen before any body is read.
+app.add_middleware(_BodyLimitMiddleware)
 app.add_middleware(_LanAuthMiddleware)
 
 

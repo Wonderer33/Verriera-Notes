@@ -10,8 +10,11 @@ PIP = "https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dc
 SHA = "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
 root = Path(__file__).resolve().parent
 target = root / "voice"
+lockfile = root / "requirements-voice.txt"
 if target.exists():
     sys.exit("Voice add-on already installed. Restart Verriera Notes.")
+if not lockfile.is_file():
+    sys.exit(f"Missing {lockfile.name}; reinstall Verriera Notes.")
 with tempfile.TemporaryDirectory(dir=root) as tmp:
     wheel = Path(tmp) / "pip.whl"
     urllib.request.urlretrieve(PIP, wheel)
@@ -22,7 +25,9 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
         sys.executable, "-c",
         "import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module('pip', run_name='__main__')",
         str(wheel), "--isolated", "--disable-pip-version-check", "install", "--target", str(packages),
-        "--only-binary=:all:", "--no-compile", "--no-warn-script-location", "faster-whisper==1.2.1",
+        "--only-binary=:all:", "--no-compile", "--no-warn-script-location",
+        # Every wheel, including transitive dependencies, must match its locked SHA-256.
+        "--require-hashes", "-r", str(lockfile),
     ], check=True)
     # Close native libraries before renaming their directory on Windows.
     subprocess.run([sys.executable, "-c",

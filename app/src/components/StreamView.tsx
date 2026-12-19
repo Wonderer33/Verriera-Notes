@@ -33,6 +33,7 @@ import { MarkdownView } from './MarkdownView';
 import { formatDateHeading, formatTimeShort, toggleTaskLine, useTTS } from '../lib/tts';
 import { resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
 import { localeOf, t } from '../lib/i18n';
+import { languageName, liveDictationLanguage, quickLanguages } from '../lib/languages';
 import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from './RichLinkCard';
 import { triggerDownload } from './SharePackModal';
 
@@ -353,7 +354,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
       browserRecRef.current = startBrowserDictation(settings.whisperLanguage, {
         onText: (chunk) => {
           setDraft((prev) => (prev ? `${prev.trim()} ${chunk}` : chunk));
-          setPendingLang(settings.whisperLanguage === 'bg' ? 'bg' : 'en');
+          setPendingLang(liveDictationLanguage(settings.whisperLanguage));
         },
         onError: (msg) => onToast(msg),
         onEnd: () => {
@@ -365,7 +366,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
           setRecording(false);
         },
       });
-      onToast(`Live dictation active (${settings.whisperLanguage === 'bg' ? 'BG' : 'EN'}) — speak now`);
+      onToast(`Live dictation active (${liveDictationLanguage(settings.whisperLanguage).toUpperCase()}) — speak now`);
       return;
     }
 
@@ -489,7 +490,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
   };
 
   const cycleLang = () => {
-    const order: ('auto' | 'en' | 'bg')[] = ['auto', 'en', 'bg'];
+    const order = quickLanguages(settings.whisperLanguage, lang);
     const next = order[(order.indexOf(settings.whisperLanguage) + 1) % order.length];
     onUpdateSettings({ whisperLanguage: next });
   };
@@ -1120,7 +1121,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
               <button
                 type="button"
                 className="lang-chip"
-                title={t(lang, 'tipDictation')}
+                title={`${t(lang, 'tipDictation')}: ${settings.whisperLanguage === 'auto' ? t(lang, 'langAuto') : languageName(settings.whisperLanguage, lang)}`}
                 onClick={cycleLang}
               >
                 <Languages size={11} style={{ marginRight: 3, verticalAlign: -1 }} />

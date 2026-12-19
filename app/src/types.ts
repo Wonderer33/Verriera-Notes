@@ -331,7 +331,8 @@ export interface Settings {
   homeConfig?: HomeConfig;
   voiceEngine: VoiceEngine;
   whisperModel: string;
-  whisperLanguage: 'auto' | 'en' | 'bg';
+  /** 'auto' or a Whisper language code (see lib/languages.ts). */
+  whisperLanguage: string;
   whisperMixed: boolean;
   saveAudioClips: boolean;
   streamOrder: 'chat' | 'feed';
