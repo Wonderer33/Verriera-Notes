@@ -1,5 +1,6 @@
 # Local user data, credentials and machine-specific settings
 /vault/
+/verriera-backups/
 /logs/
 /python_path.txt
 .env

@@ -6,6 +6,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 from starlette.routing import Route
 
+from .api.storage import api_checks, api_storage, lifespan
 from .api.share import api_share_export, api_share_import
 from .api.system import api_auth_pair, api_auth_status, api_phone_info, api_phone_regenerate_pin, api_shutdown
 from .api.vault import (
@@ -68,6 +69,8 @@ seed_vault_if_empty()
 write_agents_and_index()
 
 routes = [
+    Route("/api/storage", api_storage, methods=["GET", "POST"]),
+    Route("/api/home/checks", api_checks, methods=["GET", "PATCH"]),
     Route("/api/bootstrap", api_bootstrap, methods=["GET"]),
     Route("/api/settings", api_settings, methods=["GET", "PATCH", "PUT"]),
     Route("/api/channels", api_channels, methods=["GET", "POST", "PUT"]),
@@ -112,7 +115,7 @@ routes = [
     Route("/{path:path}", spa_fallback, methods=["GET"]),
 ]
 
-app = Starlette(routes=routes)
+app = Starlette(routes=routes, lifespan=lifespan)
 
 # The last middleware added runs first: host, origin and PIN checks happen before any body is read.
 app.add_middleware(_BodyLimitMiddleware)

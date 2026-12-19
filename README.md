@@ -91,6 +91,12 @@ If you use an AI coding assistant, give it a fresh checkout with sample data. Th
 
 ## Data and privacy
 
+**Storage and recovery.** Saved notes live in the PC vault. Unsynced Stream entries live only in the current browser until Sync succeeds. When entries are pending, use **Download copy** before clearing site data or changing browsers. The recovery file can be imported through Share after a loss. It contains entry text and attachment references, not the attachment files. A damaged queue is downloaded as raw JSON for manual recovery. Browser persistence is requested where available and does not prevent deliberate deletion. Home checkmarks are merged into `vault/home-checks.json` when you open Home online. Existing vault values take priority over older browser data.
+
+**Settings → Vault & Integrations** shows the browser storage estimate and persistence status. On the host PC it also shows the vault size and backup location. While the server runs, it checks at startup and hourly for a missing daily backup. It keeps seven daily ZIPs in `verriera-backups/` beside the vault. **Back up now** makes an additional copy that stays until you delete it. Backups contain private data in unencrypted ZIPs. They exclude the cloud key and pairing credentials. Keep a separate copy on another drive.
+
+**Restore** by stopping the app, preserving the existing vault under a different name, and extracting the ZIP's `vault/` folder to the original location. Restart, check your notes, then reconfigure any cloud key and pair your devices again.
+
 Back up the entire `vault/` folder privately while the app is stopped. For the setup-based edition only, copy it beside the launcher before starting an upgrade. Never publish your working folder. Share packs can include private entries, audio and files. They omit settings and some large files, so use a separate backup.
 
 New installations bind to localhost. Local users and programs on the PC can access the running service. Phone access is optional and uses unencrypted HTTP. Use a trusted private network only. A paired device can read and change the vault. Keep the PIN and QR code private and regenerate the PIN to revoke access.

@@ -108,6 +108,31 @@ async function test() {
   await Promise.all([a, b]);
   assert.equal(calls, 1);
   assert.deepEqual(sync.readSyncQueue().map(q => q.payload.body), ['two']);
+  const download = sync.recoveryDownload();
+  assert.equal(download.data.format, 'verriera-notes-share');
+  assert.equal(download.data.includes.memos[0].body, 'two');
+  assert.equal(sync.getPendingSyncCount(), 1);
+  api.createMemo = async () => { throw new Error('rejected'); };
+  assert.deepEqual(await sync.flushSyncQueue(), { pushed: 0, remaining: 1, needsPair: false });
+  let retryId;
+  api.createMemo = async payload => { retryId = payload.id; throw new Error('pending'); };
+  await sync.flushSyncQueue();
+  assert.equal(retryId, download.data.includes.memos[0].id);
+  let requested = 0;
+  Object.defineProperty(global, 'navigator', { configurable: true, value: {
+    storage: { persisted: async () => false, persist: async () => { requested++; return false; } }
+  } });
+  await sync.requestPersistence();
+  assert.equal(requested, 1);
+  navigator.storage.persisted = async () => true;
+  await sync.requestPersistence();
+  assert.equal(requested, 1);
+  const original = storage.get('atrium.syncQueue');
+  storage.set('atrium.syncQueue', 'broken');
+  assert.equal(sync.getPendingSyncCount(), -1);
+  assert.throws(() => sync.enqueueOfflineMemo({ body: 'keep' }));
+  assert.equal(sync.recoveryDownload().data.raw, 'broken');
+  storage.set('atrium.syncQueue', original);
   localStorage.setItem = () => { throw new Error('quota'); };
   assert.throws(() => sync.enqueueOfflineMemo({ body: 'three' }), /storage unavailable/);
   console.log('Voice selection, offline queue and quota checks passed.');

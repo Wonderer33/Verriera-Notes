@@ -59,6 +59,69 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result.status_code, status, result.body)
         return json.loads(result.body)
 
+    def test_home_checks_migrate_without_replacing_newer_changes(self):
+        day = "2026-03-01"
+
+        def change(payload, expected=200):
+            req = Request(payload, method="PATCH")
+            req.query_params = {"day": day}
+            res = asyncio.run(self.app["api_checks"](req))
+            self.assertEqual(res.status_code, expected)
+            return json.loads(res.body)
+
+        legacy = {"legacy": {day: {"routine": {"0": True}}, "2026-02-28": {"custom": {"w:3": True}}}}
+        self.assertTrue(change(legacy)["routine"]["0"])
+        change({"changes": {"routine": {"0": False}, "custom": {"a:0": True}}})
+        self.assertEqual(change(legacy), {"routine": {"0": False}, "custom": {"a:0": True}})
+        before = self.app["CHECKS"].read_bytes()
+        self.assertTrue(json.loads(before)["2026-02-28"]["custom"]["w:3"])
+        change({"changes": {"routine": {"1": "yes"}}}, 400)
+        self.assertEqual(self.app["CHECKS"].read_bytes(), before)
+
+    def test_backup_contents_rotation_and_host_access(self):
+        from types import SimpleNamespace
+        import zipfile
+        storage = self.app["api_storage"]
+        req = Request({})
+        req.client = SimpleNamespace(host="192.0.2.3")
+        self.assertEqual(asyncio.run(storage(req)).status_code, 403)
+        directory = self.app["BACKUPS"]
+        self.assertFalse(directory.exists())
+        req.client.host = "127.0.0.1"
+        for key in ("CLOUD_KEY_FILE", "LAN_AUTH_FILE"):
+            self.app[key].write_text("private", encoding="utf-8")
+        vault = self.app["VAULT_DIR"]
+        (vault / "example.md").write_text("original", encoding="utf-8")
+        result = asyncio.run(storage(req))
+        self.assertEqual(result.status_code, 200, result.body)
+        manual, = directory.glob("manual-*.zip")
+        with zipfile.ZipFile(manual) as z:
+            self.assertEqual(z.read("vault/example.md"), b"original")
+            self.assertNotIn("vault/cloud_key.json", z.namelist())
+            self.assertNotIn("vault/lan_auth.json", z.namelist())
+        for n in range(1, 8):
+            with zipfile.ZipFile(directory / f"auto-2001-01-0{n}.zip", "w") as old:
+                old.comment = self.app["_MARKER"]
+        self.app["_snapshot"](True)
+        self.app["_snapshot"](True)
+        self.assertEqual(len(list(directory.glob("auto-*.zip"))), 7)
+        self.assertFalse((directory / "auto-2001-01-01.zip").exists())
+        self.assertTrue(manual.is_file())
+        with patch.object(zipfile.ZipFile, "write", side_effect=OSError("Disk full")):
+            self.assertEqual(asyncio.run(storage(req)).status_code, 503)
+        self.assertEqual(list(directory.glob("manual-*.zip")), [manual])
+
+    def test_offline_import_and_retry_share_one_entry(self):
+        item = {"id": "offline-123-abc", "body": "unsynced", "channel": "inbox"}
+        pack = {"format": "verriera-notes-share", "includes": {"memos": [item]}}
+        self.api("memos", item, 201)
+        self.assertEqual(self.api("share_import", pack)["imported"]["skipped"], 1)
+        self.assertEqual(self.api("memos", item)["memo"]["body"].strip(), "unsynced")
+        self.api("memos", dict(item, body="different"), 409)
+        item["id"] = "offline-124-abc"
+        self.assertEqual(self.api("share_import", pack)["imported"]["memos"], 1)
+        self.assertEqual(self.api("memos", item)["memo"]["body"].strip(), "unsynced")
+
     def test_create_update_delete(self):
         for kind, plural in (("note", "notes"), ("canvas", "canvases")):
             title = "Long Title " * 10

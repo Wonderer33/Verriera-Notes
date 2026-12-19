@@ -51,7 +51,21 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export type HomeChecks = Partial<Record<'routine' | 'custom', Record<string, boolean>>>;
+export interface StorageInfo {
+  vaultBytes: number;
+  fileCount: number;
+  backupPath: string;
+  backups: number;
+  latest: number | null;
+  error: string;
+}
+
 export const api = {
+  storage: (backup = false) => req<StorageInfo>('/api/storage', { method: backup ? 'POST' : 'GET' }),
+  homeChecks: (day: string, patch?: { legacy?: Record<string, HomeChecks>; changes?: HomeChecks }) =>
+    req<HomeChecks>('/api/home/checks?day=' + encodeURIComponent(day),
+      patch ? { method: 'PATCH', body: JSON.stringify(patch) } : undefined),
   authStatus: () => req<AuthStatus>('/api/auth/status'),
   pairPin: (pin: string) =>
     req<{ ok: boolean }>('/api/auth/pair', {

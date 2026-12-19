@@ -36,7 +36,7 @@ import type {
   Settings,
   StatsData,
 } from '../types';
-import { api, saveCalendarItems } from '../api';
+import { api, saveCalendarItems, type HomeChecks } from '../api';
 import { readItems, scheduleRows, timeLabel } from '../lib/calendar';
 import { HeatmapCalendar } from './HeatmapCalendar';
 import { VerrieraLogo } from './VerrieraLogo';
@@ -118,7 +118,7 @@ interface HomeViewProps {
   onSync?: () => void;
   syncing?: boolean;
   pendingSyncCount?: number;
-  onCreateMemo: (payload: Partial<Memo> & { body: string }) => Promise<void>;
+  onCreateMemo: (payload: Partial<Memo> & { body: string }) => Promise<boolean>;
   onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -209,6 +209,24 @@ function TodaySchedule({ date, lang, onOpenCalendar, onStatsChange, onToast }: S
   );
 }
 
+function legacyChecks() {
+  const history: Record<string, HomeChecks> = {};
+  try {
+    for (const key of Object.keys(localStorage)) {
+      const match = /^atrium\.(routine|custom)Done\.(\d{4}-\d{2}-\d{2})$/.exec(key);
+      if (!match) continue;
+      try {
+        const values = JSON.parse(localStorage.getItem(key) || '{}');
+        if (values && typeof values === 'object' && !Array.isArray(values) &&
+            Object.values(values).every(v => typeof v === 'boolean')) {
+          (history[match[2]] ??= {})[match[1] as keyof HomeChecks] = values;
+        }
+      } catch { /* Leave unreadable legacy values untouched. */ }
+    }
+  } catch { /* The vault works without browser storage. */ }
+  return history;
+}
+
 export const HomeView: React.FC<HomeViewProps> = ({
   settings,
   channels,
@@ -291,23 +309,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [customLinkInputs, setCustomLinkInputs] = React.useState<Record<string, { label: string; url: string }>>({});
 
   const todayIso = toIsoDate(now);
-  const routineDoneKey = `atrium.routineDone.${todayIso}`;
-  const customDoneKey = `atrium.customDone.${todayIso}`;
+  const [checks, setChecks] = React.useState<HomeChecks>({});
+  const [checksBusy, setChecksBusy] = React.useState(true);
+  const [checksFailed, setChecksFailed] = React.useState(false);
+  const checksRequest = React.useRef(0);
+  const imported = React.useRef(false);
+  const { routine: routineDone = {}, custom: customDone = {} } = checks;
 
-  const [routineDone, setRoutineDone] = React.useState<Record<string, boolean>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(routineDoneKey) || '{}') || {};
-    } catch {
-      return {};
-    }
-  });
-  const [customDone, setCustomDone] = React.useState<Record<string, boolean>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(customDoneKey) || '{}') || {};
-    } catch {
-      return {};
-    }
-  });
+  React.useEffect(() => {
+    const id = ++checksRequest.current;
+    const legacy = imported.current ? {} : legacyChecks();
+    setChecksBusy(true);
+    if (!imported.current) setChecks(legacy[todayIso] || {});
+    api.homeChecks(todayIso, Object.keys(legacy).length ? { legacy } : undefined)
+      .then(data => {
+        if (checksRequest.current !== id) return;
+        imported.current = true;
+        setChecks(data);
+        setChecksFailed(false);
+      })
+      .catch(() => {
+        if (checksRequest.current === id) setChecksFailed(true);
+      })
+      .finally(() => {
+        if (checksRequest.current === id) setChecksBusy(false);
+      });
+    return () => { checksRequest.current++; };
+  }, [todayIso, syncVersion]);
 
   React.useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 15000);
@@ -398,28 +426,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
     patchCfg({ customWidgets: next });
   };
 
-  const toggleRoutineDone = (idx: number) => {
-    const next = { ...routineDone, [idx]: !routineDone[idx] };
-    setRoutineDone(next);
+  const toggleCheck = async (group: keyof HomeChecks, key: string) => {
+    const id = ++checksRequest.current;
+    setChecksBusy(true);
     try {
-      localStorage.setItem(routineDoneKey, JSON.stringify(next));
-    } catch {}
-  };
-
-  const toggleCustomDone = (key: string) => {
-    const next = { ...customDone, [key]: !customDone[key] };
-    setCustomDone(next);
-    try {
-      localStorage.setItem(customDoneKey, JSON.stringify(next));
-    } catch {}
+      const changes = { [group]: { [key]: !checks[group]?.[key] } };
+      const saved = await api.homeChecks(todayIso, { changes });
+      if (id === checksRequest.current) setChecks(saved);
+    } catch { onToast(t(lang, 'checkError')); }
+    finally { if (id === checksRequest.current) setChecksBusy(false); }
   };
 
   const handleQuickSave = async () => {
     if (!quickText.trim()) return;
-    await onCreateMemo({ channel: quickCh, body: quickText.trim() });
-    setQuickText('');
-    setQuickOpen(false);
-    onToast(`Saved to #${quickCh}`);
+    try {
+      const saved = await onCreateMemo({ channel: quickCh, body: quickText.trim() });
+      setQuickText('');
+      setQuickOpen(false);
+      if (saved) onToast(`Saved to #${quickCh}`);
+    } catch (err: any) { onToast(err.message); }
   };
 
   const handleAddTask = async () => {
@@ -428,8 +453,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
       channels.find((c) => c.id === 'to-do-list' || c.name.includes('to-do'))?.id ||
       channels[0]?.id ||
       'inbox';
-    await onCreateMemo({ channel: taskRoom, body: `- [ ] ${taskInput.trim()}`, kind: 'task' });
-    setTaskInput('');
+    try {
+      await onCreateMemo({ channel: taskRoom, body: `- [ ] ${taskInput.trim()}`, kind: 'task' });
+      setTaskInput('');
+    } catch (err: any) { onToast(err.message); }
   };
 
   const openTasks = React.useMemo(() => {
@@ -625,7 +652,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <input
                   type="checkbox"
                   checked={!!routineDone[idx]}
-                  onChange={() => toggleRoutineDone(idx)}
+                  disabled={checksBusy || checksFailed}
+                  onChange={() => toggleCheck('routine', String(idx))}
                 />
                 <span className={routineDone[idx] ? 'done' : ''}>{routineLabel(item)}</span>
                 {customizing && (
@@ -831,7 +859,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <input
                     type="checkbox"
                     checked={!!customDone[k]}
-                    onChange={() => toggleCustomDone(k)}
+                    disabled={checksBusy || checksFailed}
+                    onChange={() => toggleCheck('custom', k)}
                   />
                   <span className={customDone[k] ? 'done' : ''}>{item}</span>
                   {customizing && (
@@ -968,6 +997,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <div className="hm-wrap">
       <div className="hm-inner">
+        {checksFailed && <div role="alert" className="queue-warning">{t(lang, 'checkError')}</div>}
         {/* Clean Minimal Hero */}
         <header className="hm-hero">
           <div className="hm-title">

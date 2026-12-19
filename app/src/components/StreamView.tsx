@@ -57,7 +57,7 @@ interface StreamViewProps {
   settings: Settings;
   whisper: WhisperStatus;
   onClearFilters: () => void;
-  onCreateMemo: (payload: Partial<Memo> & { body: string }) => Promise<void>;
+  onCreateMemo: (payload: Partial<Memo> & { body: string }) => Promise<boolean>;
   onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
   onDeleteMemo: (id: string) => Promise<void>;
   onWikilink: (target: string) => void;

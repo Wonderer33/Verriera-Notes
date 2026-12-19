@@ -2,10 +2,64 @@ import React from 'react';
 import QRCode from 'qrcode';
 import { ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, Globe, Mic, RefreshCw, Smartphone, Volume2, X } from 'lucide-react';
 import type { PhoneInfo, Settings, UILanguage, WhisperStatus } from '../types';
-import { api } from '../api';
+import { api, type StorageInfo } from '../api';
+import { requestPersistence } from '../lib/sync';
 import { browserSpeechSupported, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
 import { t, UI_LANGUAGES } from '../lib/i18n';
 import { sortedLanguages, type DictationLanguage } from '../lib/languages';
+
+function StoragePanel({ lang, host }: { lang: UILanguage; host: boolean }) {
+  const [info, setInfo] = React.useState<StorageInfo>();
+  const [persistent, setPersistent] = React.useState<boolean>();
+  const [used, setUsed] = React.useState<number>();
+  const [busy, setBusy] = React.useState(host);
+  const [error, setError] = React.useState('');
+  const browser = navigator.storage;
+  const refreshBrowser = async () => {
+    try {
+      setPersistent(await browser?.persisted?.());
+      setUsed((await browser?.estimate?.())?.usage);
+    } catch { setPersistent(undefined); }
+  };
+  React.useEffect(() => {
+    void refreshBrowser();
+    if (!host) return;
+    let active = true;
+    api.storage().then(data => { if (active) setInfo(data); })
+      .catch(e => { if (active) setError(e.message); })
+      .finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [host]);
+  const backup = async () => {
+    setBusy(true);
+    setError('');
+    try { setInfo(await api.storage(true)); }
+    catch (e: any) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const size = (n: number) => n < 1048576 ? Math.ceil(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  return (
+    <div className="storage-panel">
+      {host && <>
+        {info && <>
+          <div>{t(lang, 'vaultFiles')} · {info.fileCount} · {size(info.vaultBytes)}</div>
+          <div>{t(lang, 'backups')} · {info.backups} {info.latest && ' · ' + new Date(info.latest * 1000).toLocaleString(lang)}</div>
+          <code>{info.backupPath}</code>
+          <span>{t(lang, 'backupHint')}</span>
+        </>}
+        {(error || info?.error) && <div role="alert">{error || info?.error}</div>}
+        <button type="button" className="btn" disabled={busy} onClick={backup}>{busy ? '…' : t(lang, 'backupNow')}</button>
+      </>}
+      <div>{t(lang, 'browserSpace')} · {used != null && size(used) + ' · '}
+        {t(lang, persistent == null ? 'unknownStorage' : persistent ? 'persisted' : 'evictable')}
+      </div>
+      {!persistent && typeof browser?.persist === 'function' &&
+        <button type="button" className="btn" onClick={async () => { await requestPersistence(); await refreshBrowser(); }}>
+          {t(lang, 'protectStorage')}
+        </button>}
+    </div>
+  );
+}
 
 interface SettingsModalProps {
   open: boolean;
@@ -588,6 +642,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
                   {vaultPath}
                 </div>
+                <StoragePanel lang={lang} host={!!vaultPath} />
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={() => api.openVault().catch((e) => onToast(e.message))}>
                     <FolderOpen size={13} /> {t(lang, 'openVaultBtn')}

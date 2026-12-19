@@ -18,14 +18,36 @@ export function isNetworkError(err: unknown): boolean {
 }
 
 export function readSyncQueue(): QueuedMemo[] {
-  try {
-    const raw = localStorage.getItem(QUEUE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+  const raw = localStorage.getItem(QUEUE_KEY);
+  if (raw == null) return [];
+  const parsed = JSON.parse(raw);
+  if (!Array.isArray(parsed) || !parsed.every(q => typeof q?.localId === 'string' &&
+    typeof q.queuedAt === 'string' && typeof q.payload?.body === 'string')) {
+    throw new Error('Unreadable offline queue');
   }
+  return parsed;
+}
+
+export function recoveryDownload() {
+  const raw = localStorage.getItem(QUEUE_KEY);
+  if (raw == null) throw new Error('Offline storage unavailable');
+  try {
+    const memos = queuedMemosAsOptimistic();
+    return {
+      filename: 'unsynced.verriera-notes.json',
+      data: { format: 'verriera-notes-share', version: 1, title: 'Offline recovery',
+        exportedAt: new Date().toISOString(), includes: { memos }, attachments: {} },
+    };
+  } catch {
+    return { filename: 'offline-queue-recovery.json', data: { raw } };
+  }
+}
+
+export async function requestPersistence() {
+  try {
+    const storage = globalThis.navigator?.storage;
+    if (storage?.persist && !(await storage.persisted?.())) await storage.persist();
+  } catch { /* Optional, unavailable on some browsers and plain HTTP. */ }
 }
 
 function writeSyncQueue(items: QueuedMemo[]): void {
@@ -41,7 +63,7 @@ function writeSyncQueue(items: QueuedMemo[]): void {
 }
 
 export function getPendingSyncCount(): number {
-  return readSyncQueue().length;
+  try { return readSyncQueue().length; } catch { return -1; }
 }
 
 export function enqueueOfflineMemo(payload: Partial<Memo> & { body: string }): { item: QueuedMemo; optimistic: Memo } {
@@ -51,6 +73,7 @@ export function enqueueOfflineMemo(payload: Partial<Memo> & { body: string }): {
   const q = readSyncQueue();
   q.push(item);
   writeSyncQueue(q);
+  if (q.length === 1) void requestPersistence();
 
   const date = `${now.slice(0, 10)}`;
   const optimistic: Memo = {
@@ -90,7 +113,8 @@ async function flushOnce() {
   let needsPair = false;
   for (const item of readSyncQueue()) {
     try {
-      await api.createMemo(item.payload);
+      // Match the recovery pack's ID, including retries after a lost response.
+      await api.createMemo({ ...item.payload, id: item.localId, created: item.payload.created || item.queuedAt });
     } catch (err) {
       needsPair = err instanceof ApiError && Boolean(err.needsPair);
       if (needsPair || isNetworkError(err)) break;

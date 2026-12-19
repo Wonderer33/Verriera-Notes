@@ -48,6 +48,8 @@ import { WHISPER_LANGUAGES } from './lib/languages';
 import {
   enqueueOfflineMemo,
   flushSyncQueue,
+  recoveryDownload,
+  requestPersistence,
   getPendingSyncCount,
   isNetworkError,
   queuedMemosAsOptimistic,
@@ -213,9 +215,10 @@ export function App() {
   const applyBootstrapData = React.useCallback((data: any, isInitial: boolean) => {
     setSettings(data.settings);
     setChannelsDoc(data.channelsDoc);
-    const queued = queuedMemosAsOptimistic();
+    const count = getPendingSyncCount();
+    const queued = count > 0 ? queuedMemosAsOptimistic() : [];
     setMemos(queued.length ? [...data.memos, ...queued] : data.memos);
-    setPendingSyncCount(queued.length);
+    setPendingSyncCount(count);
     setNotes(data.notes);
     setCanvases(data.canvases);
     setStats(data.stats);
@@ -301,8 +304,10 @@ export function App() {
         const data = await api.bootstrap();
         applyBootstrapData(data, false);
         setSyncVersion((v) => v + 1);
-        setPendingSyncCount(getPendingSyncCount());
-        if (!opts?.silent || flushed.pushed > 0) {
+        const remaining = getPendingSyncCount();
+        if (remaining !== 0) {
+          if (!opts?.silent) showToast(t(lang, remaining < 0 ? 'queueError' : 'queueWarning'));
+        } else if (!opts?.silent || flushed.pushed > 0) {
           showToast(
             flushed.pushed > 0
               ? `${t(settings.uiLanguage || 'en', 'syncedPushed')} ${flushed.pushed}`
@@ -313,17 +318,24 @@ export function App() {
         if (err instanceof ApiError && err.needsPair) {
           setNeedsPair(true);
         } else if (isNetworkError(err)) {
-          setPendingSyncCount(getPendingSyncCount());
           if (!opts?.silent) showToast(t(settings.uiLanguage || 'en', 'offlineNow'));
         } else if (!opts?.silent) {
           showToast(`Sync failed: ${err.message}`);
         }
       } finally {
+        setPendingSyncCount(getPendingSyncCount());
         setSyncing(false);
       }
     },
     [syncing, needsPair, applyBootstrapData, showToast, settings.uiLanguage]
   );
+
+  React.useEffect(() => {
+    if (getPendingSyncCount() > 0) void requestPersistence();
+    const refresh = () => setPendingSyncCount(getPendingSyncCount());
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, []);
 
   // Auto-sync gently when returning to the app or regaining connectivity
   React.useEffect(() => {
@@ -388,15 +400,22 @@ export function App() {
       const res = await api.createMemo(payload);
       setMemos((prev) => [...prev, res.memo]);
       setStats(res.stats);
+      return true;
     } catch (err: any) {
       const pairRequired = err instanceof ApiError && err.needsPair;
       if (pairRequired || isNetworkError(err)) {
-        const { optimistic } = enqueueOfflineMemo(payload);
+        let queued;
+        try { queued = enqueueOfflineMemo(payload); }
+        catch {
+          setPendingSyncCount(getPendingSyncCount());
+          throw new Error(t(lang, 'queueError'));
+        }
+        const { optimistic } = queued;
         if (pairRequired) setNeedsPair(true);
         setMemos((prev) => [...prev, optimistic]);
         setPendingSyncCount(getPendingSyncCount());
         showToast(t(settings.uiLanguage || 'en', 'offlineQueued'));
-        return;
+        return false;
       }
       throw err;
     }
@@ -653,7 +672,7 @@ export function App() {
     try {
       const att = await api.uploadFile(blob, `screenpen_${Date.now()}.png`);
       const ch = activeChannel?.id || channelsDoc.channels[0]?.id || 'inbox';
-      await handleCreateMemo({
+      const saved = await handleCreateMemo({
         channel: ch,
         body: `Screen Pen capture #sketch`,
         attachments: [att],
@@ -661,7 +680,7 @@ export function App() {
       });
       setPenActive(false);
       setView('stream');
-      showToast(`Saved Screen Pen snapshot to #${ch}`);
+      if (saved) showToast(`Saved Screen Pen snapshot to #${ch}`);
     } catch (err: any) {
       showToast(err.message || 'Snapshot failed');
     }
@@ -779,8 +798,22 @@ export function App() {
     );
   }
 
+  const recovery = pendingSyncCount !== 0 && (
+    <div role="status" className="queue-warning">
+      <span>{pendingSyncCount < 0 ? t(lang, 'queueError') : pendingSyncCount + ' · ' + t(lang, 'queueWarning')}</span>
+      <button className="btn" type="button" onClick={() => {
+        try {
+          const { filename, data } = recoveryDownload();
+          triggerDownload(filename, data);
+        } catch { window.alert(t(lang, 'queueError')); }
+      }}>{t(lang, 'queueExport')}</button>
+    </div>
+  );
+
   if (needsPair) {
     return (
+      <>
+      <div style={{ position: 'fixed', inset: '0 0 auto', zIndex: 1100 }}>{recovery}</div>
       <PairScreen
         lang={lang}
         initialPin={pairInitialPin}
@@ -790,6 +823,7 @@ export function App() {
           loadApp(true);
         }}
       />
+      </>
     );
   }
 
@@ -1068,6 +1102,7 @@ export function App() {
 
       {/* MAIN STAGE */}
       <main className="main-stage">
+        {recovery}
         {/* Minimal mobile header bar on Home so phone users can open the drawer & hit Sync */}
         {view === 'home' && (
           <div className="mobile-home-bar">
@@ -1087,7 +1122,7 @@ export function App() {
               onClick={() => handleSync()}
             >
               <RefreshCw size={13} className={syncing ? 'spin' : ''} />
-              {pendingSyncCount ? pendingSyncCount : t(lang, 'sync')}
+              {pendingSyncCount > 0 ? pendingSyncCount : t(lang, 'sync')}
             </button>
           </div>
         )}

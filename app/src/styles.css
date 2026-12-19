@@ -3521,3 +3521,29 @@ select.lang-chip:focus {
     justify-content: center;
   }
 }
+
+.queue-warning {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  background: var(--bg-app);
+  color: var(--accent);
+  border-bottom: 1px solid var(--border-strong);
+  font-size: 13px;
+}
+.storage-panel {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.storage-panel code, .storage-panel span { color: var(--text-secondary); }
+.storage-panel [role=alert] { color: #ff8e9b; }

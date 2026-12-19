@@ -27,11 +27,12 @@ from ..config import (
     VAULT_DIR,
 )
 from ..graph import build_graph, build_heatmap_and_stats, search_all
-from ..helpers import new_id, now_iso, parse_frontmatter, safe_child, short_id, slugify, write_text_atomic
+from ..helpers import memo_key, new_id, now_iso, parse_frontmatter, safe_child, short_id, slugify, write_text_atomic
 from ..security import _is_loopback
 from ..settings import load_settings, save_settings
 from ..vault import (
     _find_memo_file,
+    _parse_memo_file,
     _parse_note_file,
     create_memo,
     delete_canvas,
@@ -310,6 +311,21 @@ async def api_memos(request: Request):
         return JSONResponse({"memos": items, "stats": build_heatmap_and_stats()})
     try:
         payload = await request.json()
+        # Importing an emergency copy and retrying an offline send share the same ID.
+        if re.fullmatch(r"offline-\d+-[a-z0-9]+", str(payload.get("id") or "")):
+            path = _find_memo_file(memo_key(payload["id"]))
+            if path:
+                saved = _parse_memo_file(path)
+                matches = (
+                    saved["body"].strip() == str(payload.get("body") or "").strip().replace("\r\n", "\n")
+                    and saved["channel"] == (payload.get("channel") or "inbox")
+                    and saved["attachments"] == (payload.get("attachments") or [])
+                    and saved["highlights"] == (payload.get("highlights") or [])
+                    and all(saved[k] == payload.get(k) for k in ("audio", "canvasRef", "replyTo", "language"))
+                )
+                if not matches:
+                    return JSONResponse({"error": "Offline entry differs from the vault copy."}, status_code=409)
+                return JSONResponse({"memo": saved, "stats": build_heatmap_and_stats()})
         memo = create_memo(payload)
         return JSONResponse({"memo": memo, "stats": build_heatmap_and_stats()}, status_code=201)
     except ValueError as exc:
