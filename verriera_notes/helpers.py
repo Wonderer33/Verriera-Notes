@@ -168,3 +168,8 @@ def extract_tasks(text: str) -> List[Dict[str, Any]]:
 
 def extract_urls(text: str) -> List[str]:
     return list(dict.fromkeys(re.findall(r"https?://[^\s<>()\"']+", text or "")))
+
+
+def external_language_code(code: str) -> str:
+    """Whisper's language code as other services (cloud APIs, YouTube, browsers) spell it: jw is ISO 639-1 jv."""
+    return {"jw": "jv"}.get(code, code)

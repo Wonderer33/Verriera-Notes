@@ -13,7 +13,7 @@ from starlette.responses import JSONResponse
 from ..cloud_voice import cloud_transcribe, load_cloud_config, public_cloud_status, save_cloud_config
 from ..config import ATTACHMENTS_DIR, CLOUD_KEY_FILE, CLOUD_PROVIDERS, MAX_AUDIO_BYTES
 from ..hardware import detect_hardware
-from ..voice import whisper_service
+from ..voice import VoiceSettingsError, whisper_service
 
 
 
@@ -135,6 +135,8 @@ async def api_whisper_transcribe(request: Request):
 
     try:
         result = await asyncio.to_thread(whisper_service.transcribe, audio_bytes, lang, model_name, mixed)
+    except VoiceSettingsError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     except RuntimeError as exc:
         return JSONResponse({"error": str(exc)}, status_code=500)
 

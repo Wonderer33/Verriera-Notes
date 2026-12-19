@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .config import CLOUD_KEY_FILE, CLOUD_PROVIDERS, MAX_AUDIO_BYTES, WHISPER_LANGUAGES
-from .helpers import write_text_atomic
+from .helpers import external_language_code, write_text_atomic
 
 
 
@@ -143,7 +143,7 @@ def cloud_transcribe(data: bytes, filename: str, language: str = "auto") -> Dict
     add_field("model", model)
     add_field("response_format", "verbose_json")
     if language in WHISPER_LANGUAGES:
-        add_field("language", language)
+        add_field("language", external_language_code(language))
     parts.append(
         (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_name}\"\r\n"
          f"Content-Type: {ctype}\r\n\r\n").encode("utf-8") + data + b"\r\n"

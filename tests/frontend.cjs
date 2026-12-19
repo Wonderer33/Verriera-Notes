@@ -96,5 +96,16 @@ async function test() {
   localStorage.setItem = () => { throw new Error('quota'); };
   assert.throws(() => sync.enqueueOfflineMemo({ body: 'three' }), /storage unavailable/);
   console.log('Voice selection, offline queue and quota checks passed.');
+
+  const i18n = load('lib/i18n.ts');
+  const languages = load('lib/languages.ts', { './i18n': i18n });
+  assert.equal(languages.englishOnlyConflict('base.en', 'es'), true);
+  assert.equal(languages.englishOnlyConflict('base.en', 'auto'), false);
+  assert.equal(languages.englishOnlyConflict('base.en', 'en'), false);
+  assert.equal(languages.englishOnlyConflict('base', 'es'), false);
+  assert.equal(languages.englishOnlyConflict(undefined, 'es'), false);
+  assert.match(languages.englishOnlyConflictMessage('small.en', 'bg'), /^Моделът small\.en /);
+  assert.equal(languages.externalLanguageCode('jw'), 'jv');
+  console.log('English-only model guard and language codes passed.');
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

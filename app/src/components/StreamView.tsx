@@ -33,7 +33,13 @@ import { MarkdownView } from './MarkdownView';
 import { formatDateHeading, formatTimeShort, toggleTaskLine, useTTS } from '../lib/tts';
 import { resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
 import { localeOf, t } from '../lib/i18n';
-import { languageName, liveDictationLanguage, quickLanguages } from '../lib/languages';
+import {
+  englishOnlyConflict,
+  englishOnlyConflictMessage,
+  languageName,
+  liveDictationLanguage,
+  quickLanguages,
+} from '../lib/languages';
 import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from './RichLinkCard';
 import { triggerDownload } from './SharePackModal';
 
@@ -371,6 +377,11 @@ export const StreamView: React.FC<StreamViewProps> = ({
     }
 
     // 2. MediaRecorder engines: local Whisper, cloud Whisper API, or offline Voice Clip
+    // Refuse up front what local Whisper would reject afterwards, so no recording is lost.
+    if (activeVoiceEngine === 'local' && englishOnlyConflict(settings.whisperModel, settings.whisperLanguage)) {
+      onToast(englishOnlyConflictMessage(settings.whisperModel, lang));
+      return;
+    }
     try {
       if (activeVoiceEngine === 'local') {
         api.whisperWarm(settings.whisperModel).catch(() => {});
@@ -454,6 +465,10 @@ export const StreamView: React.FC<StreamViewProps> = ({
   };
 
   const handleAudioUpload = async (file: File) => {
+    if (activeVoiceEngine === 'local' && englishOnlyConflict(settings.whisperModel, settings.whisperLanguage)) {
+      onToast(englishOnlyConflictMessage(settings.whisperModel, lang));
+      return;
+    }
     setTranscribing(true);
     try {
       const useCloud = activeVoiceEngine === 'cloud';

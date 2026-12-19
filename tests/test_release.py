@@ -362,6 +362,52 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(best("bg"), "bg")
         self.assertEqual(best("auto"), "en")
         self.assertEqual(best("fr"), "en")
+        self.assertEqual(best("jw"), "en")
+        self.assertEqual(score({"languageCode": "jv"}, "jw"), 110)
+
+    def test_caption_cache_follows_language(self):
+        fetch = self.app["fetch_youtube_transcript"]
+        cache_file = self.app["_transcript_cache_file"]
+        url = "https://www.youtube.com/watch?v=abcdefghijk"
+        vid = "abcdefghijk"
+
+        def save(path, language, text, **extra):
+            path.write_text(json.dumps({"videoId": vid, "available": True, "language": language,
+                                        "lines": [{"t": 0, "text": text}], **extra}), encoding="utf-8")
+
+        # No network: anything not cached comes back as "no captions".
+        with patch.dict(fetch.__globals__, {"_http_get_text": lambda *a, **k: ""}):
+            save(cache_file(vid, "es"), "es", "hola")
+            self.assertEqual(fetch(url, "es")["lines"][0]["text"], "hola")
+            self.assertFalse(fetch(url, "de")["available"])  # a Spanish cache never answers German
+            # A transcript cached by an older version (shared file) is reused only for its own language.
+            save(cache_file(vid), "en", "hello")
+            self.assertEqual(fetch(url, "auto")["lines"][0]["text"], "hello")
+            self.assertEqual(fetch(url, "en")["lines"][0]["text"], "hello")
+            self.assertEqual(fetch(url, "es")["lines"][0]["text"], "hola")
+            # A pasted transcript wins for every language and is never replaced by a fetch.
+            save(cache_file(vid), "saved", "pasted text", source="pasted")
+            for language in ("auto", "es", "de"):
+                self.assertEqual(fetch(url, language)["lines"][0]["text"], "pasted text")
+
+    def test_voice_settings_error_is_400(self):
+        from starlette.requests import Request as HTTPRequest
+
+        sent = False
+
+        async def receive():
+            nonlocal sent
+            if sent:
+                return {"type": "http.disconnect"}
+            sent = True
+            return {"type": "http.request", "body": b"audio", "more_body": False}
+
+        req = HTTPRequest({"type": "http", "method": "POST", "path": "/api/whisper/transcribe", "headers": [],
+                           "query_string": b"language=es&model=base.en"}, receive)
+        with patch.object(type(self.app["whisper_service"]), "available", return_value=True):
+            response = asyncio.run(self.app["api_whisper_transcribe"](req))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("only understands English", json.loads(response.body)["error"])
 
     def test_pair_endpoint_hardening(self):
         from starlette.requests import Request as HTTPRequest

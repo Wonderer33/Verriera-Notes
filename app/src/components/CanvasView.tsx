@@ -32,7 +32,7 @@ import { api } from '../api';
 import { appConfirm, appPrompt } from './AppDialog';
 import { resolveVoiceEngine, startBrowserDictation, type BrowserDictationController } from '../lib/voice';
 import { t } from '../lib/i18n';
-import { liveDictationLanguage } from '../lib/languages';
+import { englishOnlyConflict, englishOnlyConflictMessage, liveDictationLanguage } from '../lib/languages';
 import { triggerDownload } from './SharePackModal';
 
 type CanvasTool =
@@ -879,6 +879,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       return;
     }
 
+    if (activeVoiceEngine === 'local' && englishOnlyConflict(settings.whisperModel, settings.whisperLanguage)) {
+      onToast(englishOnlyConflictMessage(settings.whisperModel, lang));
+      return;
+    }
     try {
       if (activeVoiceEngine === 'local') api.whisperWarm(settings.whisperModel).catch(() => {});
       const session = ++micSession.current;

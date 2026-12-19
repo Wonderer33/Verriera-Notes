@@ -48,6 +48,10 @@ def auto_languages(ui_language: str) -> Optional[Tuple[str, ...]]:
     return None
 
 
+class VoiceSettingsError(RuntimeError):
+    """A language or model choice the user can correct (answered with HTTP 400, not 500)."""
+
+
 def is_english_only(model_name: str) -> bool:
     """Whisper's *.en models (base.en, small.en) only transcribe English."""
     return str(model_name or "").endswith(".en")
@@ -238,14 +242,14 @@ class WhisperService:
         elif language in WHISPER_LANGUAGES:
             lang_arg = language
         else:
-            raise RuntimeError("Unsupported language. Use auto or a Whisper language code such as en, es or de.")
+            raise VoiceSettingsError("Unsupported language. Use auto or a Whisper language code such as en, es or de.")
 
         st = load_settings()
         candidates = auto_languages(str(st.get("uiLanguage") or "en"))
         target_model = model_name or st.get("whisperModel") or self.installed_models()[0]
         english_only = is_english_only(target_model)
         if english_only and lang_arg not in (None, "en"):
-            raise RuntimeError(
+            raise VoiceSettingsError(
                 f"The {target_model} model only understands English. Pick a multilingual model "
                 "(for example base or small) under Settings → Local Model, or set the language to English or Auto."
             )

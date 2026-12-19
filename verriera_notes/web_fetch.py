@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .config import PREVIEWS_DIR
-from .helpers import now_iso, write_text_atomic
+from .helpers import external_language_code, now_iso, write_text_atomic
 
 
 
@@ -203,10 +203,22 @@ def fetch_link_preview(url: str) -> Dict[str, Any]:
     return out
 
 
-def _transcript_cache_file(video_id: str) -> Path:
+def _transcript_cache_file(video_id: str, preferred_lang: Optional[str] = None) -> Path:
+    """tx_<id>.json holds a transcript the user pasted; tx_<id>.<lang>.json caches one fetched for a language."""
     PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
     safe_vid = re.sub(r"[^A-Za-z0-9_-]", "", video_id or "")[:20]
-    return PREVIEWS_DIR / f"tx_{safe_vid}.json"
+    if preferred_lang is None:
+        return PREVIEWS_DIR / f"tx_{safe_vid}.json"
+    safe_lang = re.sub(r"[^a-z]", "", str(preferred_lang).lower())[:8] or "auto"
+    return PREVIEWS_DIR / f"tx_{safe_vid}.{safe_lang}.json"
+
+
+def _cached_transcript(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        cached = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return cached if isinstance(cached, dict) and cached.get("lines") else None
 
 
 def score_caption_track(track: Dict[str, Any], preferred_lang: str) -> int:
@@ -215,7 +227,7 @@ def score_caption_track(track: Dict[str, Any], preferred_lang: str) -> int:
     Only the primary language subtag counts, so "es" also matches "es-MX" and "es-419".
     """
     primary = str(track.get("languageCode") or "").lower().split("-")[0]
-    preferred = {"jw": "jv"}.get(preferred_lang, preferred_lang)  # Whisper's code vs YouTube's
+    preferred = external_language_code(preferred_lang)
     score = 0
     if preferred != "auto" and primary == preferred:
         score += 100
@@ -237,15 +249,19 @@ def fetch_youtube_transcript(url: str, preferred_lang: str = "auto") -> Dict[str
     if not vid:
         raise ValueError("Not a valid YouTube URL.")
 
-    # Return locally cached transcript first (auto-fetched or pasted by user)
-    cache_path = _transcript_cache_file(vid)
-    if cache_path.is_file():
-        try:
-            cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and cached.get("lines"):
-                return cached
-        except (OSError, ValueError):
-            pass
+    # A transcript the user pasted always wins, whatever language is preferred.
+    shared = _cached_transcript(_transcript_cache_file(vid))
+    if shared and shared.get("source") == "pasted":
+        return shared
+    # Fetched transcripts are cached per preferred language. Older versions cached them in the shared
+    # file; reuse such an entry only when it matches the language asked for now.
+    if shared and (preferred_lang in ("", "auto")
+                   or score_caption_track({"languageCode": shared.get("language")}, preferred_lang) >= 100):
+        return shared
+    cache_path = _transcript_cache_file(vid, preferred_lang or "auto")
+    cached = _cached_transcript(cache_path)
+    if cached:
+        return cached
 
     watch_url = f"https://www.youtube.com/watch?v={vid}"
     page = _http_get_text(watch_url, timeout=8.0, max_bytes=2_500_000, accept="text/html")

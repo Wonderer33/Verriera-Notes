@@ -49,7 +49,8 @@ export function startBrowserDictation(
   }
   const rec = new SR();
   const spoken = language === 'auto' ? 'en' : language;
-  rec.lang = spoken === 'en' ? 'en-US' : spoken === 'bg' ? 'bg-BG' : spoken;
+  // Whisper's jw is jv for browsers (see externalLanguageCode in languages.ts; kept inline so this file has no imports).
+  rec.lang = spoken === 'en' ? 'en-US' : spoken === 'bg' ? 'bg-BG' : spoken === 'jw' ? 'jv' : spoken;
   rec.continuous = true;
   rec.interimResults = false;
   rec.onresult = (ev: any) => {

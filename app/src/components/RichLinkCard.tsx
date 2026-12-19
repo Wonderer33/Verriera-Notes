@@ -238,6 +238,23 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
     }
     setShowTranscript(true);
     if (txLines.length || txLoading) return;
+    await loadTranscript();
+  };
+
+  // A fetched transcript belongs to the caption language asked for; reload it when that changes.
+  // A pasted transcript ('saved') does not depend on the language and stays.
+  const shownLang = React.useRef(preferredCaptionLang);
+  React.useEffect(() => {
+    if (shownLang.current === preferredCaptionLang) return;
+    shownLang.current = preferredCaptionLang;
+    if (txLang === 'saved') return;
+    setTxLines([]);
+    setTxLang('');
+    setTxNote('');
+    if (showTranscript) void loadTranscript();
+  }, [preferredCaptionLang]);
+
+  const loadTranscript = async () => {
     setTxLoading(true);
     setTxNote('');
     try {

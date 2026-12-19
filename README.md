@@ -2,7 +2,7 @@
 
 Verriera Notes is a local-first notebook for capturing a thought, connecting it to other notes, and drawing out a plan. Write in rooms, follow [[wikilinks]] in a graph, sketch on a canvas, or keep a daily journal. The data lives in Markdown, JSON and attachment files.
 
-The ready-made downloads are for **Windows x64**. **macOS and Linux** support is experimental: you can run it from source, see [macOS and Linux](#macos-and-linux-run-from-source).
+**[Download for Windows](https://github.com/Wonderer33/Verriera-Notes/releases/latest)** (latest release). The ready-made downloads are for **Windows x64**. **macOS and Linux** support is experimental: you can run it from source, see [macOS and Linux](#macos-and-linux-run-from-source).
 
 ## Standalone Windows x64 ZIP
 
