@@ -66,7 +66,22 @@ async function test() {
   console.log('Calendar legacy notes, item boundaries, times and completion passed.');
 
   global.window = { SpeechRecognition: class {} };
-  const { resolveVoiceEngine } = load('lib/voice.ts');
+  const { resolveVoiceEngine, limitLocalRecording } = load('lib/voice.ts');
+  let expire;
+  window.setTimeout = (fn, delay) => { assert.equal(delay, 300000); expire = fn; return 42; };
+  window.clearTimeout = id => { assert.equal(id, 42); expire = null; };
+  const recorder = new EventTarget();
+  recorder.state = 'recording';
+  let stops = 0;
+  limitLocalRecording(recorder, () => stops++);
+  expire();
+  assert.equal(stops, 1);
+  recorder.dispatchEvent(new Event('stop'));
+  assert.equal(expire, null);
+  limitLocalRecording(recorder, () => stops++);
+  recorder.dispatchEvent(new Event('stop'));
+  assert.equal(expire, null);
+  assert.equal(stops, 1);
   const status = { available: false, cloud: { configured: true } };
   for (const voiceEngine of ['auto', 'local', 'record']) {
     assert.equal(resolveVoiceEngine({ voiceEngine }, status), 'record');

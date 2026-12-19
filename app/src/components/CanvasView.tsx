@@ -30,7 +30,7 @@ import {
 import type { CanvasDoc, CanvasNode, CanvasSummary, Channel, Memo, Settings, WhisperStatus } from '../types';
 import { api } from '../api';
 import { appConfirm, appPrompt } from './AppDialog';
-import { resolveVoiceEngine, startBrowserDictation, type BrowserDictationController } from '../lib/voice';
+import { limitLocalRecording, resolveVoiceEngine, startBrowserDictation, type BrowserDictationController } from '../lib/voice';
 import { t } from '../lib/i18n';
 import { englishOnlyConflict, englishOnlyConflictMessage, liveDictationLanguage } from '../lib/languages';
 import { triggerDownload } from './SharePackModal';
@@ -910,6 +910,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                   save: false,
                 });
           if (res.text) dropVoiceBox(res.text, res.language.toUpperCase());
+          if (res.truncated) onToast(t(lang, 'localTruncated'));
         } catch (err: any) {
           onToast(err.message);
         } finally {
@@ -918,6 +919,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       };
       recRef.current = rec;
       rec.start();
+      if (activeVoiceEngine === 'local') {
+        limitLocalRecording(rec, () => {
+          rec.stop();
+          setRecording(false);
+          onToast(t(lang, 'localStopped'));
+        });
+      }
       setRecording(true);
     } catch (err: any) {
       streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -1210,6 +1218,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             className={`pill-tab ${recording ? 'active' : ''}`}
             style={recording ? { color: '#ff8e9b', borderColor: 'rgba(242,104,120,0.4)' } : undefined}
             title={t(lang, 'voiceBox')}
+            disabled={transcribing}
             onClick={toggleVoiceBox}
           >
             {transcribing ? <Loader2 size={13} /> : <Mic size={13} />}

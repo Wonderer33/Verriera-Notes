@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 from ..helpers import now_iso, write_text_atomic
 from ..settings import load_settings
 from ..web_fetch import (
+    _cached_transcript,
     _transcript_cache_file,
     extract_youtube_id,
     fetch_link_preview,
@@ -29,16 +30,22 @@ async def api_youtube_transcript_save(request: Request):
     lines = body.get("lines") if isinstance(body.get("lines"), list) else []
     if not lines:
         return JSONResponse({"error": "No transcript lines provided"}, status_code=400)
+    path = _transcript_cache_file(vid)
+    existing = _cached_transcript(path)
+    if existing and existing.get("source") == "pasted":
+        if existing["lines"] == lines:
+            return JSONResponse(existing)
+        return JSONResponse({"error": "A pasted transcript already exists for this video."}, status_code=409)
     doc = {
         "videoId": vid,
         "available": True,
         "language": str(body.get("language") or "saved"),
-        "lines": lines[:2000],
+        "lines": lines,
         "source": "pasted",
         "savedAt": now_iso(),
         "note": "",
     }
-    write_text_atomic(_transcript_cache_file(vid), json.dumps(doc, ensure_ascii=False))
+    write_text_atomic(path, json.dumps(doc, ensure_ascii=False))
     return JSONResponse(doc)
 
 

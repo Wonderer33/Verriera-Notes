@@ -3,6 +3,15 @@ import type { UILanguage, Settings, VoiceEngine, WhisperStatus } from '../types'
 
 export type ResolvedVoiceEngine = Exclude<VoiceEngine, 'auto'>;
 
+export const LOCAL_RECORDING_SECONDS = 300;
+
+export function limitLocalRecording(recorder: MediaRecorder, stop: () => void): void {
+  const timeout = window.setTimeout(() => {
+    if (recorder.state === 'recording') stop();
+  }, LOCAL_RECORDING_SECONDS * 1000);
+  recorder.addEventListener('stop', () => window.clearTimeout(timeout), { once: true });
+}
+
 export function browserSpeechSupported(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as any;

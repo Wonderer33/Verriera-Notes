@@ -68,6 +68,7 @@ export interface TranscriptResponse {
   available: boolean;
   language: string;
   languages?: string[];
+  source?: 'pasted';
   lines: TranscriptLine[];
   note: string;
 }
@@ -282,6 +283,7 @@ export interface WhisperResult {
   confidence: number;
   auto: boolean;
   audioSeconds: number;
+  truncated?: boolean;
   elapsed: number;
   model: string;
   device: string;

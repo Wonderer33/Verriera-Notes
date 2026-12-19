@@ -231,44 +231,61 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
     return () => { alive = false; };
   }, [url]);
 
-  const openTranscript = async () => {
-    if (showTranscript) {
-      setShowTranscript(false);
-      return;
-    }
-    setShowTranscript(true);
-    if (txLines.length || txLoading) return;
-    await loadTranscript();
-  };
+  const [txSaving, setTxSaving] = React.useState(false);
+  const [txError, setTxError] = React.useState('');
+  const pasted = txLang === 'saved';
+  const hasDraft = !!txPaste || txSaving;
 
-  // A fetched transcript belongs to the caption language asked for; reload it when that changes.
-  // A pasted transcript ('saved') does not depend on the language and stays.
-  const shownLang = React.useRef(preferredCaptionLang);
   React.useEffect(() => {
-    if (shownLang.current === preferredCaptionLang) return;
-    shownLang.current = preferredCaptionLang;
-    if (txLang === 'saved') return;
+    if (!showTranscript || pasted || hasDraft) return;
+    let active = true;
+    setTxLoading(true);
     setTxLines([]);
     setTxLang('');
     setTxNote('');
-    if (showTranscript) void loadTranscript();
-  }, [preferredCaptionLang]);
-
-  const loadTranscript = async () => {
-    setTxLoading(true);
-    setTxNote('');
-    try {
-      const res = await api.youtubeTranscript(url, preferredCaptionLang);
-      if (res.available) {
-        setTxLines(res.lines);
-        setTxLang(res.language);
-      } else {
-        setTxNote(res.note || t(lang, 'noTranscript'));
+    const load = async () => {
+      try {
+        const res = await api.youtubeTranscript(url, preferredCaptionLang);
+        if (!active) return;
+        if (res.available) {
+          setTxLines(res.lines);
+          setTxLang(res.source === 'pasted' ? 'saved' : res.language);
+        } else {
+          setTxNote(res.note || t(lang, 'noTranscript'));
+        }
+      } catch {
+        if (active) setTxNote(t(lang, 'noTranscript'));
+      } finally {
+        if (active) setTxLoading(false);
       }
-    } catch {
-      setTxNote(t(lang, 'noTranscript'));
+    };
+    void load();
+    return () => { active = false; };
+  }, [url, preferredCaptionLang, showTranscript, pasted, hasDraft, lang]);
+
+  const saveTranscript = async (raw: string) => {
+    const lines = parsePastedTranscript(raw);
+    if (txSaving) return;
+    if (!lines.length) {
+      setTxPaste(raw);
+      setTxError(t(lang, 'txSaveError'));
+      return;
+    }
+    setTxPaste(raw);
+    setTxSaving(true);
+    setTxError('');
+    try {
+      const saved = await api.saveYoutubeTranscript({ url, lines, language: 'saved' });
+      if (saved.lines.length !== lines.length) throw new Error(t(lang, 'txSaveError'));
+      setTxLines(saved.lines);
+      setTxLang('saved');
+      setTxNote('');
+      setTxPaste('');
+    } catch (error) {
+      const message = t(lang, 'txSaveError');
+      setTxError(error instanceof Error && error.message !== message ? message + ' ' + error.message : message);
     } finally {
-      setTxLoading(false);
+      setTxSaving(false);
     }
   };
 
@@ -359,7 +376,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
               <button
                 type="button"
                 className={`rl-act-btn ${showTranscript ? 'active' : ''}`}
-                onClick={openTranscript}
+                onClick={() => setShowTranscript((open) => !open)}
               >
                 <Captions size={12} /> {t(lang, 'transcript')}
               </button>
@@ -463,7 +480,9 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
           ) : txNote && txLines.length === 0 ? (
             <div style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 7 }}>
               <div style={{ fontSize: 11.8, color: 'var(--text-secondary)', lineHeight: 1.45 }}>{txNote}</div>
+              {txError && <div role="alert">{txError}</div>}
               <textarea
+                disabled={txSaving}
                 rows={3}
                 className="field-textarea"
                 style={{ fontSize: 11.8 }}
@@ -471,14 +490,9 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
                 value={txPaste}
                 onPaste={(e) => {
                   const pasted = e.clipboardData.getData('text');
-                  const parsed = parsePastedTranscript(pasted);
-                  if (parsed.length) {
+                  if (!txPaste && pasted.trim()) {
                     e.preventDefault();
-                    setTxLines(parsed);
-                    setTxLang('saved');
-                    setTxNote('');
-                    setTxPaste('');
-                    api.saveYoutubeTranscript({ url, lines: parsed, language: 'saved' }).catch(() => {});
+                    void saveTranscript(pasted);
                   }
                 }}
                 onChange={(e) => setTxPaste(e.target.value)}
@@ -497,17 +511,8 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
                   type="button"
                   className="btn btn-primary"
                   style={{ height: 26, fontSize: 11.5 }}
-                  disabled={!txPaste.trim()}
-                  onClick={() => {
-                    const parsed = parsePastedTranscript(txPaste);
-                    if (parsed.length) {
-                      setTxLines(parsed);
-                      setTxLang('saved');
-                      setTxNote('');
-                      setTxPaste('');
-                      api.saveYoutubeTranscript({ url, lines: parsed, language: 'saved' }).catch(() => {});
-                    }
-                  }}
+                  disabled={txSaving || !txPaste.trim()}
+                  onClick={() => void saveTranscript(txPaste)}
                 >
                   Save & Parse Lines
                 </button>

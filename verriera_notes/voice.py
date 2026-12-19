@@ -255,6 +255,9 @@ class WhisperService:
             )
         started = time.monotonic()
         audio = decode_audio(data)
+        truncated = len(audio) > MAX_SECONDS * SAMPLE_RATE
+        if truncated:
+            audio = audio[:MAX_SECONDS * SAMPLE_RATE]
         audio_seconds = len(audio) / SAMPLE_RATE
         if audio_seconds < 0.25:
             return {
@@ -319,6 +322,7 @@ class WhisperService:
             "confidence": round(share, 2),
             "auto": auto,
             "audioSeconds": round(audio_seconds, 2),
+            "truncated": truncated,
             "elapsed": round(time.monotonic() - started, 2),
             "model": self._model_name,
             "device": self._device,

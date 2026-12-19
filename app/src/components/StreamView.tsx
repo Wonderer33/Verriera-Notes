@@ -31,7 +31,7 @@ import { api } from '../api';
 import { appConfirm } from './AppDialog';
 import { MarkdownView } from './MarkdownView';
 import { formatDateHeading, formatTimeShort, toggleTaskLine, useTTS } from '../lib/tts';
-import { resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
+import { limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
 import { localeOf, t } from '../lib/i18n';
 import {
   englishOnlyConflict,
@@ -447,6 +447,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
           } else {
             onToast('No speech detected.');
           }
+          if (res.truncated) onToast(t(lang, 'localTruncated'));
         } catch (err: any) {
           onToast(err.message || 'Transcription failed');
         } finally {
@@ -455,6 +456,12 @@ export const StreamView: React.FC<StreamViewProps> = ({
       };
       mediaRecorderRef.current = rec;
       rec.start(250);
+      if (activeVoiceEngine === 'local') {
+        limitLocalRecording(rec, () => {
+          stopRecording();
+          onToast(t(lang, 'localStopped'));
+        });
+      }
       setRecording(true);
       setRecSeconds(0);
       timerRef.current = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
@@ -497,6 +504,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
         if (res.language) setPendingLang(res.language);
         onToast(`Transcribed ${file.name} (${res.language.toUpperCase()}, ${res.elapsed}s)`);
       }
+      if (res.truncated) onToast(t(lang, 'localTruncated'));
     } catch (err: any) {
       onToast(err.message || 'Audio transcription failed');
     } finally {

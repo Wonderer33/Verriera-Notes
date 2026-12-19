@@ -338,6 +338,11 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(service.transcribe(b"audio", "es", model_name="base")["language"], "en")
             self.assertEqual(calls, ["es"])
 
+            with patch.dict(service_type.transcribe.__globals__, {"MAX_SECONDS": 1, "decode_audio": lambda data: one_second * 2}):
+                limited = service.transcribe(b"audio", "en", model_name="base")
+                self.assertTrue(limited["truncated"])
+                self.assertEqual(limited["audioSeconds"], 1)
+
         with patch.object(service_type, "installed_models", return_value=["small.en", "base"]):
             self.assertEqual(self.app["default_settings"]()["whisperModel"], "base")
         with patch.object(service_type, "installed_models", return_value=["base.en"]):
@@ -364,6 +369,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(best("fr"), "en")
         self.assertEqual(best("jw"), "en")
         self.assertEqual(score({"languageCode": "jv"}, "jw"), 110)
+
+    def test_pasted_transcript_is_complete_and_protected(self):
+        url = "https://www.youtube.com/watch?v=abcdefghijk"
+        lines = [{"start": i, "text": str(i)} for i in range(2001)]
+        payload = {"url": url, "lines": lines}
+        for _ in range(2):  # Retrying the identical save is safe.
+            self.assertEqual(self.api("youtube_transcript_save", payload)["lines"], lines)
+        self.api("youtube_transcript_save", {"url": url, "lines": lines[:1]}, 409)
+        self.assertEqual(self.app["fetch_youtube_transcript"](url, "de")["lines"], lines)
 
     def test_caption_cache_follows_language(self):
         fetch = self.app["fetch_youtube_transcript"]
