@@ -1,0 +1,1071 @@
+import React from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Brain,
+  CalendarDays,
+  CheckSquare,
+  ExternalLink,
+  GripVertical,
+  Layers,
+  Link2,
+  MessageSquareText,
+  Network,
+  Pin,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Share2,
+  SlidersHorizontal,
+  StickyNote,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  CanvasSummary,
+  Channel,
+  CustomHomeWidget,
+  CustomWidgetKind,
+  HomeConfig,
+  HomeWidgetId,
+  Memo,
+  Note,
+  Settings,
+  StatsData,
+} from '../types';
+import { HeatmapCalendar } from './HeatmapCalendar';
+import { VerrieraLogo } from './VerrieraLogo';
+import { buildTimestampUrl } from './RichLinkCard';
+import { localeOf, t, type MessageKey } from '../lib/i18n';
+import { toIsoDate, toggleTaskLine } from '../lib/tts';
+
+export const DEFAULT_HOME_CONFIG: HomeConfig = {
+  title: 'Verriera Notes',
+  widgets: ['stats', 'clock', 'routine', 'calendar', 'tasks', 'highlights'],
+  hidden: [],
+  routine: [
+    "Check today's focus & open tasks",
+    'Capture raw ideas (text or voice)',
+    'Review one linked note or visual map',
+  ],
+  customWidgets: [],
+};
+
+const CORE_WIDGETS: HomeWidgetId[] = ['stats', 'clock', 'routine', 'calendar', 'tasks', 'highlights'];
+
+const WIDGET_LABELS: Record<HomeWidgetId, MessageKey> = {
+  stats: 'widgetStats',
+  clock: 'widgetClock',
+  routine: 'widgetRoutine',
+  calendar: 'widgetCalendar',
+  tasks: 'widgetTasks',
+  highlights: 'widgetHighlights',
+  quickLaunch: 'widgetQuickLaunch',
+};
+
+function sanitizeUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const u = new URL(withProto);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString();
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function computeStreak(heatmap: Record<string, { count: number }>): number {
+  let streak = 0;
+  const cursor = new Date();
+  if (!heatmap[toIsoDate(cursor)]?.count) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  for (let i = 0; i < 365; i++) {
+    if (heatmap[toIsoDate(cursor)]?.count) {
+      streak++;
+      cursor.setDate(cursor.getDate() - 1);
+    } else {
+      break;
+    }
+  }
+  return streak;
+}
+
+interface HomeViewProps {
+  settings: Settings;
+  channels: Channel[];
+  memos: Memo[];
+  notes: Note[];
+  canvases: CanvasSummary[];
+  stats: StatsData;
+  onUpdateSettings: (patch: Partial<Settings>) => void;
+  onOpenPalette: () => void;
+  onOpenStream: (channelId?: string) => void;
+  onOpenBrain: (noteId?: string) => void;
+  onOpenCanvas: (canvasId?: string) => void;
+  onOpenCalendar: (date?: string) => void;
+  onOpenShare: () => void;
+  onSync?: () => void;
+  syncing?: boolean;
+  pendingSyncCount?: number;
+  onCreateMemo: (payload: Partial<Memo> & { body: string }) => Promise<void>;
+  onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const HomeView: React.FC<HomeViewProps> = ({
+  settings,
+  channels,
+  memos,
+  canvases,
+  stats,
+  onUpdateSettings,
+  onOpenPalette,
+  onOpenStream,
+  onOpenBrain,
+  onOpenCanvas,
+  onOpenCalendar,
+  onOpenShare,
+  onSync,
+  syncing,
+  pendingSyncCount,
+  onCreateMemo,
+  onUpdateMemo,
+  onToast,
+}) => {
+  const lang = settings.uiLanguage || 'en';
+  const cfg: HomeConfig = React.useMemo(() => {
+    const raw = settings.homeConfig;
+    if (!raw) return DEFAULT_HOME_CONFIG;
+    const customWidgets = Array.isArray(raw.customWidgets) ? raw.customWidgets : [];
+    const customIds = new Set(customWidgets.map((w) => w.id));
+    const coreSet = new Set<string>(CORE_WIDGETS);
+    const hidden = Array.isArray(raw.hidden)
+      ? raw.hidden.filter((id): id is HomeWidgetId => CORE_WIDGETS.includes(id))
+      : [];
+    const rawWidgets = Array.isArray(raw.widgets)
+      ? raw.widgets.filter((id) => coreSet.has(id) || customIds.has(id))
+      : [];
+    // Keep user ordering; append any core widgets not listed unless hidden
+    const ordered = Array.from(new Set([
+      ...rawWidgets,
+      ...CORE_WIDGETS.filter((id) => !hidden.includes(id) && !rawWidgets.includes(id)),
+      ...customWidgets.map((w) => w.id).filter((id) => !rawWidgets.includes(id)),
+    ]));
+    return {
+      title: raw.title || 'Verriera Notes',
+      widgets: ordered,
+      hidden,
+      routine: Array.isArray(raw.routine) ? raw.routine : DEFAULT_HOME_CONFIG.routine,
+      customWidgets,
+    };
+  }, [settings.homeConfig]);
+
+  const customMap = React.useMemo(() => {
+    const m = new Map<string, CustomHomeWidget>();
+    for (const w of cfg.customWidgets || []) m.set(w.id, w);
+    return m;
+  }, [cfg.customWidgets]);
+
+  const [now, setNow] = React.useState(() => new Date());
+  const [customizing, setCustomizing] = React.useState(false);
+  const [quickOpen, setQuickOpen] = React.useState(false);
+  const [quickText, setQuickText] = React.useState('');
+  const [quickCh, setQuickCh] = React.useState(channels[0]?.id || 'inbox');
+  const [taskInput, setTaskInput] = React.useState('');
+  const [routineInput, setRoutineInput] = React.useState('');
+
+  // Drag-and-drop state
+  const [dragId, setDragId] = React.useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = React.useState<string | null>(null);
+
+  // Add custom box form state
+  const [newBoxKind, setNewBoxKind] = React.useState<CustomWidgetKind>('note');
+  const [newBoxTitle, setNewBoxTitle] = React.useState('');
+
+  // Per-custom-widget inline inputs
+  const [customItemInputs, setCustomItemInputs] = React.useState<Record<string, string>>({});
+  const [customLinkInputs, setCustomLinkInputs] = React.useState<Record<string, { label: string; url: string }>>({});
+
+  const todayIso = toIsoDate(now);
+  const routineDoneKey = `atrium.routineDone.${todayIso}`;
+  const customDoneKey = `atrium.customDone.${todayIso}`;
+
+  const [routineDone, setRoutineDone] = React.useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(routineDoneKey) || '{}') || {};
+    } catch {
+      return {};
+    }
+  });
+  const [customDone, setCustomDone] = React.useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(customDoneKey) || '{}') || {};
+    } catch {
+      return {};
+    }
+  });
+
+  React.useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  React.useEffect(() => {
+    if (!channels.some((c) => c.id === quickCh) && channels[0]) setQuickCh(channels[0].id);
+  }, [channels, quickCh]);
+
+  const patchCfg = (next: Partial<HomeConfig>) => {
+    onUpdateSettings({ homeConfig: { ...cfg, ...next } });
+  };
+
+  const toggleCoreWidget = (id: HomeWidgetId) => {
+    const isHidden = cfg.hidden.includes(id);
+    if (isHidden) {
+      // Re-add to end of widgets list
+      const widgets = cfg.widgets.includes(id) ? cfg.widgets : [...cfg.widgets, id];
+      patchCfg({ hidden: cfg.hidden.filter((x) => x !== id), widgets });
+    } else {
+      patchCfg({ hidden: [...cfg.hidden, id] });
+    }
+  };
+
+  const removeBox = (id: string) => {
+    if (CORE_WIDGETS.includes(id as HomeWidgetId)) {
+      const coreId = id as HomeWidgetId;
+      patchCfg({ hidden: cfg.hidden.includes(coreId) ? cfg.hidden : [...cfg.hidden, coreId] });
+    } else {
+      patchCfg({
+        widgets: cfg.widgets.filter((x) => x !== id),
+        customWidgets: (cfg.customWidgets || []).filter((w) => w.id !== id),
+      });
+    }
+  };
+
+  const visibleWidgets = React.useMemo(
+    () => cfg.widgets.filter((id) => !cfg.hidden.includes(id as HomeWidgetId)),
+    [cfg.widgets, cfg.hidden]
+  );
+
+  const reorderVisible = (fromId: string, toId: string) => {
+    if (!fromId || !toId || fromId === toId) return;
+    const vis = [...visibleWidgets];
+    const fromIdx = vis.indexOf(fromId);
+    const toIdx = vis.indexOf(toId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const [moved] = vis.splice(fromIdx, 1);
+    vis.splice(toIdx, 0, moved);
+    const hiddenCores = cfg.widgets.filter((id) => cfg.hidden.includes(id as HomeWidgetId));
+    patchCfg({ widgets: [...vis, ...hiddenCores] });
+  };
+
+  const nudgeWidget = (id: string, dir: -1 | 1) => {
+    const i = visibleWidgets.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= visibleWidgets.length) return;
+    reorderVisible(id, visibleWidgets[j]);
+  };
+
+  const handleAddCustomBox = () => {
+    const fallbackTitle =
+      newBoxKind === 'note'
+        ? t(lang, 'boxKindNote')
+        : newBoxKind === 'checklist'
+          ? t(lang, 'boxKindChecklist')
+          : t(lang, 'boxKindLinks');
+    const title = newBoxTitle.trim() || fallbackTitle;
+    const id = `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const box: CustomHomeWidget = {
+      id,
+      kind: newBoxKind,
+      title,
+      content: '',
+      items: [],
+      links: [],
+    };
+    patchCfg({
+      customWidgets: [...(cfg.customWidgets || []), box],
+      widgets: [...cfg.widgets, id],
+    });
+    setNewBoxTitle('');
+  };
+
+  const updateCustomWidget = (id: string, patch: Partial<CustomHomeWidget>) => {
+    const next = (cfg.customWidgets || []).map((w) => (w.id === id ? { ...w, ...patch } : w));
+    patchCfg({ customWidgets: next });
+  };
+
+  const toggleRoutineDone = (idx: number) => {
+    const next = { ...routineDone, [idx]: !routineDone[idx] };
+    setRoutineDone(next);
+    try {
+      localStorage.setItem(routineDoneKey, JSON.stringify(next));
+    } catch {}
+  };
+
+  const toggleCustomDone = (key: string) => {
+    const next = { ...customDone, [key]: !customDone[key] };
+    setCustomDone(next);
+    try {
+      localStorage.setItem(customDoneKey, JSON.stringify(next));
+    } catch {}
+  };
+
+  const handleQuickSave = async () => {
+    if (!quickText.trim()) return;
+    await onCreateMemo({ channel: quickCh, body: quickText.trim() });
+    setQuickText('');
+    setQuickOpen(false);
+    onToast(`Saved to #${quickCh}`);
+  };
+
+  const handleAddTask = async () => {
+    if (!taskInput.trim()) return;
+    const taskRoom =
+      channels.find((c) => c.id === 'to-do-list' || c.name.includes('to-do'))?.id ||
+      channels[0]?.id ||
+      'inbox';
+    await onCreateMemo({ channel: taskRoom, body: `- [ ] ${taskInput.trim()}`, kind: 'task' });
+    setTaskInput('');
+  };
+
+  const openTasks = React.useMemo(() => {
+    const list: { memo: Memo; line: number; text: string }[] = [];
+    for (const m of memos) {
+      for (const task of m.tasks) {
+        if (!task.done) list.push({ memo: m, line: task.line, text: task.text });
+      }
+    }
+    return list;
+  }, [memos]);
+
+  const recentHighlights = React.useMemo(() => {
+    const out: { id: string; quote: string; timestamp?: string; url?: string; channel: string }[] = [];
+    for (const m of [...memos].reverse()) {
+      for (const h of m.highlights || []) {
+        out.push({ id: h.id, quote: h.quote, timestamp: h.timestamp, url: h.url, channel: m.channel });
+        if (out.length >= 4) return out;
+      }
+    }
+    return out;
+  }, [memos]);
+
+  const hour = now.getHours();
+  const greeting =
+    hour < 12 ? t(lang, 'goodMorning') : hour < 18 ? t(lang, 'goodAfternoon') : t(lang, 'goodEvening');
+  const timeStr = now.toLocaleTimeString(localeOf(lang), { hour: '2-digit', minute: '2-digit' });
+  const dateStr = now.toLocaleDateString(localeOf(lang), {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  });
+  const streak = computeStreak(stats.heatmap);
+
+  const pinnedRooms = channels.filter((c) => c.pinned && !c.archived).slice(0, 4);
+  const shortcutRooms = pinnedRooms.length ? pinnedRooms : channels.filter((c) => !c.archived).slice(0, 4);
+
+  const wrapCard = (id: string, label: string, extraClass: string, content: React.ReactNode, customBox?: CustomHomeWidget) => {
+    const idx = visibleWidgets.indexOf(id);
+    const isDragging = dragId === id;
+    const isDrop = dropTargetId === id && dragId !== null && dragId !== id;
+
+    return (
+      <section
+        key={id}
+        className={`hm-card ${extraClass} ${customizing ? 'editing' : ''} ${isDragging ? 'dragging' : ''} ${isDrop ? 'drop-target' : ''}`}
+        draggable={customizing}
+        onDragStart={(e) => {
+          if (!customizing) return;
+          const tag = (e.target as HTMLElement)?.tagName;
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') {
+            e.preventDefault();
+            return;
+          }
+          setDragId(id);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', id);
+        }}
+        onDragOver={(e) => {
+          if (!customizing || !dragId || dragId === id) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          if (dropTargetId !== id) setDropTargetId(id);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+          if (dropTargetId === id) setDropTargetId(null);
+        }}
+        onDrop={(e) => {
+          if (!customizing) return;
+          e.preventDefault();
+          const from = e.dataTransfer.getData('text/plain') || dragId;
+          if (from && from !== id) reorderVisible(from, id);
+          setDragId(null);
+          setDropTargetId(null);
+        }}
+        onDragEnd={() => {
+          setDragId(null);
+          setDropTargetId(null);
+        }}
+      >
+        {customizing && (
+          <div className="hm-edit-bar">
+            <div className="hm-drag-grip" title={t(lang, 'dragToReorder')}>
+              <GripVertical size={13} />
+              {customBox ? (
+                <input
+                  className="hm-edit-title-input"
+                  value={customBox.title}
+                  onChange={(e) => updateCustomWidget(customBox.id, { title: e.target.value })}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              ) : (
+                <span>{label}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="hm-edit-act"
+              disabled={idx <= 0}
+              onClick={() => nudgeWidget(id, -1)}
+              title="Move left"
+            >
+              <ArrowLeft size={12} />
+            </button>
+            <button
+              type="button"
+              className="hm-edit-act"
+              disabled={idx < 0 || idx >= visibleWidgets.length - 1}
+              onClick={() => nudgeWidget(id, 1)}
+              title="Move right"
+            >
+              <ArrowRight size={12} />
+            </button>
+            <button
+              type="button"
+              className="hm-edit-act danger"
+              onClick={() => removeBox(id)}
+              title={t(lang, 'removeBox')}
+            >
+              <Trash2 size={12} />
+            </button>
+          </div>
+        )}
+        {content}
+      </section>
+    );
+  };
+
+  const renderWidget = (id: string) => {
+    if (id === 'stats') {
+      return wrapCard(
+        id,
+        t(lang, 'widgetStats'),
+        '',
+        <>
+          <div className="hm-card-label">{t(lang, 'vaultPulse')}</div>
+          <div className="hm-stats">
+            <div className="hm-stat">
+              <strong>{stats.totals.memos}</strong>
+              <span>{t(lang, 'memos')}</span>
+            </div>
+            <div className="hm-stat">
+              <strong>{stats.totals.notes}</strong>
+              <span>{t(lang, 'brainNotes')}</span>
+            </div>
+            <div className="hm-stat">
+              <strong>{stats.totals.canvases}</strong>
+              <span>{t(lang, 'canvases')}</span>
+            </div>
+            <div className="hm-stat">
+              <strong>{stats.tags.length}</strong>
+              <span>{t(lang, 'tags')}</span>
+            </div>
+            <div className="hm-stat">
+              <strong className={streak > 0 ? 'accent' : ''}>{streak}</strong>
+              <span>{t(lang, 'dayStreak')}</span>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    if (id === 'clock') {
+      return wrapCard(
+        id,
+        t(lang, 'widgetClock'),
+        'hm-clock-card',
+        <>
+          <div className="hm-greeting">{greeting}</div>
+          <div className="hm-clock">{timeStr}</div>
+          <div className="hm-date">{dateStr}</div>
+        </>
+      );
+    }
+
+    if (id === 'routine') {
+      const doneCount = Object.values(routineDone).filter(Boolean).length;
+      return wrapCard(
+        id,
+        t(lang, 'widgetRoutine'),
+        '',
+        <>
+          <div className="hm-card-label">
+            <span>{t(lang, 'dailyRoutine')}</span>
+            <span className="hm-meta-num">
+              {doneCount}/{cfg.routine.length}
+            </span>
+          </div>
+          <div className="hm-list">
+            {cfg.routine.map((item, idx) => (
+              <div key={idx} className="hm-row">
+                <input
+                  type="checkbox"
+                  checked={!!routineDone[idx]}
+                  onChange={() => toggleRoutineDone(idx)}
+                />
+                <span className={routineDone[idx] ? 'done' : ''}>{item}</span>
+                {customizing && (
+                  <button
+                    type="button"
+                    className="memo-act-btn"
+                    style={{ width: 20, height: 20 }}
+                    onClick={() => patchCfg({ routine: cfg.routine.filter((_, i) => i !== idx) })}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="hm-inline-add">
+            <input
+              placeholder={t(lang, 'addRoutinePh')}
+              value={routineInput}
+              onChange={(e) => setRoutineInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && routineInput.trim()) {
+                  patchCfg({ routine: [...cfg.routine, routineInput.trim()] });
+                  setRoutineInput('');
+                }
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!routineInput.trim()) return;
+                patchCfg({ routine: [...cfg.routine, routineInput.trim()] });
+                setRoutineInput('');
+              }}
+            >
+              <Plus size={13} />
+            </button>
+          </div>
+        </>
+      );
+    }
+
+    if (id === 'calendar') {
+      return wrapCard(
+        id,
+        t(lang, 'widgetCalendar'),
+        'hm-cal-clean',
+        <HeatmapCalendar
+          lang={lang}
+          heatmap={stats.heatmap}
+          selectedDate={null}
+          onSelectDate={(d) => onOpenCalendar(d || todayIso)}
+        />
+      );
+    }
+
+    if (id === 'tasks') {
+      return wrapCard(
+        id,
+        t(lang, 'widgetTasks'),
+        '',
+        <>
+          <div className="hm-card-label">
+            <span>{t(lang, 'openTasks')}</span>
+            <span className="hm-meta-num">{openTasks.length}</span>
+          </div>
+          <div className="hm-inline-add" style={{ marginTop: 0, marginBottom: 10 }}>
+            <input
+              placeholder={t(lang, 'addTaskPh')}
+              value={taskInput}
+              onChange={(e) => setTaskInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleAddTask();
+              }}
+            />
+            <button type="button" onClick={handleAddTask}>
+              {t(lang, 'addTask')}
+            </button>
+          </div>
+          <div className="hm-list">
+            {openTasks.length === 0 ? (
+              <div className="hm-muted">{t(lang, 'allCaughtUp')}</div>
+            ) : (
+              openTasks.slice(0, 7).map((tk, i) => (
+                <div key={`${tk.memo.id}_${tk.line}_${i}`} className="hm-row">
+                  <input
+                    type="checkbox"
+                    onChange={() =>
+                      onUpdateMemo(tk.memo.id, { body: toggleTaskLine(tk.memo.body, tk.line) })
+                    }
+                  />
+                  <span className="hm-task-txt">{tk.text}</span>
+                  <button
+                    type="button"
+                    className="hm-ch-link"
+                    onClick={() => onOpenStream(tk.memo.channel)}
+                  >
+                    #{tk.memo.channel}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </>
+      );
+    }
+
+    if (id === 'highlights') {
+      return wrapCard(
+        id,
+        t(lang, 'widgetHighlights'),
+        '',
+        <>
+          <div className="hm-card-label">
+            <span>{t(lang, 'recentHighlights')}</span>
+          </div>
+          <div className="hm-list">
+            {recentHighlights.length === 0 ? (
+              <div className="hm-muted">{t(lang, 'noHighlightsYet')}</div>
+            ) : (
+              recentHighlights.map((h) => {
+                const jump = h.url ? buildTimestampUrl(h.url, h.timestamp) : '';
+                return (
+                  <div key={h.id} className="hm-hl-row">
+                    <div className="hm-hl-quote">{h.quote}</div>
+                    <div className="hm-hl-meta">
+                      <button
+                        type="button"
+                        className="hm-ch-link"
+                        onClick={() => onOpenStream(h.channel)}
+                      >
+                        #{h.channel}
+                      </button>
+                      {h.timestamp &&
+                        (jump ? (
+                          <a href={jump} target="_blank" rel="noreferrer" className="hl-ts-pill">
+                            {h.timestamp}
+                          </a>
+                        ) : (
+                          <span className="hl-ts-pill">{h.timestamp}</span>
+                        ))}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
+      );
+    }
+
+    const custom = customMap.get(id);
+    if (!custom) return null;
+
+    if (custom.kind === 'note') {
+      return wrapCard(
+        id,
+        custom.title,
+        '',
+        <>
+          <div className="hm-card-label">
+            <span>{custom.title}</span>
+          </div>
+          <textarea
+            className="hm-custom-textarea"
+            placeholder={t(lang, 'customNotePh')}
+            value={custom.content || ''}
+            onChange={(e) => updateCustomWidget(custom.id, { content: e.target.value })}
+          />
+        </>,
+        custom
+      );
+    }
+
+    if (custom.kind === 'checklist') {
+      const items = custom.items || [];
+      const itemVal = customItemInputs[custom.id] || '';
+      const doneCnt = items.filter((_, i) => customDone[`${custom.id}:${i}`]).length;
+      return wrapCard(
+        id,
+        custom.title,
+        '',
+        <>
+          <div className="hm-card-label">
+            <span>{custom.title}</span>
+            <span className="hm-meta-num">
+              {doneCnt}/{items.length}
+            </span>
+          </div>
+          <div className="hm-list">
+            {items.map((item, idx) => {
+              const k = `${custom.id}:${idx}`;
+              return (
+                <div key={idx} className="hm-row">
+                  <input
+                    type="checkbox"
+                    checked={!!customDone[k]}
+                    onChange={() => toggleCustomDone(k)}
+                  />
+                  <span className={customDone[k] ? 'done' : ''}>{item}</span>
+                  {customizing && (
+                    <button
+                      type="button"
+                      className="memo-act-btn"
+                      style={{ width: 20, height: 20 }}
+                      onClick={() =>
+                        updateCustomWidget(custom.id, {
+                          items: items.filter((_, i) => i !== idx),
+                        })
+                      }
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="hm-inline-add">
+            <input
+              placeholder={t(lang, 'addItemPh')}
+              value={itemVal}
+              onChange={(e) => setCustomItemInputs((p) => ({ ...p, [custom.id]: e.target.value }))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && itemVal.trim()) {
+                  updateCustomWidget(custom.id, { items: [...items, itemVal.trim()] });
+                  setCustomItemInputs((p) => ({ ...p, [custom.id]: '' }));
+                }
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!itemVal.trim()) return;
+                updateCustomWidget(custom.id, { items: [...items, itemVal.trim()] });
+                setCustomItemInputs((p) => ({ ...p, [custom.id]: '' }));
+              }}
+            >
+              <Plus size={13} />
+            </button>
+          </div>
+        </>,
+        custom
+      );
+    }
+
+    if (custom.kind === 'links') {
+      const links = custom.links || [];
+      const draft = customLinkInputs[custom.id] || { label: '', url: '' };
+      const addLink = () => {
+        const clean = sanitizeUrl(draft.url);
+        if (!clean) {
+          onToast('Enter a valid http(s) URL');
+          return;
+        }
+        let host = clean;
+        try {
+          host = new URL(clean).hostname.replace(/^www\./, '');
+        } catch {}
+        updateCustomWidget(custom.id, {
+          links: [...links, { label: draft.label.trim() || host, url: clean }],
+        });
+        setCustomLinkInputs((p) => ({ ...p, [custom.id]: { label: '', url: '' } }));
+      };
+
+      return wrapCard(
+        id,
+        custom.title,
+        '',
+        <>
+          <div className="hm-card-label">
+            <span>{custom.title}</span>
+            <span className="hm-meta-num">{links.length}</span>
+          </div>
+          <div className="hm-list">
+            {links.length === 0 && <div className="hm-muted">{t(lang, 'linkUrlPh')}</div>}
+            {links.map((lk, idx) => (
+              <div key={idx} className="hm-link-row">
+                <a href={lk.url} target="_blank" rel="noreferrer" className="hm-link-anchor">
+                  <ExternalLink size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                  <span>{lk.label}</span>
+                </a>
+                {customizing && (
+                  <button
+                    type="button"
+                    className="memo-act-btn"
+                    style={{ width: 20, height: 20 }}
+                    onClick={() =>
+                      updateCustomWidget(custom.id, {
+                        links: links.filter((_, i) => i !== idx),
+                      })
+                    }
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="hm-inline-add" style={{ flexWrap: 'wrap' }}>
+            <input
+              style={{ flex: '1 1 90px' }}
+              placeholder={t(lang, 'linkLabelPh')}
+              value={draft.label}
+              onChange={(e) =>
+                setCustomLinkInputs((p) => ({ ...p, [custom.id]: { ...draft, label: e.target.value } }))
+              }
+            />
+            <input
+              style={{ flex: '2 1 130px' }}
+              placeholder={t(lang, 'linkUrlPh')}
+              value={draft.url}
+              onChange={(e) =>
+                setCustomLinkInputs((p) => ({ ...p, [custom.id]: { ...draft, url: e.target.value } }))
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') addLink();
+              }}
+            />
+            <button type="button" onClick={addLink}>
+              {t(lang, 'addLink')}
+            </button>
+          </div>
+        </>,
+        custom
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <div className="hm-wrap">
+      <div className="hm-inner">
+        {/* Clean Minimal Hero */}
+        <header className="hm-hero">
+          <div className="hm-title">
+            <VerrieraLogo size={36} className="hm-logo" />
+            <h1>{cfg.title || 'Verriera Notes'}</h1>
+          </div>
+
+          <div className="hm-search-row">
+            <button type="button" className="hm-search" onClick={onOpenPalette}>
+              <Search size={14} />
+              <span>{t(lang, 'searchJump')}</span>
+              <span className="kbd">Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              className="hm-new-btn"
+              onClick={() => setQuickOpen((v) => !v)}
+            >
+              <Plus size={14} /> {t(lang, 'quickEntry')}
+            </button>
+          </div>
+
+          <div className="hm-icons">
+            <button type="button" title={t(lang, 'stream')} onClick={() => onOpenStream('all')}>
+              <MessageSquareText size={15} />
+            </button>
+            <button type="button" title={t(lang, 'brain')} onClick={() => onOpenBrain()}>
+              <Brain size={15} />
+            </button>
+            <button type="button" title={t(lang, 'canvas')} onClick={() => onOpenCanvas()}>
+              <Network size={15} />
+            </button>
+            <button type="button" title={t(lang, 'calendar')} onClick={() => onOpenCalendar(todayIso)}>
+              <CalendarDays size={15} />
+            </button>
+            <button type="button" title={t(lang, 'shareBtn')} onClick={onOpenShare}>
+              <Share2 size={15} />
+            </button>
+            {onSync && (
+              <button
+                type="button"
+                className={pendingSyncCount ? 'hm-sync-pending' : ''}
+                title={t(lang, 'sync')}
+                disabled={syncing}
+                onClick={onSync}
+              >
+                <RefreshCw size={15} className={syncing ? 'spin' : ''} />
+              </button>
+            )}
+            <button
+              type="button"
+              className={customizing ? 'active' : ''}
+              title={t(lang, 'customizeHome')}
+              onClick={() => setCustomizing((v) => !v)}
+            >
+              <SlidersHorizontal size={15} />
+            </button>
+          </div>
+
+          {/* Slim Quiet Quick-Jump Strip */}
+          {(shortcutRooms.length > 0 || canvases.length > 0) && (
+            <div className="hm-nav-strip">
+              {shortcutRooms.map((ch) => (
+                <button key={ch.id} type="button" className="hm-jump-link" onClick={() => onOpenStream(ch.id)}>
+                  {ch.pinned && <Pin size={10} style={{ color: 'var(--accent)' }} />}
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: ch.color }} />
+                  #{ch.name}
+                </button>
+              ))}
+              {canvases.slice(0, 2).map((cv) => (
+                <button key={cv.id} type="button" className="hm-jump-link" onClick={() => onOpenCanvas(cv.id)}>
+                  <Layers size={11} style={{ color: 'var(--sky)' }} />
+                  {cv.title}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Optional Inline Quick Entry */}
+          {quickOpen && (
+            <div className="hm-popover-card">
+              <textarea
+                autoFocus
+                rows={2}
+                className="field-textarea"
+                placeholder={t(lang, 'quickEntryPh')}
+                value={quickText}
+                onChange={(e) => setQuickText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleQuickSave();
+                  }
+                  if (e.key === 'Escape') setQuickOpen(false);
+                }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <select
+                  className="field-select"
+                  style={{ width: 170, padding: '5px 8px', fontSize: 12 }}
+                  value={quickCh}
+                  onChange={(e) => setQuickCh(e.target.value)}
+                >
+                  {channels.filter((c) => !c.archived).map((c) => (
+                    <option key={c.id} value={c.id}>#{c.name}</option>
+                  ))}
+                </select>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" className="btn btn-ghost" style={{ height: 28 }} onClick={() => setQuickOpen(false)}>
+                    {t(lang, 'cancel')}
+                  </button>
+                  <button type="button" className="btn btn-primary" style={{ height: 28 }} onClick={handleQuickSave}>
+                    {t(lang, 'save')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Customize Panel: Toggle built-ins + Create Custom Boxes + Drag hint */}
+          {customizing && (
+            <div className="hm-popover-card">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)' }}>
+                  <span>{t(lang, 'homeTitleLabel')}</span>
+                  <input
+                    className="field-input"
+                    style={{ width: 170, height: 28, fontSize: 12.5 }}
+                    value={cfg.title}
+                    onChange={(e) => patchCfg({ title: e.target.value })}
+                  />
+                </label>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <GripVertical size={12} /> {t(lang, 'dragToReorder')}
+                  </span>
+                  <button type="button" className="pill-tab" onClick={() => patchCfg(DEFAULT_HOME_CONFIG)}>
+                    <RotateCcw size={12} /> {t(lang, 'resetLayout')}
+                  </button>
+                  <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => setCustomizing(false)}>
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="hm-toggle-grid">
+                {CORE_WIDGETS.map((id) => {
+                  const shown = !cfg.hidden.includes(id);
+                  return (
+                    <div key={id} className={`hm-wt ${shown ? 'on' : ''}`}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={shown}
+                          onChange={() => toggleCoreWidget(id)}
+                        />
+                        {t(lang, WIDGET_LABELS[id])}
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Create New Custom Box */}
+              <div className="hm-add-box-row">
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)', marginRight: 2 }}>
+                  {t(lang, 'newCustomBox')}:
+                </span>
+                <select
+                  className="field-select"
+                  style={{ width: 145, height: 30, fontSize: 12, padding: '3px 8px' }}
+                  value={newBoxKind}
+                  onChange={(e) => setNewBoxKind(e.target.value as CustomWidgetKind)}
+                >
+                  <option value="note">{t(lang, 'boxKindNote')}</option>
+                  <option value="checklist">{t(lang, 'boxKindChecklist')}</option>
+                  <option value="links">{t(lang, 'boxKindLinks')}</option>
+                </select>
+                <input
+                  className="field-input"
+                  style={{ flex: '1 1 180px', height: 30, fontSize: 12.5 }}
+                  placeholder={t(lang, 'boxTitlePh')}
+                  value={newBoxTitle}
+                  onChange={(e) => setNewBoxTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddCustomBox();
+                  }}
+                />
+                <button type="button" className="btn btn-primary" style={{ height: 30, fontSize: 12 }} onClick={handleAddCustomBox}>
+                  {newBoxKind === 'note' ? <StickyNote size={13} /> : newBoxKind === 'checklist' ? <CheckSquare size={13} /> : <Link2 size={13} />}
+                  {t(lang, 'addBox')}
+                </button>
+              </div>
+            </div>
+          )}
+        </header>
+
+        {/* Balanced Symmetrical 3-Column Grid (drag & reorder directly in Customize mode) */}
+        <div className="hm-grid">
+          {visibleWidgets.length === 0 ? (
+            <div className="hm-empty-home">{t(lang, 'emptyHomeHint')}</div>
+          ) : (
+            visibleWidgets.map((id) => renderWidget(id))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

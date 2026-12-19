@@ -1,0 +1,216 @@
+import React from 'react';
+import {
+  CalendarDays,
+  Copy,
+  FileText,
+  Hash,
+  Network,
+  PenTool,
+  Search,
+  Share2,
+  Sparkles,
+} from 'lucide-react';
+import type { CanvasSummary, Channel, Memo, Note, UILanguage } from '../types';
+import { api } from '../api';
+import { t } from '../lib/i18n';
+
+interface CommandPaletteProps {
+  lang: UILanguage;
+  open: boolean;
+  channels: Channel[];
+  notes: Note[];
+  canvases: CanvasSummary[];
+  onClose: () => void;
+  onOpenChannel: (id: string) => void;
+  onOpenNote: (id: string) => void;
+  onOpenCanvas: (id: string) => void;
+  onTogglePen: () => void;
+  onOpenCalendar: () => void;
+  onCopyLlmBundle: () => void;
+  onOpenShare: () => void;
+}
+
+export const CommandPalette: React.FC<CommandPaletteProps> = ({
+  lang,
+  open,
+  channels,
+  notes,
+  canvases,
+  onClose,
+  onOpenChannel,
+  onOpenNote,
+  onOpenCanvas,
+  onTogglePen,
+  onOpenCalendar,
+  onCopyLlmBundle,
+  onOpenShare,
+}) => {
+  const [q, setQ] = React.useState('');
+  const [memoHits, setMemoHits] = React.useState<Memo[]>([]);
+  const [idx, setIdx] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!open) {
+      setQ('');
+      setMemoHits([]);
+      setIdx(0);
+      return;
+    }
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!open || q.trim().length < 2) {
+      setMemoHits([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      api
+        .search(q)
+        .then((res) => setMemoHits(res.memos.slice(0, 6)))
+        .catch(() => {});
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [open, q]);
+
+  const items = React.useMemo(() => {
+    const low = q.trim().toLowerCase();
+    const actions = [
+      { key: 'act_share', label: t(lang, 'shareModalTitle'), hint: t(lang, 'hintAction'), icon: 'share', run: onOpenShare },
+      { key: 'act_pen', label: t(lang, 'actTogglePen'), hint: t(lang, 'hintAction'), icon: 'pen', run: onTogglePen },
+      { key: 'act_cal', label: t(lang, 'actOpenCal'), hint: t(lang, 'hintView'), icon: 'cal', run: onOpenCalendar },
+      { key: 'act_llm', label: t(lang, 'actCopyLlm'), hint: t(lang, 'hintExport'), icon: 'copy', run: onCopyLlmBundle },
+    ].filter((a) => !low || a.label.toLowerCase().includes(low));
+
+    const chItems = channels
+      .filter((c) => !low || c.name.toLowerCase().includes(low) || (c.description || '').toLowerCase().includes(low))
+      .slice(0, 6)
+      .map((c) => ({
+        key: `ch_${c.id}`,
+        label: `#${c.name}`,
+        hint: t(lang, 'hintChannel'),
+        icon: 'hash',
+        run: () => onOpenChannel(c.id),
+      }));
+
+    const noteItems = notes
+      .filter((n) => !low || n.title.toLowerCase().includes(low))
+      .slice(0, 5)
+      .map((n) => ({
+        key: `note_${n.id}`,
+        label: n.title,
+        hint: t(lang, 'hintNote'),
+        icon: 'note',
+        run: () => onOpenNote(n.id),
+      }));
+
+    const cvItems = canvases
+      .filter((c) => !low || c.title.toLowerCase().includes(low))
+      .slice(0, 4)
+      .map((c) => ({
+        key: `cv_${c.id}`,
+        label: c.title,
+        hint: t(lang, 'hintCanvas'),
+        icon: 'canvas',
+        run: () => onOpenCanvas(c.id),
+      }));
+
+    const mItems = memoHits.map((m) => ({
+      key: `memo_${m.id}`,
+      label: m.body.replace(/\s+/g, ' ').slice(0, 68),
+      hint: `#${m.channel}`,
+      icon: 'memo',
+      run: () => onOpenChannel(m.channel),
+    }));
+
+    return [...chItems, ...noteItems, ...cvItems, ...mItems, ...actions];
+  }, [q, channels, notes, canvases, memoHits, onTogglePen, onOpenCalendar, onCopyLlmBundle, onOpenChannel, onOpenNote, onOpenCanvas]);
+
+  if (!open) return null;
+
+  const exec = (item: (typeof items)[number]) => {
+    item.run();
+    onClose();
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose} style={{ alignItems: 'flex-start', paddingTop: '12vh' }}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ width: 'min(540px, 100%)' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '12px 16px',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <Search size={16} style={{ color: 'var(--accent)' }} />
+          <input
+            autoFocus
+            placeholder={t(lang, 'palettePh')}
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setIdx(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') onClose();
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setIdx((i) => (i + 1) % Math.max(1, items.length));
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setIdx((i) => (i - 1 + Math.max(1, items.length)) % Math.max(1, items.length));
+              }
+              if (e.key === 'Enter' && items[idx]) {
+                exec(items[idx]);
+              }
+            }}
+            style={{
+              flex: 1,
+              border: 0,
+              outline: 0,
+              background: 'transparent',
+              fontSize: 14,
+              color: 'var(--text-primary)',
+            }}
+          />
+          <span className="kbd">Esc</span>
+        </div>
+
+        <div style={{ maxHeight: 360, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {items.length === 0 ? (
+            <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
+              {t(lang, 'noMatches')}
+            </div>
+          ) : (
+            items.map((it, i) => (
+              <button
+                key={it.key}
+                type="button"
+                className={`ac-item ${i === idx ? 'active' : ''}`}
+                style={{ padding: '8px 10px' }}
+                onMouseEnter={() => setIdx(i)}
+                onClick={() => exec(it)}
+              >
+                {it.icon === 'hash' && <Hash size={14} style={{ color: 'var(--accent)' }} />}
+                {it.icon === 'note' && <FileText size={14} style={{ color: 'var(--violet)' }} />}
+                {it.icon === 'canvas' && <Network size={14} style={{ color: 'var(--sky)' }} />}
+                {it.icon === 'share' && <Share2 size={14} style={{ color: 'var(--accent)' }} />}
+                {it.icon === 'pen' && <PenTool size={14} style={{ color: 'var(--emerald)' }} />}
+                {it.icon === 'cal' && <CalendarDays size={14} style={{ color: 'var(--accent)' }} />}
+                {it.icon === 'copy' && <Copy size={14} style={{ color: 'var(--text-secondary)' }} />}
+                {it.icon === 'memo' && <Sparkles size={13} style={{ color: 'var(--text-muted)' }} />}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.label}</span>
+                <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                  {it.hint}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,262 @@
+import type {
+  Attachment,
+  AuthStatus,
+  BootstrapData,
+  CanvasDoc,
+  CanvasSummary,
+  ChannelsDoc,
+  DailyNote,
+  GraphData,
+  LinkPreview,
+  Memo,
+  Note,
+  PhoneInfo,
+  Settings,
+  StatsData,
+  TranscriptResponse,
+  WhisperResult,
+  WhisperStatus,
+} from './types';
+
+export class ApiError extends Error {
+  status: number;
+  needsPair?: boolean;
+  constructor(message: string, status: number, needsPair?: boolean) {
+    super(message);
+    this.status = status;
+    this.needsPair = needsPair;
+  }
+}
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(init?.headers || {}),
+    },
+  });
+  const text = await res.text();
+  let data: any = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    throw new ApiError(text || `HTTP ${res.status}`, res.status);
+  }
+  if (!res.ok) {
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status, !!data.needsPair);
+  }
+  return data as T;
+}
+
+export const api = {
+  authStatus: () => req<AuthStatus>('/api/auth/status'),
+  pairPin: (pin: string) =>
+    req<{ ok: boolean }>('/api/auth/pair', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    }),
+  phoneInfo: () => req<PhoneInfo>('/api/phone/info'),
+  regeneratePin: () =>
+    req<{ pin: string; pairUrl: string }>('/api/phone/regenerate-pin', {
+      method: 'POST',
+    }),
+  bootstrap: () => req<BootstrapData>('/api/bootstrap'),
+  saveSettings: (patch: Partial<Settings>) =>
+    req<Settings>('/api/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  createChannel: (payload: { name: string; category: string; description?: string; color?: string; icon?: string }) =>
+    req<{ channel: any; channelsDoc: ChannelsDoc }>('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createCategory: (payload: { name: string; color?: string }) =>
+    req<{ category: any; channelsDoc: ChannelsDoc }>('/api/categories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteChannel: (id: string, purge = false) =>
+    req<{ channelsDoc: ChannelsDoc; deletedMemoIds: string[]; stats: StatsData }>(
+      `/api/channels/${encodeURIComponent(id)}${purge ? '?purge=1' : ''}`,
+      { method: 'DELETE' }
+    ),
+  updateChannel: (id: string, patch: any) =>
+    req<{ channel: any; channelsDoc: ChannelsDoc; stats: StatsData }>(`/api/channels/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  forkChannel: (id: string, name?: string) =>
+    req<{ channel: any; channelsDoc: ChannelsDoc; memos: Memo[]; stats: StatsData }>(
+      `/api/channels/${encodeURIComponent(id)}/fork`,
+      { method: 'POST', body: JSON.stringify({ name }) }
+    ),
+  clearChannel: (id: string) =>
+    req<{ deletedMemoIds: string[]; stats: StatsData }>(
+      `/api/channels/${encodeURIComponent(id)}/clear`,
+      { method: 'POST' }
+    ),
+  exportChannel: (id: string) =>
+    req<{ channel: any; filename: string; markdown: string }>(
+      `/api/channels/${encodeURIComponent(id)}/export`
+    ),
+  updateCategory: (id: string, patch: { name?: string; color?: string }) =>
+    req<{ category: any; channelsDoc: ChannelsDoc }>(`/api/categories/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteCategory: (id: string) =>
+    req<{ channelsDoc: ChannelsDoc }>(`/api/categories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listMemos: (params?: { channel?: string; date?: string; tag?: string; q?: string; pinned?: boolean }) => {
+    const sp = new URLSearchParams();
+    if (params?.channel) sp.set('channel', params.channel);
+    if (params?.date) sp.set('date', params.date);
+    if (params?.tag) sp.set('tag', params.tag);
+    if (params?.q) sp.set('q', params.q);
+    if (params?.pinned) sp.set('pinned', 'true');
+    const qs = sp.toString();
+    return req<{ memos: Memo[]; stats: StatsData }>(`/api/memos${qs ? `?${qs}` : ''}`);
+  },
+  createMemo: (payload: Partial<Memo> & { body: string }) =>
+    req<{ memo: Memo; stats: StatsData }>('/api/memos', { method: 'POST', body: JSON.stringify(payload) }),
+  updateMemo: (id: string, patch: Partial<Memo>) =>
+    req<{ memo: Memo; stats: StatsData }>(`/api/memos/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteMemo: (id: string) =>
+    req<{ ok: boolean; stats: StatsData }>(`/api/memos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listNotes: () => req<{ notes: Note[] }>('/api/notes'),
+  saveNote: (id: string | null, payload: { title: string; body: string; channel?: string; kind?: string }) =>
+    id
+      ? req<{ note: Note; stats: StatsData }>(`/api/notes/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        })
+      : req<{ note: Note; stats: StatsData }>('/api/notes', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+  deleteNote: (id: string) =>
+    req<{ ok: boolean; stats: StatsData }>(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getDaily: (day: string) => req<DailyNote>(`/api/daily/${encodeURIComponent(day)}`),
+  saveDaily: (day: string, payload: { focus: string; mood: string; body: string }) =>
+    req<DailyNote>(`/api/daily/${encodeURIComponent(day)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+
+  listCanvases: () => req<{ canvases: CanvasSummary[] }>('/api/canvases'),
+  getCanvas: (id: string) => req<{ canvas: CanvasDoc }>(`/api/canvases/${encodeURIComponent(id)}`),
+  saveCanvas: (id: string | null, payload: Partial<CanvasDoc>) =>
+    id
+      ? req<{ canvas: CanvasDoc; list: CanvasSummary[]; stats: StatsData }>(
+          `/api/canvases/${encodeURIComponent(id)}`,
+          { method: 'PUT', body: JSON.stringify(payload) }
+        )
+      : req<{ canvas: CanvasDoc; list: CanvasSummary[]; stats: StatsData }>('/api/canvases', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+  deleteCanvas: (id: string) =>
+    req<{ ok: boolean; list: CanvasSummary[]; stats: StatsData }>(`/api/canvases/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  getGraph: () => req<GraphData>('/api/graph'),
+  search: (q: string) =>
+    req<{ channels: any[]; memos: Memo[]; notes: Note[]; canvases: CanvasSummary[] }>(
+      `/api/search?q=${encodeURIComponent(q)}`
+    ),
+
+  uploadFile: async (file: File | Blob, filename?: string): Promise<Attachment> => {
+    const fd = new FormData();
+    fd.append('file', file, filename || (file instanceof File ? file.name : 'capture.png'));
+    return req<Attachment>('/api/upload', { method: 'POST', body: fd });
+  },
+
+  whisperStatus: () => req<WhisperStatus>('/api/whisper/status'),
+  whisperWarm: (model?: string) =>
+    req<{ ok: boolean; status: WhisperStatus }>('/api/whisper/warm', {
+      method: 'POST',
+      body: JSON.stringify({ model }),
+    }),
+  whisperTranscribe: async (
+    blob: Blob,
+    opts: { language: string; model?: string; mixed?: boolean; save?: boolean; filename?: string }
+  ): Promise<WhisperResult> => {
+    const fd = new FormData();
+    fd.append('file', blob, opts.filename || 'recording.webm');
+    fd.append('language', opts.language);
+    if (opts.model) fd.append('model', opts.model);
+    fd.append('mixed', opts.mixed === false ? '0' : '1');
+    fd.append('save', opts.save === false ? '0' : '1');
+    return req<WhisperResult>('/api/whisper/transcribe', { method: 'POST', body: fd });
+  },
+  cloudSaveConfig: (payload: { provider: string; apiKey?: string; model?: string }) =>
+    req<any>('/api/whisper/cloud', { method: 'PUT', body: JSON.stringify(payload) }),
+  cloudClearConfig: () => req<any>('/api/whisper/cloud', { method: 'DELETE' }),
+  cloudTranscribe: async (
+    blob: Blob,
+    opts: { language: string; save?: boolean; filename?: string }
+  ): Promise<WhisperResult> => {
+    const fd = new FormData();
+    fd.append('file', blob, opts.filename || 'recording.webm');
+    fd.append('language', opts.language);
+    fd.append('save', opts.save === false ? '0' : '1');
+    return req<WhisperResult>('/api/whisper/cloud/transcribe', { method: 'POST', body: fd });
+  },
+
+  llmBundle: () => req<{ vaultPath: string; markdown: string }>('/api/llm-bundle'),
+  shareExport: (payload: {
+    title?: string;
+    all?: boolean;
+    channels?: string[];
+    memos?: string[];
+    notes?: string[];
+    canvases?: string[];
+    dailies?: string[];
+    dailyWithMemos?: string[];
+    includeAttachments?: boolean;
+  }) => req<{ filename: string; pack: any; omitted: number }>('/api/share/export', {
+    method: 'POST', body: JSON.stringify(payload),
+  }).then((res) => {
+    if (res.omitted && !window.confirm(res.omitted + ' file(s) missing or over the size limit. Download without them?')) {
+      throw new Error('Export cancelled');
+    }
+    return res;
+  }),
+  shareImport: (pack: any) =>
+    req<{
+      ok: boolean;
+      imported: { channels: number; memos: number; notes: number; canvases: number; dailies: number; attachments: number; skipped: number };
+      channelsDoc: ChannelsDoc;
+      memos: Memo[];
+      notes: Note[];
+      canvases: CanvasSummary[];
+      stats: StatsData;
+    }>('/api/share/import', { method: 'POST', body: JSON.stringify({ pack }) }),
+  linkPreview: (url: string) =>
+    req<LinkPreview>(`/api/link-preview?url=${encodeURIComponent(url)}`),
+  youtubeTranscript: (url: string, lang = 'auto') =>
+    req<TranscriptResponse>(`/api/youtube/transcript?url=${encodeURIComponent(url)}&lang=${encodeURIComponent(lang)}`),
+  saveYoutubeTranscript: (payload: { url: string; lines: { start: number; timestamp: string; text: string }[]; language?: string }) =>
+    req<TranscriptResponse>('/api/youtube/transcript', { method: 'POST', body: JSON.stringify(payload) }),
+  getScreenPenInk: () => req<{ permanent: boolean; strokes: any[] }>('/api/screenpen/ink'),
+  saveScreenPenInk: (payload: { permanent: boolean; strokes: any[] }) =>
+    req<{ ok: boolean; permanent: boolean; count: number }>('/api/screenpen/ink', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  launchScreenPen: () => req<{ ok: boolean; path: string }>('/api/screenpen/launch', { method: 'POST' }),
+  openVault: (channel?: string) =>
+    req<{ ok: boolean; path: string }>('/api/vault/open', {
+      method: 'POST',
+      body: JSON.stringify(channel ? { channel } : {}),
+    }),
+  importObsidian: (payload: { path: string; channel: string; limit?: number }) =>
+    req<{ imported: number; titles: string[]; stats: StatsData }>('/api/vault/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};

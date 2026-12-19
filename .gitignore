@@ -1,0 +1,27 @@
+# Local user data, credentials and machine-specific settings
+/vault/
+/logs/
+/python_path.txt
+.env
+.env.*
+*.pem
+*.key
+*cloud_key.json
+*lan_auth.json
+*.verriera-notes.json
+*.atrium.json
+
+# Dependencies and generated artifacts
+.venv/
+.release-test/
+__pycache__/
+*.py[cod]
+node_modules/
+app/dist/
+*.exe
+*.ico
+*.zip
+release/
+*.log
+.vscode/
+.idea/

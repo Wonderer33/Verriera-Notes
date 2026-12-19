@@ -1,0 +1,133 @@
+"""Run with python -m unittest discover -s tests. Never import the live vault."""
+import asyncio
+import json
+from pathlib import Path
+import runpy
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+class Request:
+    def __init__(self, data, method="POST", params=None):
+        self.data = data
+        self.method = method
+        self.path_params = params or {}
+
+    async def json(self):
+        return self.data
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        server = Path(temp.name) / "server.py"
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "server.py", server)
+        self.app = runpy.run_path(str(server))
+
+    def api(self, name, data, status=200, **kwargs):
+        result = asyncio.run(self.app["api_" + name](Request(data, **kwargs)))
+        self.assertEqual(result.status_code, status, result.body)
+        return json.loads(result.body)
+
+    def test_create_update_delete(self):
+        for kind, plural in (("note", "notes"), ("canvas", "canvases")):
+            title = "Long Title " * 10
+            first = self.api(plural, {"title": title, "body": "first"}, 201)[kind]
+            second = self.api(plural, {"title": title, "body": "second"}, 201)[kind]
+            self.assertNotEqual(first["id"], second["id"])
+            params = {kind + "_id": first["id"]}
+            self.api(kind + "_detail", {"title": "Changed"}, method="PUT", params=params)
+            self.api(kind + "_detail", {}, method="DELETE", params=params)
+            self.api(kind + "_detail", {}, 404, method="PUT", params=params)
+
+    def test_preserve_partial_vault(self):
+        day = self.app["today_str"]()
+        self.app["save_daily_note"](day, {"body": "Keep me"})
+        self.app["CHANNELS_FILE"].unlink()
+        self.app["seed_vault_if_empty"]()
+        self.assertEqual(self.app["get_daily_note"](day)["body"].strip(), "Keep me")
+
+    def test_failed_write_preserves_previous_file(self):
+        path = self.app["SETTINGS_FILE"]
+        old = path.read_bytes()
+        with patch.object(Path, "replace", side_effect=OSError), self.assertRaises(OSError):
+            self.app["save_settings"]({"lanAccess": True})
+        self.assertEqual(old, path.read_bytes())
+
+    def test_pack_import(self):
+        a = self.app
+        before = a["list_memos"]()
+        pack = self.api("share_export", {"all": True})["pack"]
+        self.assertEqual(pack["format"], "verriera-notes-share")
+        self.api("share_import", pack)
+        pack["format"] = "atrium-share"
+        self.api("share_import", pack)
+        self.assertEqual(a["list_memos"](), before)
+        self.api("share_import", {"format": pack["format"], "includes": {"notes": 1}}, 400)
+        self.api("share_import", {"format": pack["format"], "includes": {"notes": [
+            {"id": "test", "body": "one"}, {"id": "test", "body": "two"}
+        ]}})
+        self.assertTrue({"test", "test-2"}.issubset({n["id"] for n in a["list_notes"]()}))
+
+    def test_memo_collision(self):
+        self.api("memos", {"id": "local-id", "body": "first"}, 201)
+        self.api("memos", {"id": "local_id", "body": "second"}, 400)
+        self.assertEqual(self.app["list_memos"](query="first", channel="inbox")[-1]["body"], "first")
+
+    def test_private_defaults(self):
+        settings = self.app["load_settings"]()
+        self.assertFalse(settings["lanAccess"])
+        self.assertFalse(settings["richLinkPreviews"])
+        self.api("cloud_whisper_config",
+                 {"provider": "groq", "apiKey": "sample-only"})
+        self.api("cloud_whisper_config", {"provider": "openai"}, 400)
+        self.assertEqual(self.app["load_cloud_config"]()["provider"], "groq")
+        self.assertNotIn("sample-only", json.dumps(self.api("share_export", {"all": True})))
+
+    def test_scoped_export(self):
+        data = self.api("share_export", {"dailies": [self.app["today_str"]()]})
+        self.assertEqual(data["pack"]["includes"]["memos"], [])
+        self.assertEqual(data["pack"]["attachments"], {})
+        self.assertEqual(len(data["pack"]["includes"]["dailies"]), 1)
+
+    def test_folder_import(self):
+        src = self.app["APP_ROOT"] / "examples"
+        for sub in ("a", "b"):
+            (src / sub).mkdir(parents=True)
+            (src / sub / "entry.md").write_text(sub, encoding="utf-8")
+        self.api("import_obsidian", {"path": str(src)})
+        notes = self.app["list_notes"]()
+        self.assertEqual({n["body"].strip() for n in notes if n["id"].startswith("imp-entry")}, {"a", "b"})
+
+    def test_request_boundaries(self):
+        from starlette.requests import Request as HTTPRequest
+        from starlette.responses import Response
+
+        middleware = self.app["_LanAuthMiddleware"](self.app["app"])
+
+        async def ok(_):
+            return Response(status_code=204)
+
+        def status(path, client="127.0.0.1", origin=b"http://localhost:4177", cookie=b""):
+            req = HTTPRequest({
+                "type": "http", "method": "POST", "scheme": "http", "path": path,
+                "server": ("127.0.0.1", 4177), "client": (client, 8000), "query_string": b"",
+                "headers": [(b"host", b"localhost:4177"), (b"origin", origin), (b"cookie", cookie)],
+            })
+            return asyncio.run(middleware.dispatch(req, ok)).status_code
+
+        self.assertEqual(status("/api/memos"), 204)
+        self.assertEqual(status("/api/memos", origin=b"https://example.org"), 403)
+        remote = "192.0.2.1"
+        self.assertEqual(status("/api/memos", remote), 403)
+        self.app["save_settings"]({"lanAccess": True})
+        self.assertEqual(status("/api/memos", remote), 401)
+        token = self.app["_load_lan_auth"]()["token"]
+        cookie = ("verriera_notes_lan=" + token).encode()
+        self.assertEqual(status("/api/memos", remote, cookie=cookie), 204)
+        self.assertEqual(status("/api/vault/import", remote, cookie=cookie), 403)
+        self.app["_rotate_lan_auth"]()
+        self.assertEqual(status("/api/memos", remote, cookie=cookie), 401)

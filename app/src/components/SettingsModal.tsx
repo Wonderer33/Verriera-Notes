@@ -1,0 +1,592 @@
+import React from 'react';
+import QRCode from 'qrcode';
+import { ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, Globe, Mic, RefreshCw, Smartphone, Volume2, X } from 'lucide-react';
+import type { PhoneInfo, Settings, UILanguage, WhisperStatus } from '../types';
+import { api } from '../api';
+import { browserSpeechSupported, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
+import { t, UI_LANGUAGES } from '../lib/i18n';
+
+interface SettingsModalProps {
+  open: boolean;
+  settings: Settings;
+  whisper: WhisperStatus;
+  vaultPath: string;
+  screenPenAvailable: boolean;
+  onClose: () => void;
+  onSave: (patch: Partial<Settings>) => void;
+  onWhisperStatusChange: (status: WhisperStatus) => void;
+  onCopyLlmBundle: () => void;
+  onToast: (msg: string) => void;
+}
+
+type SectionKey = 'voice' | 'cloud' | 'tts' | 'phone' | 'vault';
+
+const DEFAULT_SECTIONS: Record<SectionKey, boolean> = {
+  voice: true,
+  cloud: false,
+  tts: false,
+  phone: true,
+  vault: false,
+};
+
+function loadOpenSections(): Record<SectionKey, boolean> {
+  try {
+    const raw = localStorage.getItem('atrium.settingsOpen');
+    if (!raw) return DEFAULT_SECTIONS;
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_SECTIONS, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+  } catch {
+    return DEFAULT_SECTIONS;
+  }
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  settings,
+  whisper,
+  vaultPath,
+  screenPenAvailable,
+  onClose,
+  onSave,
+  onWhisperStatusChange,
+  onCopyLlmBundle,
+  onToast,
+}) => {
+  const [voices, setVoices] = React.useState<SpeechSynthesisVoice[]>([]);
+  const [cloudProvider, setCloudProvider] = React.useState(whisper.cloud?.provider || 'groq');
+  const [cloudKeyInput, setCloudKeyInput] = React.useState('');
+  const [savingCloud, setSavingCloud] = React.useState(false);
+  const [phoneInfo, setPhoneInfo] = React.useState<PhoneInfo | null>(null);
+  const [phoneErr, setPhoneErr] = React.useState('');
+  const [qrDataUrl, setQrDataUrl] = React.useState('');
+  const [rotatingPin, setRotatingPin] = React.useState(false);
+  const [openSec, setOpenSec] = React.useState<Record<SectionKey, boolean>>(loadOpenSections);
+
+  const toggleSec = (k: SectionKey) => {
+    setOpenSec((prev) => {
+      const next = { ...prev, [k]: !prev[k] };
+      try {
+        localStorage.setItem('atrium.settingsOpen', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  React.useEffect(() => {
+    if (whisper.cloud?.provider) setCloudProvider(whisper.cloud.provider);
+  }, [whisper.cloud?.provider]);
+
+  React.useEffect(() => {
+    if (!open || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const load = () => setVoices(window.speechSynthesis.getVoices());
+    load();
+    window.speechSynthesis.onvoiceschanged = load;
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setPhoneErr('');
+    api
+      .phoneInfo()
+      .then((info) => {
+        if (!alive) return;
+        setPhoneInfo(info);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setPhoneInfo(null);
+        setPhoneErr('remote');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!phoneInfo?.pairUrl) {
+      setQrDataUrl('');
+      return;
+    }
+    let alive = true;
+    QRCode.toDataURL(phoneInfo.pairUrl, {
+      width: 152,
+      margin: 1,
+      color: { dark: '#0c0e13', light: '#f4f6fb' },
+    })
+      .then((url) => {
+        if (alive) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (alive) setQrDataUrl('');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [phoneInfo?.pairUrl]);
+
+  if (!open) return null;
+
+  const lang: UILanguage = settings.uiLanguage || 'en';
+  const hw = whisper.hardware;
+  const resolved = resolveVoiceEngine(settings, whisper);
+  const badge = voiceEngineBadge(resolved, whisper);
+  const autoBadge = voiceEngineBadge(resolveVoiceEngine({ ...settings, voiceEngine: 'auto' }, whisper), whisper);
+  const hasBrowser = browserSpeechSupported();
+  const isCpuLarge = !whisper.cuda && (settings.whisperModel || '').includes('large');
+
+  const handleSaveCloud = async () => {
+    if (!cloudKeyInput.trim() && (!whisper.cloud?.configured || cloudProvider !== whisper.cloud.provider)) {
+      onToast('Paste a Groq or OpenAI API key first');
+      return;
+    }
+    setSavingCloud(true);
+    try {
+      await api.cloudSaveConfig({ provider: cloudProvider, apiKey: cloudKeyInput.trim() || undefined });
+      const fresh = await api.whisperStatus();
+      onWhisperStatusChange(fresh);
+      setCloudKeyInput('');
+      onToast(`Saved ${cloudProvider.toUpperCase()} cloud Whisper config`);
+    } catch (err: any) {
+      onToast(err.message || 'Could not save cloud key');
+    } finally {
+      setSavingCloud(false);
+    }
+  };
+
+  const handleClearCloud = async () => {
+    await api.cloudClearConfig();
+    const fresh = await api.whisperStatus();
+    onWhisperStatusChange(fresh);
+    onToast('Removed cloud Whisper API key');
+  };
+
+  const handleRegeneratePin = async () => {
+    setRotatingPin(true);
+    try {
+      const res = await api.regeneratePin();
+      setPhoneInfo((prev) => (prev ? { ...prev, pin: res.pin, pairUrl: res.pairUrl } : prev));
+      onToast(t(lang, 'pinRotated'));
+    } catch (err: any) {
+      onToast(err.message || 'Could not regenerate PIN');
+    } finally {
+      setRotatingPin(false);
+    }
+  };
+
+  const handleCopyPhoneUrl = async () => {
+    if (!phoneInfo?.url) return;
+    try {
+      await navigator.clipboard.writeText(phoneInfo.url);
+      onToast(t(lang, 'copied'));
+    } catch {
+      onToast(phoneInfo.url);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ width: 'min(600px, 100%)' }}>
+        <div className="modal-header">
+          <span>{t(lang, 'settingsTitle')}</span>
+          <button type="button" className="icon-btn" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="modal-body">
+          {/* Interface Language & Startup Screen */}
+          <div style={{ padding: 12, borderRadius: 10, background: 'rgba(229,169,76,0.06)', border: '1px solid rgba(229,169,76,0.24)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
+                  <Globe size={14} style={{ color: 'var(--accent)' }} /> {t(lang, 'uiLanguage')}
+                </span>
+                <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  {t(lang, 'uiLanguageDesc')}
+                </span>
+              </div>
+              <select
+                className="field-select"
+                style={{ width: 205, flexShrink: 0 }}
+                value={lang}
+                onChange={(e) => onSave({ uiLanguage: e.target.value as UILanguage })}
+              >
+                {UI_LANGUAGES.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.nativeName} ({opt.englishName})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.07)' }}>
+              <span style={{ fontWeight: 550, fontSize: 12.5 }}>{t(lang, 'startupScreen')}</span>
+              <select
+                className="field-select"
+                style={{ width: 205, flexShrink: 0 }}
+                value={settings.startupScreen || 'home'}
+                onChange={(e) => onSave({ startupScreen: e.target.value as 'home' | 'stream' })}
+              >
+                <option value="home">{t(lang, 'startupHome')}</option>
+                <option value="stream">{t(lang, 'startupStream')}</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Adaptive Hardware Tier Card */}
+          {hw && (
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 10,
+                background: hw.tier === 'gpu' ? 'rgba(52,201,139,0.08)' : hw.tier === 'balanced' ? 'rgba(229,169,76,0.08)' : 'rgba(56,189,248,0.08)',
+                border: `1px solid ${hw.tier === 'gpu' ? 'rgba(52,201,139,0.28)' : hw.tier === 'balanced' ? 'rgba(229,169,76,0.28)' : 'rgba(56,189,248,0.28)'}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
+                  <Cpu size={14} /> {t(lang, 'hardwareProfile')}: {hw.tierLabel}
+                </span>
+                <span className="memo-badge" style={{ color: 'var(--text-primary)' }}>
+                  {t(lang, 'activeVoice')}: {badge}
+                </span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{hw.tierReason}</div>
+            </div>
+          )}
+
+          {/* Voice Engine Selector (collapsible) */}
+          <div className="settings-section">
+            <button type="button" className="settings-sec-head" onClick={() => toggleSec('voice')}>
+              {openSec.voice ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <Mic size={14} style={{ color: 'var(--sky)' }} />
+              <span className="settings-sec-title">{t(lang, 'voiceAndStt')}</span>
+              <span className="memo-badge voice">
+                {whisper.cuda ? 'CUDA GPU' : whisper.available ? 'CPU Whisper' : 'Light'}
+              </span>
+            </button>
+            {openSec.voice && (
+              <div className="settings-sec-body">
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <label className="field-label">
+                {t(lang, 'voiceEngine')}
+                <select
+                  className="field-select"
+                  value={settings.voiceEngine || 'auto'}
+                  onChange={(e) => onSave({ voiceEngine: e.target.value as any })}
+                >
+                  <option value="auto">{t(lang, 'autoEngine')} — {autoBadge})</option>
+                  <option value="local" disabled={!whisper.available}>
+                    {t(lang, 'optLocal')} ({whisper.cuda ? 'GPU' : 'CPU int8'})
+                  </option>
+                  <option value="cloud">{t(lang, 'optCloud')}</option>
+                  <option value="browser" disabled={!hasBrowser}>
+                    {t(lang, 'optBrowser')}
+                  </option>
+                  <option value="record">{t(lang, 'optRecord')}</option>
+                </select>
+              </label>
+
+              <label className="field-label">
+                {t(lang, 'defaultLang')}
+                <select
+                  className="field-select"
+                  value={settings.whisperLanguage}
+                  onChange={(e) => onSave({ whisperLanguage: e.target.value as any })}
+                >
+                  <option value="auto">{t(lang, 'langAuto')}</option>
+                  <option value="en">{t(lang, 'langEn')}</option>
+                  <option value="bg">{t(lang, 'langBg')}</option>
+                </select>
+              </label>
+            </div>
+
+            {whisper.available && (
+              <>
+                <label className="field-label">
+                  {t(lang, 'localModel')}
+                  <select
+                    className="field-select"
+                    value={settings.whisperModel}
+                    onChange={(e) => onSave({ whisperModel: e.target.value })}
+                  >
+                    {whisper.models.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {isCpuLarge && (
+                  <div style={{ fontSize: 11.5, color: 'var(--accent)' }}>
+                    Tip: No CUDA GPU detected — <code>base</code> / <code>small</code> runs much faster on laptop CPUs.
+                  </div>
+                )}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    style={{ accentColor: 'var(--accent)' }}
+                    checked={settings.whisperMixed}
+                    onChange={(e) => onSave({ whisperMixed: e.target.checked })}
+                  />
+                  {t(lang, 'mixedBgEn')}
+                </label>
+                {whisper.cuda && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ alignSelf: 'flex-start', height: 28, fontSize: 12 }}
+                    onClick={() => {
+                      api.whisperWarm(settings.whisperModel).then(() => onToast(`Warming ${settings.whisperModel} on GPU…`));
+                    }}
+                  >
+                    {t(lang, 'preloadGpu')}
+                  </button>
+                )}
+              </>
+            )}
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                style={{ accentColor: 'var(--accent)' }}
+                checked={settings.saveAudioClips}
+                onChange={(e) => onSave({ saveAudioClips: e.target.checked })}
+              />
+              {t(lang, 'saveAudio')}
+            </label>
+
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              {t(lang, 'winHTip')}
+            </div>
+              </div>
+            )}
+          </div>
+
+          {/* Optional BYO Cloud Whisper API (collapsible) */}
+          <div className="settings-section">
+            <button type="button" className="settings-sec-head" onClick={() => toggleSec('cloud')}>
+              {openSec.cloud ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <Cloud size={14} style={{ color: 'var(--violet)' }} />
+              <span className="settings-sec-title">{t(lang, 'cloudApi')}</span>
+              <span className={`memo-badge ${whisper.cloud?.configured ? 'sketch' : ''}`}>
+                {whisper.cloud?.configured ? `${t(lang, 'keySaved')} (${whisper.cloud.keyHint})` : t(lang, 'offLabel')}
+              </span>
+            </button>
+            {openSec.cloud && (
+              <div className="settings-sec-body">
+                <div style={{ display: 'grid', gridTemplateColumns: '175px 1fr auto', gap: 8, alignItems: 'center' }}>
+                  <select className="field-select" value={cloudProvider} onChange={(e) => { setCloudProvider(e.target.value); setCloudKeyInput(''); }}>
+                    <option value="groq">Groq (Fast Turbo)</option>
+                    <option value="openai">OpenAI (Whisper-1)</option>
+                  </select>
+                  <input
+                    type="password"
+                    className="field-input"
+                    placeholder={whisper.cloud?.configured ? t(lang, 'replaceKey') : t(lang, 'pasteKey')}
+                    value={cloudKeyInput}
+                    onChange={(e) => setCloudKeyInput(e.target.value)}
+                  />
+                  <button type="button" className="btn btn-primary" style={{ height: 34 }} disabled={savingCloud} onClick={handleSaveCloud}>
+                    {t(lang, 'save')}
+                  </button>
+                </div>
+                {whisper.cloud?.configured && (
+                  <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start', height: 26, fontSize: 11.5, color: 'var(--rose)' }} onClick={handleClearCloud}>
+                    {t(lang, 'removeKey')}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* TTS Section (collapsible + on/off switch) */}
+          <div className="settings-section">
+            <div className="settings-sec-head-wrap">
+              <button type="button" className="settings-sec-head" onClick={() => toggleSec('tts')}>
+                {openSec.tts ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                <Volume2 size={14} style={{ color: 'var(--emerald)' }} />
+                <span className="settings-sec-title">{t(lang, 'ttsHeader')}</span>
+              </button>
+              <label className="mini-switch" title={t(lang, 'toggleFeature')}>
+                <input
+                  type="checkbox"
+                  checked={settings.ttsEnabled !== false}
+                  onChange={(e) => onSave({ ttsEnabled: e.target.checked })}
+                />
+                <span className="mini-switch-track" />
+              </label>
+            </div>
+            {openSec.tts && settings.ttsEnabled !== false && (
+              <div className="settings-sec-body">
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, alignItems: 'end' }}>
+                  <label className="field-label">
+                    {t(lang, 'preferredVoice')}
+                    <select
+                      className="field-select"
+                      value={settings.ttsVoice || ''}
+                      onChange={(e) => onSave({ ttsVoice: e.target.value || undefined })}
+                    >
+                      <option value="">{t(lang, 'autoMatchLang')}</option>
+                      {voices.map((v) => (
+                        <option key={v.name} value={v.name}>
+                          {v.name} ({v.lang})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field-label" style={{ width: 96 }}>
+                    {t(lang, 'speed')} ({settings.ttsRate}x)
+                    <input
+                      type="range"
+                      min={0.7}
+                      max={1.6}
+                      step={0.1}
+                      value={settings.ttsRate}
+                      onChange={(e) => onSave({ ttsRate: Number(e.target.value) })}
+                      style={{ accentColor: 'var(--accent)' }}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Phone Access (Local Wi-Fi) (collapsible + on/off switch + setup guide) */}
+          <div className="settings-section">
+            <div className="settings-sec-head-wrap">
+              <button type="button" className="settings-sec-head" onClick={() => toggleSec('phone')}>
+                {openSec.phone ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                <Smartphone size={14} style={{ color: 'var(--accent)' }} />
+                <span className="settings-sec-title">{t(lang, 'phoneAccess')}</span>
+                {phoneInfo && (
+                  <span className={`memo-badge ${settings.lanAccess ? 'voice' : ''}`}>
+                    {settings.lanAccess ? 'Wi-Fi ON' : 'PC Only'}
+                  </span>
+                )}
+              </button>
+              {phoneErr !== 'remote' && (
+                <label className="mini-switch" title={t(lang, 'allowLan')}>
+                  <input
+                    type="checkbox"
+                    checked={!!settings.lanAccess}
+                    onChange={(e) => {
+                      onSave({ lanAccess: e.target.checked });
+                      onToast(t(lang, 'lanRestartHint'));
+                    }}
+                  />
+                  <span className="mini-switch-track" />
+                </label>
+              )}
+            </div>
+
+            {openSec.phone && (
+              <div className="settings-sec-body">
+                {phoneErr === 'remote' ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                    {t(lang, 'phoneHostOnly')}
+                  </div>
+                ) : (
+                  <>
+                    <div className="phone-guide-box">
+                      <div className="phone-guide-title">{t(lang, 'phoneGuideTitle')}</div>
+                      <ol className="phone-steps">
+                        <li>{t(lang, 'phoneStep1')}</li>
+                        <li>{t(lang, 'phoneStep2')}</li>
+                        <li>{t(lang, 'phoneStep3')}</li>
+                        <li>{t(lang, 'phoneStep4')}</li>
+                      </ol>
+                    </div>
+
+                    {phoneInfo && (
+                      <div className="phone-pair-box">
+                        {qrDataUrl && (
+                          <div className="phone-qr-wrap">
+                            <img src={qrDataUrl} alt="Phone pairing QR code" width={132} height={132} />
+                          </div>
+                        )}
+                        <div className="phone-pair-details">
+                          <div className="phone-detail-row">
+                            <span className="phone-detail-lbl">Wi-Fi URL</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <code className="phone-code">{phoneInfo.url}</code>
+                              <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title={t(lang, 'copy')} onClick={handleCopyPhoneUrl}>
+                                <Copy size={12} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="phone-detail-row">
+                            <span className="phone-detail-lbl">PIN</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <code className="phone-pin">{phoneInfo.pin}</code>
+                              <button type="button" className="btn" style={{ height: 26, fontSize: 11.5 }} disabled={rotatingPin} onClick={handleRegeneratePin}>
+                                <RefreshCw size={11.5} className={rotatingPin ? 'spin' : ''} /> {t(lang, 'regeneratePin')}
+                              </button>
+                            </div>
+                          </div>
+                          <div style={{ fontSize: 11.2, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                            {t(lang, 'phoneHttpsNote')}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Vault & Integrations (collapsible) */}
+          <div className="settings-section">
+            <button type="button" className="settings-sec-head" onClick={() => toggleSec('vault')}>
+              {openSec.vault ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <FolderOpen size={14} style={{ color: 'var(--text-secondary)' }} />
+              <span className="settings-sec-title">{t(lang, 'vaultIntegrations')}</span>
+              <span className="memo-badge">
+                {settings.richLinkPreviews === true ? t(lang, 'onLabel') : t(lang, 'offLabel')}
+              </span>
+            </button>
+            {openSec.vault && (
+              <div className="settings-sec-body">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    style={{ accentColor: 'var(--accent)' }}
+                    checked={settings.richLinkPreviews === true}
+                    onChange={(e) => onSave({ richLinkPreviews: e.target.checked })}
+                  />
+                  {t(lang, 'richLinkPreviewsLabel')}
+                </label>
+                <div style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                  {vaultPath}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={() => api.openVault().catch(() => {})}>
+                    <FolderOpen size={13} /> {t(lang, 'openVaultBtn')}
+                  </button>
+                  <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={onCopyLlmBundle}>
+                    <Copy size={13} /> {t(lang, 'copyLlmBtn')}
+                  </button>
+                  {screenPenAvailable && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 30, fontSize: 12 }}
+                      onClick={() => api.launchScreenPen().then(() => onToast('Launched desktop ScreenPen.exe'))}
+                    >
+                      <ExternalLink size={13} /> {t(lang, 'launchDesktopPen')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
