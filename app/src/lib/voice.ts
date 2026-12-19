@@ -1,0 +1,72 @@
+import type { Settings, VoiceEngine, WhisperStatus } from '../types';
+
+export type ResolvedVoiceEngine = Exclude<VoiceEngine, 'auto'>;
+
+export function browserSpeechSupported(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as any;
+  return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+}
+
+export function resolveVoiceEngine(settings: Settings, whisper: WhisperStatus): ResolvedVoiceEngine {
+  const chosen = settings.voiceEngine || 'auto';
+  const hasBrowser = browserSpeechSupported();
+  const hasCloud = Boolean(whisper.cloud?.configured);
+  const hasLocal = whisper.available;
+  // Remote recognition requires an explicit selection.
+  if (chosen === 'cloud') return hasCloud ? 'cloud' : 'record';
+  if (chosen === 'browser') return hasBrowser ? 'browser' : 'record';
+  if (chosen === 'record') return 'record';
+  return hasLocal ? 'local' : 'record';
+}
+
+export function voiceEngineBadge(engine: ResolvedVoiceEngine, whisper: WhisperStatus): string {
+  if (engine === 'local') return whisper.cuda ? 'Whisper GPU' : 'Whisper CPU';
+  if (engine === 'cloud') return `Cloud (${whisper.cloud?.provider || 'API'})`;
+  if (engine === 'browser') return 'Live Voice';
+  return 'Voice Clip';
+}
+
+export interface BrowserDictationController {
+  stop: () => void;
+}
+
+export function startBrowserDictation(
+  language: 'auto' | 'en' | 'bg',
+  callbacks: {
+    onText: (finalText: string) => void;
+    onError: (msg: string) => void;
+    onEnd: () => void;
+  }
+): BrowserDictationController {
+  const w = window as any;
+  const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
+  if (!SR) {
+    callbacks.onError('Browser live dictation is not supported here. Try Chrome/Edge or Win+H.');
+    callbacks.onEnd();
+    return { stop: () => {} };
+  }
+  const rec = new SR();
+  rec.lang = language === 'bg' ? 'bg-BG' : 'en-US';
+  rec.continuous = true;
+  rec.interimResults = false;
+  rec.onresult = (ev: any) => {
+    let chunk = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      if (ev.results[i].isFinal) chunk += `${ev.results[i][0].transcript} `;
+    }
+    if (chunk.trim()) callbacks.onText(chunk.trim());
+  };
+  rec.onerror = (ev: any) => {
+    callbacks.onError(`Live dictation error: ${ev.error || 'unknown'}`);
+  };
+  rec.onend = () => callbacks.onEnd();
+  rec.start();
+  return {
+    stop: () => {
+      try {
+        rec.stop();
+      } catch {}
+    },
+  };
+}

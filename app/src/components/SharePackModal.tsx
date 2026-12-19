@@ -1,0 +1,389 @@
+import React from 'react';
+import {
+  Check,
+  Download,
+  FileJson,
+  Share2,
+  Upload,
+  X,
+} from 'lucide-react';
+import type { CanvasSummary, Channel, ChannelsDoc, Memo, Note, StatsData, UILanguage } from '../types';
+import { api } from '../api';
+import { t } from '../lib/i18n';
+
+export function triggerDownload(filename: string, obj: any) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+
+interface SharePackModalProps {
+  lang: UILanguage;
+  open: boolean;
+  initialTab?: 'export' | 'import';
+  droppedPack?: any | null;
+  channels: Channel[];
+  notes: Note[];
+  canvases: CanvasSummary[];
+  currentDailyDate: string;
+  onClose: () => void;
+  onImported: (data: {
+    channelsDoc: ChannelsDoc;
+    memos: Memo[];
+    notes: Note[];
+    canvases: CanvasSummary[];
+    stats: StatsData;
+  }) => void;
+  onToast: (msg: string) => void;
+}
+
+export const SharePackModal: React.FC<SharePackModalProps> = ({
+  lang,
+  open,
+  initialTab = 'export',
+  droppedPack,
+  channels,
+  notes,
+  canvases,
+  currentDailyDate,
+  onClose,
+  onImported,
+  onToast,
+}) => {
+  const [tab, setTab] = React.useState<'export' | 'import'>(initialTab);
+  const [title, setTitle] = React.useState('My Verriera Notes Pack');
+  const [selChannels, setSelChannels] = React.useState<Set<string>>(new Set());
+  const [selNotes, setSelNotes] = React.useState<Set<string>>(new Set());
+  const [selCanvases, setSelCanvases] = React.useState<Set<string>>(new Set());
+  const [includeDaily, setIncludeDaily] = React.useState(false);
+  const [includeAssets, setIncludeAssets] = React.useState(false);
+  const [exportAll, setExportAll] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+
+  const [importPack, setImportPack] = React.useState<any | null>(null);
+  const [importError, setImportError] = React.useState<string | null>(null);
+  const fileRef = React.useRef<HTMLInputElement | null>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setExportAll(false);
+    setIncludeAssets(false);
+    setIncludeDaily(false);
+    setSelChannels(new Set());
+    setSelNotes(new Set());
+    setSelCanvases(new Set());
+    if (droppedPack) {
+      setTab('import');
+      setImportPack(droppedPack);
+      setImportError(null);
+    } else {
+      setTab(initialTab);
+    }
+  }, [open, droppedPack, initialTab]);
+
+  if (!open) return null;
+
+  const toggleIn = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, id: string) => {
+    setter((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleExport = async () => {
+    if (!exportAll && selChannels.size === 0 && selNotes.size === 0 && selCanvases.size === 0 && !includeDaily) {
+      onToast('Pick at least one room, note, canvas, or daily note');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.shareExport({
+        title: title.trim() || 'Verriera Notes Share Pack',
+        all: exportAll,
+        channels: Array.from(selChannels),
+        notes: Array.from(selNotes),
+        canvases: Array.from(selCanvases),
+        dailies: includeDaily ? [currentDailyDate] : [],
+        dailyWithMemos: [],
+        includeAttachments: includeAssets,
+      });
+      triggerDownload(res.filename, res.pack);
+      onToast(`Downloaded ${res.filename}`);
+      onClose();
+    } catch (err: any) {
+      onToast(err.message || 'Export failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const readFile = (file: File) => {
+    setImportError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        if (!['verriera-notes-share', 'atrium-share'].includes(parsed?.format) || !parsed?.includes) {
+          setImportError('This file is not a valid .verriera-notes.json share pack.');
+          setImportPack(null);
+          return;
+        }
+        setImportPack(parsed);
+      } catch {
+        setImportError('Could not read JSON file.');
+        setImportPack(null);
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  const handleImport = async () => {
+    if (!importPack) return;
+    setBusy(true);
+    try {
+      const res = await api.shareImport(importPack);
+      onImported({
+        channelsDoc: res.channelsDoc,
+        memos: res.memos,
+        notes: res.notes,
+        canvases: res.canvases,
+        stats: res.stats,
+      });
+      const c = res.imported;
+      onToast(
+        `Imported: ${c.channels} rooms, ${c.memos} entries, ${c.notes} notes, ${c.canvases} canvases` +
+          (c.skipped ? ` (${c.skipped} duplicates skipped)` : '')
+      );
+      setImportPack(null);
+      onClose();
+    } catch (err: any) {
+      setImportError(err.message || 'Import failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inc = importPack?.includes;
+  const assetCount = importPack?.attachments ? Object.keys(importPack.attachments).length : 0;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ width: 'min(580px, 100%)' }}>
+        <div className="modal-header">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <Share2 size={15} style={{ color: 'var(--accent)' }} /> {t(lang, 'shareModalTitle')}
+          </span>
+          <button type="button" className="icon-btn" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, padding: '10px 18px 0', borderBottom: '1px solid var(--border)' }}>
+          <button
+            type="button"
+            className={`pill-tab ${tab === 'export' ? 'active' : ''}`}
+            style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}
+            onClick={() => setTab('export')}
+          >
+            <Download size={13} /> {t(lang, 'shareExportTab')}
+          </button>
+          <button
+            type="button"
+            className={`pill-tab ${tab === 'import' ? 'active' : ''}`}
+            style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}
+            onClick={() => setTab('import')}
+          >
+            <Upload size={13} /> {t(lang, 'shareImportTab')}
+          </button>
+        </div>
+
+        <div className="modal-body">
+          {tab === 'export' ? (
+            <>
+              <div style={{ fontSize: 12.2, color: 'var(--text-secondary)' }}>
+                {t(lang, 'shareExportDesc')}
+              </div>
+
+              <label className="field-label">
+                {t(lang, 'sharePackName')}
+                <input className="field-input" value={title} onChange={(e) => setTitle(e.target.value)} />
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 500, cursor: 'pointer', padding: '7px 10px', borderRadius: 9, background: 'rgba(229,169,76,0.08)', border: '1px solid rgba(229,169,76,0.28)' }}>
+                <input
+                  type="checkbox"
+                  style={{ accentColor: 'var(--accent)' }}
+                  checked={exportAll}
+                  onChange={(e) => setExportAll(e.target.checked)}
+                />
+                {t(lang, 'shareIncludeAll')}
+              </label>
+
+              {!exportAll && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div>
+                    <div className="cat-header" style={{ paddingLeft: 0 }}>{t(lang, 'stream')}</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      {channels.filter((c) => !c.archived).map((ch) => (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          className={`pill-tab ${selChannels.has(ch.id) ? 'active' : ''}`}
+                          onClick={() => toggleIn(setSelChannels, ch.id)}
+                        >
+                          {selChannels.has(ch.id) && <Check size={11} style={{ color: 'var(--accent)' }} />}
+                          #{ch.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {notes.length > 0 && (
+                    <div>
+                      <div className="cat-header" style={{ paddingLeft: 0 }}>{t(lang, 'brainNotes')}</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                        {notes.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            className={`pill-tab ${selNotes.has(n.id) ? 'active' : ''}`}
+                            onClick={() => toggleIn(setSelNotes, n.id)}
+                          >
+                            {selNotes.has(n.id) && <Check size={11} style={{ color: 'var(--accent)' }} />}
+                            {n.title}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {canvases.length > 0 && (
+                    <div>
+                      <div className="cat-header" style={{ paddingLeft: 0 }}>{t(lang, 'canvases')}</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                        {canvases.map((cv) => (
+                          <button
+                            key={cv.id}
+                            type="button"
+                            className={`pill-tab ${selCanvases.has(cv.id) ? 'active' : ''}`}
+                            onClick={() => toggleIn(setSelCanvases, cv.id)}
+                          >
+                            {selCanvases.has(cv.id) && <Check size={11} style={{ color: 'var(--accent)' }} />}
+                            {cv.title}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      style={{ accentColor: 'var(--accent)' }}
+                      checked={includeDaily}
+                      onChange={(e) => setIncludeDaily(e.target.checked)}
+                    />
+                    {t(lang, 'calendar')}: {currentDailyDate}
+                  </label>
+                </div>
+              )}
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  style={{ accentColor: 'var(--accent)' }}
+                  checked={includeAssets}
+                  onChange={(e) => setIncludeAssets(e.target.checked)}
+                />
+                {t(lang, 'shareIncludeAssets')}
+              </label>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-ghost" onClick={onClose}>
+                  {t(lang, 'cancel')}
+                </button>
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={handleExport}>
+                  <Download size={13} /> {t(lang, 'shareDownloadBtn')}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 12.2, color: 'var(--text-secondary)' }}>
+                {t(lang, 'shareImportDesc')}
+              </div>
+
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) readFile(f);
+                }}
+                onClick={() => fileRef.current?.click()}
+                style={{
+                  border: '1.5px dashed var(--border-strong)',
+                  borderRadius: 12,
+                  padding: '24px 16px',
+                  textAlign: 'center',
+                  cursor: 'pointer',
+                  background: 'rgba(255,255,255,0.02)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <FileJson size={24} style={{ color: 'var(--accent)' }} />
+                <span style={{ fontSize: 13, fontWeight: 500 }}>
+                  {importPack ? importPack.title || 'Ready to import' : t(lang, 'shareDropHint')}
+                </span>
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  .verriera-notes.json
+                </span>
+              </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".json,.verriera-notes.json,application/json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) readFile(f);
+                  e.target.value = '';
+                }}
+              />
+
+              {importError && (
+                <div style={{ fontSize: 12.2, color: 'var(--rose)' }}>{importError}</div>
+              )}
+
+              {inc && (
+                <div style={{ padding: 12, borderRadius: 10, background: 'rgba(52,201,139,0.08)', border: '1px solid rgba(52,201,139,0.28)', fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <strong style={{ color: 'var(--emerald)' }}>{importPack.title || 'Verriera Notes Share Pack'}</strong>
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    {(inc.channels?.length || 0)} rooms · {(inc.memos?.length || 0)} entries · {(inc.notes?.length || 0)} notes · {(inc.canvases?.length || 0)} canvases · {(inc.dailies?.length || 0)} daily · {assetCount} files
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-ghost" onClick={onClose}>
+                  {t(lang, 'cancel')}
+                </button>
+                <button type="button" className="btn btn-primary" disabled={busy || !importPack} onClick={handleImport}>
+                  <Upload size={13} /> {busy ? t(lang, 'importing') : t(lang, 'shareMergeBtn')}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

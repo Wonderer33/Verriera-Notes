@@ -1,0 +1,369 @@
+export interface Category {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface Channel {
+  id: string;
+  category: string;
+  name: string;
+  icon: string;
+  description: string;
+  color: string;
+  pinned?: boolean;
+  unread?: boolean;
+  archived?: boolean;
+}
+
+export interface ChannelsDoc {
+  categories: Category[];
+  channels: Channel[];
+}
+
+export interface TaskItem {
+  line: number;
+  done: boolean;
+  text: string;
+}
+
+export interface Attachment {
+  name: string;
+  filename: string;
+  url: string;
+  mime: string;
+  size?: number;
+}
+
+export interface Highlight {
+  id: string;
+  quote: string;
+  note?: string;
+  timestamp?: string;
+  url?: string;
+}
+
+export interface LinkPreview {
+  url: string;
+  provider: 'youtube' | 'x' | 'reddit' | 'web' | string;
+  site: string;
+  title: string;
+  description: string;
+  author: string;
+  image: string;
+  videoId?: string | null;
+  partial?: boolean;
+}
+
+export interface TranscriptLine {
+  start: number;
+  timestamp: string;
+  text: string;
+}
+
+export interface TranscriptResponse {
+  videoId: string | null;
+  available: boolean;
+  language: string;
+  languages?: string[];
+  lines: TranscriptLine[];
+  note: string;
+}
+
+export interface Memo {
+  id: string;
+  channel: string;
+  created: string;
+  updated: string;
+  date: string;
+  pinned: boolean;
+  kind: 'text' | 'voice' | 'sketch' | 'task' | 'link' | string;
+  language?: string | null;
+  audio?: string | null;
+  canvasRef?: string | null;
+  replyTo?: string | null;
+  attachments: Attachment[];
+  highlights?: Highlight[];
+  tags: string[];
+  links: string[];
+  tasks: TaskItem[];
+  urls: string[];
+  body: string;
+  path: string;
+  offline?: boolean;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  channel: string;
+  kind: string;
+  created: string;
+  updated: string;
+  tags: string[];
+  links: string[];
+  tasks: TaskItem[];
+  body: string;
+  path: string;
+  offline?: boolean;
+}
+
+export interface DailyNote {
+  date: string;
+  focus: string;
+  mood: string;
+  body: string;
+  links: string[];
+  tags: string[];
+  memos: Memo[];
+  updated: string;
+}
+
+export type CanvasNodeType =
+  | 'rect'
+  | 'diamond'
+  | 'ellipse'
+  | 'text'
+  | 'frame'
+  | 'memo'
+  | 'image'
+  | 'arrow'
+  | 'line'
+  | 'pen'
+  | 'highlighter';
+
+export interface CanvasNode {
+  id: string;
+  type: CanvasNodeType;
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  x2?: number;
+  y2?: number;
+  pts?: [number, number][];
+  text?: string;
+  label?: string;
+  stroke?: string;
+  fill?: string;
+  strokeWidth?: number;
+  dashed?: boolean;
+  fontSize?: number;
+  opacity?: number;
+  fromId?: string;
+  toId?: string;
+  memoId?: string;
+  imageUrl?: string;
+}
+
+export interface CanvasSummary {
+  id: string;
+  title: string;
+  channel: string;
+  description: string;
+  updated: string;
+  nodeCount: number;
+  connectionCount: number;
+  strokeCount: number;
+}
+
+export interface CanvasDoc {
+  id: string;
+  title: string;
+  channel: string;
+  description: string;
+  background: 'dots' | 'grid' | 'blank' | 'white';
+  viewport: { x: number; y: number; zoom: number };
+  nodes: CanvasNode[];
+  updated?: string;
+}
+
+export interface GraphNode {
+  id: string;
+  label: string;
+  type: 'hub' | 'channel' | 'note' | 'canvas' | 'memo' | 'daily' | 'tag' | 'concept';
+  group: string;
+  color: string;
+  degree: number;
+  refId?: string;
+  channel?: string;
+  date?: string;
+  ghost?: boolean;
+  x?: number;
+  y?: number;
+  vx?: number;
+  vy?: number;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  kind: string;
+}
+
+export interface GraphData {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export interface DayHeat {
+  count: number;
+  voice: number;
+  sketch: number;
+  tasks: number;
+}
+
+export interface StatsData {
+  heatmap: Record<string, DayHeat>;
+  tags: { tag: string; count: number }[];
+  channelCounts: Record<string, number>;
+  totals: {
+    memos: number;
+    today: number;
+    notes: number;
+    canvases: number;
+    openTasks: number;
+    doneTasks: number;
+  };
+}
+
+export type VoiceEngine = 'auto' | 'local' | 'cloud' | 'browser' | 'record';
+
+export interface HardwareInfo {
+  cpuCores: number;
+  ramGb: number;
+  gpuName: string;
+  gpuVramMb: number;
+  cuda: boolean;
+  whisperInstalled: boolean;
+  tier: 'gpu' | 'balanced' | 'light';
+  tierLabel: string;
+  tierReason: string;
+  recommendedModel: string;
+  recommendedEngine: VoiceEngine;
+}
+
+export interface CloudVoiceProvider {
+  id: string;
+  label: string;
+  defaultModel: string;
+}
+
+export interface CloudVoiceStatus {
+  configured: boolean;
+  provider: string;
+  model: string;
+  keyHint: string;
+  providers: CloudVoiceProvider[];
+}
+
+export interface WhisperStatus {
+  available: boolean;
+  cuda: boolean;
+  loaded: boolean;
+  loading: boolean;
+  activeModel: string;
+  device: string;
+  models: string[];
+  cachedModels?: string[];
+  languages: string[];
+  error: string;
+  hardware?: HardwareInfo;
+  cloud?: CloudVoiceStatus;
+}
+
+export interface WhisperResult {
+  text: string;
+  language: string;
+  confidence: number;
+  auto: boolean;
+  audioSeconds: number;
+  elapsed: number;
+  model: string;
+  device: string;
+  audioUrl?: string;
+  audioFilename?: string;
+}
+
+export type UILanguage = 'en' | 'bg' | 'es' | 'ru' | 'de';
+
+export type HomeWidgetId =
+  | 'clock'
+  | 'stats'
+  | 'quickLaunch'
+  | 'tasks'
+  | 'routine'
+  | 'calendar'
+  | 'highlights';
+
+export type CustomWidgetKind = 'note' | 'checklist' | 'links';
+
+export interface CustomHomeLink {
+  label: string;
+  url: string;
+}
+
+export interface CustomHomeWidget {
+  id: string;
+  kind: CustomWidgetKind;
+  title: string;
+  content?: string;
+  items?: string[];
+  links?: CustomHomeLink[];
+}
+
+export interface HomeConfig {
+  title: string;
+  widgets: string[];
+  hidden: HomeWidgetId[];
+  routine: string[];
+  customWidgets?: CustomHomeWidget[];
+}
+
+export interface Settings {
+  uiLanguage: UILanguage;
+  richLinkPreviews?: boolean;
+  startupScreen?: 'home' | 'stream';
+  lanAccess?: boolean;
+  homeConfig?: HomeConfig;
+  voiceEngine: VoiceEngine;
+  whisperModel: string;
+  whisperLanguage: 'auto' | 'en' | 'bg';
+  whisperMixed: boolean;
+  saveAudioClips: boolean;
+  streamOrder: 'chat' | 'feed';
+  accent: string;
+  userName: string;
+  ttsEnabled?: boolean;
+  ttsRate: number;
+  ttsVoice?: string;
+  screenPenShortcut: string;
+}
+
+export type ActiveView = 'home' | 'stream' | 'brain' | 'canvas' | 'calendar';
+
+export interface BootstrapData {
+  settings: Settings;
+  channelsDoc: ChannelsDoc;
+  memos: Memo[];
+  notes: Note[];
+  canvases: CanvasSummary[];
+  stats: StatsData;
+  whisper: WhisperStatus;
+  vaultPath: string;
+  screenPenAvailable: boolean;
+}
+
+export interface AuthStatus {
+  remote: boolean;
+  needsPair: boolean;
+}
+
+export interface PhoneInfo {
+  lanAccess: boolean;
+  ip: string;
+  port: number;
+  url: string;
+  pin: string;
+  pairUrl: string;
+}
