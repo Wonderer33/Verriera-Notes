@@ -44,6 +44,8 @@ def build():
             for name in ("server.py", "LICENSE", "THIRD_PARTY_NOTICES.txt",
                          "Add Voice Recognition.cmd", "install_voice.py", "requirements-voice.txt"):
                 out.write(ROOT / name, "Files/" + name)
+            for path in sorted((ROOT / "verriera_notes").rglob("*.py")):
+                out.write(path, "Files/" + path.relative_to(ROOT).as_posix())
             dist = ROOT / "app" / "dist"
             assets = re.findall(r'"/(assets/index-[\w-]+\.(?:css|js))"', (dist / "index.html").read_text("utf8"))
             if len(assets) != 2:

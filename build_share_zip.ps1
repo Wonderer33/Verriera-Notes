@@ -18,6 +18,12 @@ try {
     # Copy runtime essentials ONLY — never vault/, logs/, cloud_key.json, node_modules/, or .venv/
     Copy-Item -LiteralPath (Join-Path $root 'Verriera Notes.exe') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $root 'server.py') -Destination $stage
+    # Backend package: Python sources only (no __pycache__)
+    Get-ChildItem -LiteralPath (Join-Path $root 'verriera_notes') -Recurse -Filter '*.py' | ForEach-Object {
+        $dest = Join-Path $stage $_.FullName.Substring($root.Length).TrimStart('\')
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+        Copy-Item -LiteralPath $_.FullName -Destination $dest
+    }
     Copy-Item -LiteralPath (Join-Path $root 'Setup.cmd') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $root 'setup.ps1') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $root 'StartVerrieraNotes.cmd') -Destination $stage

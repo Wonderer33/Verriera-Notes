@@ -1,0 +1,307 @@
+"""Local speech-to-text with faster-whisper (reuses cached Hugging Face models)."""
+from __future__ import annotations
+
+import importlib.util
+import io
+import os
+import re
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .cloud_voice import public_cloud_status
+from .config import DEFAULT_VOCAB, MAX_AUDIO_BYTES, MAX_SECONDS, SAMPLE_RATE, WHISPER_LANGUAGES
+from .hardware import detect_hardware
+from .settings import load_settings
+
+
+_DLL_HANDLES: list = []
+
+
+def _add_cuda_dlls() -> None:
+    if os.name != "nt" or _DLL_HANDLES:
+        return
+    for name in ("nvidia.cublas", "nvidia.cudnn", "ctranslate2"):
+        try:
+            spec = importlib.util.find_spec(name)
+        except ModuleNotFoundError:
+            continue  # CPU-only installations have no NVIDIA namespace.
+        for location in (spec.submodule_search_locations if spec and spec.submodule_search_locations else []):
+            for folder in (Path(location) / "bin", Path(location)):
+                if folder.is_dir():
+                    try:
+                        _DLL_HANDLES.append(os.add_dll_directory(str(folder)))
+                    except OSError:
+                        pass
+                    os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
+
+
+def auto_languages(ui_language: str) -> Optional[Tuple[str, ...]]:
+    """Languages auto-detect chooses between: English and the interface language, or any (None) for an English UI.
+
+    Narrowing the choice keeps short, code-switched clips (for example English and Bulgarian) from being
+    mistaken for a close neighbour such as Russian or Macedonian.
+    """
+    if ui_language in WHISPER_LANGUAGES and ui_language != "en":
+        return ("en", ui_language)
+    return None
+
+
+def pick_language(probabilities, allowed: Optional[Sequence[str]] = None) -> Tuple[str, float]:
+    probs = {str(lang): float(p) for lang, p in (probabilities or [])}
+    if allowed is None:
+        allowed = [lang for lang in probs if lang in WHISPER_LANGUAGES] or ["en"]
+    scores = {lang: probs.get(lang, 0.0) for lang in allowed}
+    best = max(allowed, key=lambda lang: scores[lang])
+    total = sum(scores.values())
+    return best, (scores[best] / total if total > 0 else 0.0)
+
+
+def decode_audio(data: bytes):
+    import av
+    import numpy as np
+    chunks = []
+    try:
+        with av.open(io.BytesIO(data), mode="r") as container:
+            stream = next((s for s in container.streams if s.type == "audio"), None)
+            if stream is None:
+                raise RuntimeError("The recording has no audio track.")
+            resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
+            total = 0
+            for frame in container.decode(stream):
+                for out in resampler.resample(frame):
+                    chunk = out.to_ndarray().reshape(-1)
+                    chunks.append(chunk)
+                    total += len(chunk)
+                if total > MAX_SECONDS * SAMPLE_RATE:
+                    break
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"Could not decode audio ({type(exc).__name__}: {exc})")
+    if not chunks:
+        raise RuntimeError("The recording is empty.")
+    return np.concatenate(chunks).astype(np.float32) / 32768.0
+
+
+def _phrases(audio):
+    from faster_whisper.vad import get_speech_timestamps
+    spans = get_speech_timestamps(audio, min_silence_duration_ms=288, speech_pad_ms=0)
+    start = 0
+    for left, right in zip(spans, spans[1:]):
+        cut = (left["end"] + right["start"]) // 2
+        if min(cut - start, len(audio) - cut) >= SAMPLE_RATE:
+            yield audio[start:cut]
+            start = cut
+    yield audio[start:]
+
+
+class WhisperService:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._model = None
+        self._model_name = ""
+        self._device = ""
+        self._last_used = 0.0
+        self._loading = False
+        self._error = ""
+
+    def installed_models(self) -> List[str]:
+        hub = Path.home() / ".cache" / "huggingface" / "hub"
+        candidates = []
+        mapping = [
+            ("large-v3-turbo", "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo"),
+            ("large-v3", "models--Systran--faster-whisper-large-v3"),
+            ("small", "models--Systran--faster-whisper-small"),
+            ("small.en", "models--Systran--faster-whisper-small.en"),
+            ("base", "models--Systran--faster-whisper-base"),
+            ("base.en", "models--Systran--faster-whisper-base.en"),
+        ]
+        for name, folder in mapping:
+            if (hub / folder).is_dir():
+                candidates.append(name)
+        return candidates
+
+    def available(self) -> bool:
+        return importlib.util.find_spec("faster_whisper") is not None
+
+    def cuda_available(self) -> bool:
+        try:
+            import ctranslate2
+            return ctranslate2.get_cuda_device_count() > 0
+        except Exception:
+            return False
+
+    def status(self) -> Dict[str, Any]:
+        models = self.installed_models()
+        hw = detect_hardware()
+        st = load_settings()
+        fallback = hw["recommendedModel"]
+        preferred = st.get("whisperModel") or (models[0] if models else fallback)
+        # Ensure sensible CPU-safe choice when no models exist locally
+        if not self.cuda_available() and not models:
+            models_offered = ["base", "small"]
+        else:
+            models_offered = models if models else ([hw["recommendedModel"]] + (["large-v3-turbo", "small"] if hw["tier"] == "gpu" else ["base"]))
+        return {
+            "available": self.available(),
+            "cuda": self.cuda_available(),
+            "loaded": self._model is not None,
+            "loading": self._loading,
+            "activeModel": self._model_name or preferred,
+            "device": self._device,
+            "models": list(dict.fromkeys(models_offered)),
+            "cachedModels": models,
+            "languages": ["auto", "en", "bg"],
+            "error": self._error,
+            "hardware": hw,
+            "cloud": public_cloud_status(),
+        }
+
+    def _ensure(self, model_name: str):
+        if self._model is not None and self._model_name == model_name:
+            return self._model
+        self._loading = True
+        self._error = ""
+        try:
+            _add_cuda_dlls()
+            import ctranslate2
+            from faster_whisper import WhisperModel
+            self._model = None
+            local_only = model_name in self.installed_models()
+            if ctranslate2.get_cuda_device_count() > 0:
+                try:
+                    self._model = WhisperModel(
+                        model_name, device="cuda", compute_type="float16", local_files_only=local_only
+                    )
+                    self._device = "cuda"
+                except Exception:
+                    self._model = WhisperModel(
+                        model_name, device="cpu", compute_type="int8", local_files_only=local_only
+                    )
+                    self._device = "cpu"
+            else:
+                self._model = WhisperModel(
+                    model_name, device="cpu", compute_type="int8", local_files_only=local_only
+                )
+                self._device = "cpu"
+            self._model_name = model_name
+            return self._model
+        except Exception as exc:
+            self._error = f"{type(exc).__name__}: {exc}"[:260]
+            raise RuntimeError(f"Could not load Whisper model '{model_name}': {self._error}")
+        finally:
+            self._loading = False
+
+    def warm(self, model_name: Optional[str] = None) -> None:
+        if not self.available():
+            return
+        st = load_settings()
+        target = model_name or st.get("whisperModel") or self.installed_models()[0]
+        if self._model is not None and self._model_name == target:
+            return
+
+        def _bg():
+            with self._lock:
+                try:
+                    self._ensure(target)
+                    self._last_used = time.monotonic()
+                except Exception:
+                    pass
+
+        threading.Thread(target=_bg, daemon=True, name="verriera-notes-whisper-warm").start()
+
+    def transcribe(
+        self,
+        data: bytes,
+        language: str = "auto",
+        model_name: Optional[str] = None,
+        mixed: bool = False,
+    ) -> Dict[str, Any]:
+        if not self.available():
+            raise RuntimeError("faster-whisper is not available in this Python environment.")
+        if not data:
+            raise RuntimeError("Empty audio payload.")
+        if len(data) > MAX_AUDIO_BYTES:
+            raise RuntimeError("Audio recording is too large (max 25 MB).")
+        if language in ("", None, "auto"):
+            lang_arg = None
+        elif language in WHISPER_LANGUAGES:
+            lang_arg = language
+        else:
+            raise RuntimeError("Unsupported language. Use auto or a Whisper language code such as en, es or de.")
+
+        st = load_settings()
+        candidates = auto_languages(str(st.get("uiLanguage") or "en"))
+        target_model = model_name or st.get("whisperModel") or self.installed_models()[0]
+        started = time.monotonic()
+        audio = decode_audio(data)
+        audio_seconds = len(audio) / SAMPLE_RATE
+        if audio_seconds < 0.25:
+            return {
+                "text": "", "language": lang_arg or "", "confidence": 0.0,
+                "audioSeconds": round(audio_seconds, 2), "elapsed": 0.0,
+                "model": target_model, "device": self._device, "auto": lang_arg is None,
+            }
+
+        with self._lock:
+            model = self._ensure(target_model)
+            auto = lang_arg is None
+            share = 1.0
+            detected = lang_arg
+            if auto:
+                _, info = model.transcribe(audio, language=None)
+                detected, share = pick_language(getattr(info, "all_language_probs", None), candidates)
+            if auto and mixed:
+                parts = list(_phrases(audio))
+                texts = []
+                for part in parts:
+                    part_lang = detected
+                    if len(parts) > 1:
+                        _, info = model.transcribe(part, language=None)
+                        best, pshare = pick_language(getattr(info, "all_language_probs", None), candidates)
+                        if pshare >= 0.72:
+                            part_lang = best
+                    segments, _ = model.transcribe(
+                        part,
+                        language=part_lang,
+                        vad_filter=len(parts) == 1,
+                        beam_size=5,
+                        condition_on_previous_text=False,
+                        initial_prompt=DEFAULT_VOCAB,
+                    )
+                    heard = " ".join(s.text.strip() for s in segments).strip()
+                    if re.fullmatch(r"Verriera Notes[,\s]+Markdown[,\s]+canvas[,\s]+YouTube[.!?]?", heard, re.I):
+                        segments, _ = model.transcribe(
+                            part, language=part_lang, vad_filter=len(parts) == 1,
+                            beam_size=5, condition_on_previous_text=False,
+                        )
+                        heard = " ".join(s.text.strip() for s in segments).strip()
+                    if heard:
+                        texts.append(heard)
+                text = " ".join(texts).strip()
+            else:
+                segments, _ = model.transcribe(
+                    audio,
+                    language=detected,
+                    vad_filter=True,
+                    beam_size=5,
+                    condition_on_previous_text=False,
+                    initial_prompt=DEFAULT_VOCAB,
+                )
+                text = " ".join(s.text.strip() for s in segments).strip()
+            self._last_used = time.monotonic()
+
+        return {
+            "text": text,
+            "language": detected,
+            "confidence": round(share, 2),
+            "auto": auto,
+            "audioSeconds": round(audio_seconds, 2),
+            "elapsed": round(time.monotonic() - started, 2),
+            "model": self._model_name,
+            "device": self._device,
+        }
+
+whisper_service = WhisperService()

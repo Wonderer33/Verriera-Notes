@@ -1,9 +1,11 @@
 """Run with python -m unittest discover -s tests. Never import the live vault."""
 import asyncio
+from collections import ChainMap
 import json
 from pathlib import Path
 import runpy
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -23,9 +25,24 @@ class ReleaseTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        project = Path(__file__).resolve().parents[1]
         server = Path(temp.name) / "server.py"
-        shutil.copyfile(Path(__file__).resolve().parents[1] / "server.py", server)
-        self.app = runpy.run_path(str(server))
+        shutil.copyfile(project / "server.py", server)
+        shutil.copytree(project / "verriera_notes", Path(temp.name) / "verriera_notes",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        # Import a fresh copy of the package from the temporary folder, so every test gets its own vault.
+        self._forget_package()
+        self.addCleanup(self._forget_package)
+        self.addCleanup(lambda: sys.path.remove(temp.name) if temp.name in sys.path else None)
+        runpy.run_path(str(server))
+        # One namespace with every backend name, e.g. self.app["save_settings"] or self.app["api_memos"].
+        modules = [m for name, m in sorted(sys.modules.items()) if name.split(".")[0] == "verriera_notes"]
+        self.app = ChainMap(*(vars(m) for m in modules))
+
+    @staticmethod
+    def _forget_package():
+        for name in [n for n in sys.modules if n.split(".")[0] == "verriera_notes"]:
+            del sys.modules[name]
 
     def api(self, name, data, status=200, **kwargs):
         result = asyncio.run(self.app["api_" + name](Request(data, **kwargs)))

@@ -1,0 +1,120 @@
+"""The Starlette application: vault start-up, routes and middleware."""
+from __future__ import annotations
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import FileResponse, Response
+from starlette.routing import Route
+
+from .api.share import api_share_export, api_share_import
+from .api.system import api_auth_pair, api_auth_status, api_phone_info, api_phone_regenerate_pin, api_shutdown
+from .api.vault import (
+    api_attachment,
+    api_bootstrap,
+    api_canvas_detail,
+    api_canvases,
+    api_category_create,
+    api_category_detail,
+    api_channel_clear,
+    api_channel_detail,
+    api_channel_export,
+    api_channel_fork,
+    api_channels,
+    api_daily,
+    api_graph,
+    api_import_obsidian,
+    api_launch_screenpen,
+    api_llm_bundle,
+    api_memo_detail,
+    api_memos,
+    api_note_detail,
+    api_notes,
+    api_open_vault,
+    api_screenpen_ink,
+    api_search,
+    api_settings,
+    api_upload,
+)
+from .api.voice import (
+    api_cloud_whisper_config,
+    api_cloud_whisper_transcribe,
+    api_hardware,
+    api_whisper_status,
+    api_whisper_transcribe,
+    api_whisper_warm,
+)
+from .api.web import api_link_preview, api_youtube_transcript, api_youtube_transcript_save
+from .config import DIST_DIR
+from .helpers import safe_child
+from .security import _BodyLimitMiddleware, _LanAuthMiddleware
+from .seed import seed_vault_if_empty
+from .vault import write_agents_and_index
+
+
+
+async def spa_fallback(request: Request):
+    req_path = request.url.path.lstrip("/")
+    if req_path and DIST_DIR.is_dir():
+        candidate = safe_child(DIST_DIR, req_path)
+        if candidate.is_file():
+            return FileResponse(candidate)
+    index = DIST_DIR / "index.html"
+    if index.is_file():
+        return FileResponse(index)
+    return Response("Verriera Notes frontend not built yet. Run `npm run build` in ./app.", status_code=503)
+
+seed_vault_if_empty()
+
+write_agents_and_index()
+
+routes = [
+    Route("/api/bootstrap", api_bootstrap, methods=["GET"]),
+    Route("/api/settings", api_settings, methods=["GET", "PATCH", "PUT"]),
+    Route("/api/channels", api_channels, methods=["GET", "POST", "PUT"]),
+    Route("/api/categories", api_category_create, methods=["POST"]),
+    Route("/api/categories/{category_id}", api_category_detail, methods=["PATCH", "DELETE"]),
+    Route("/api/channels/{channel_id}", api_channel_detail, methods=["PATCH", "DELETE"]),
+    Route("/api/channels/{channel_id}/fork", api_channel_fork, methods=["POST"]),
+    Route("/api/channels/{channel_id}/clear", api_channel_clear, methods=["POST"]),
+    Route("/api/channels/{channel_id}/export", api_channel_export, methods=["GET"]),
+    Route("/api/memos", api_memos, methods=["GET", "POST"]),
+    Route("/api/memos/{memo_id}", api_memo_detail, methods=["PATCH", "DELETE"]),
+    Route("/api/notes", api_notes, methods=["GET", "POST"]),
+    Route("/api/notes/{note_id}", api_note_detail, methods=["GET", "PUT", "PATCH", "DELETE"]),
+    Route("/api/daily/{day}", api_daily, methods=["GET", "PUT"]),
+    Route("/api/canvases", api_canvases, methods=["GET", "POST"]),
+    Route("/api/canvases/{canvas_id}", api_canvas_detail, methods=["GET", "PUT", "PATCH", "DELETE"]),
+    Route("/api/graph", api_graph, methods=["GET"]),
+    Route("/api/search", api_search, methods=["GET"]),
+    Route("/api/upload", api_upload, methods=["POST"]),
+    Route("/api/attachments/{filename}", api_attachment, methods=["GET"]),
+    Route("/api/hardware", api_hardware, methods=["GET"]),
+    Route("/api/whisper/status", api_whisper_status, methods=["GET"]),
+    Route("/api/whisper/warm", api_whisper_warm, methods=["POST"]),
+    Route("/api/whisper/transcribe", api_whisper_transcribe, methods=["POST"]),
+    Route("/api/whisper/cloud", api_cloud_whisper_config, methods=["GET", "PUT", "POST", "DELETE"]),
+    Route("/api/whisper/cloud/transcribe", api_cloud_whisper_transcribe, methods=["POST"]),
+    Route("/api/llm-bundle", api_llm_bundle, methods=["GET"]),
+    Route("/api/share/export", api_share_export, methods=["POST"]),
+    Route("/api/share/import", api_share_import, methods=["POST"]),
+    Route("/api/link-preview", api_link_preview, methods=["GET"]),
+    Route("/api/youtube/transcript", api_youtube_transcript, methods=["GET"]),
+    Route("/api/youtube/transcript", api_youtube_transcript_save, methods=["POST"]),
+    Route("/api/auth/status", api_auth_status, methods=["GET"]),
+    Route("/api/auth/pair", api_auth_pair, methods=["POST"]),
+    Route("/api/phone/info", api_phone_info, methods=["GET"]),
+    Route("/api/phone/regenerate-pin", api_phone_regenerate_pin, methods=["POST"]),
+    Route("/api/shutdown", api_shutdown, methods=["POST"]),
+    Route("/api/screenpen/ink", api_screenpen_ink, methods=["GET", "PUT"]),
+    Route("/api/screenpen/launch", api_launch_screenpen, methods=["POST"]),
+    Route("/api/vault/open", api_open_vault, methods=["POST"]),
+    Route("/api/vault/import", api_import_obsidian, methods=["POST"]),
+    Route("/{path:path}", spa_fallback, methods=["GET"]),
+]
+
+app = Starlette(routes=routes)
+
+# The last middleware added runs first: host, origin and PIN checks happen before any body is read.
+app.add_middleware(_BodyLimitMiddleware)
+
+app.add_middleware(_LanAuthMiddleware)

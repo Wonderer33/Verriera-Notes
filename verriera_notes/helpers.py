@@ -1,0 +1,170 @@
+"""Small helpers: slugs, atomic writes, ids, safe paths, frontmatter, wikilinks, tags, tasks and URLs."""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import tempfile
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+
+
+def slugify(text: str, fallback: str = "item") -> str:
+    raw = (text or "").strip().lower()
+    raw = re.sub(r"[^\w\s-]", "", raw, flags=re.UNICODE)
+    raw = re.sub(r"[\s_]+", "-", raw).strip("-")
+    slug = raw[:80].rstrip("-") or fallback
+    return f"item-{slug}" if re.fullmatch(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", slug, re.I) else slug
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    # Preserve the last complete file if writing or replacement fails.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        pending = Path(tmp.name)
+    try:
+        pending.write_text(text, encoding="utf-8")
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def memo_key(value: str) -> str:
+    return slugify(value, short_id("m")).replace("-", "_")
+
+
+def new_id(folder: Path, title: str) -> str:
+    base = slugify(str(title), "item")
+    candidate = base
+    suffix = 1
+    while (folder / f"{candidate}.md").exists() or (folder / f"{candidate}.canvas.json").exists():
+        suffix += 1
+        tail = f"-{suffix}"
+        candidate = base[:80-len(tail)].rstrip("-") + tail
+    return candidate
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def today_str() -> str:
+    return date.today().isoformat()
+
+
+def short_id(prefix: str = "m") -> str:
+    return f"{prefix}_{datetime.now().strftime('%H%M%S')}_{secrets.token_hex(3)}"
+
+
+def safe_child(base: Path, rel: str) -> Path:
+    resolved_base = base.resolve()
+    target = (resolved_base / rel).resolve()
+    if resolved_base != target and resolved_base not in target.parents:
+        raise ValueError("Invalid path")
+    return target
+
+
+def parse_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
+    if not text.startswith("---"):
+        return {}, text
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+    end = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end = idx
+            break
+    if end is None:
+        return {}, text
+    meta: Dict[str, Any] = {}
+    for line in lines[1:end]:
+        if ":" not in line:
+            continue
+        key, val = line.split(":", 1)
+        key = key.strip()
+        val = val.strip()
+        if val.startswith("[") and val.endswith("]"):
+            try:
+                meta[key] = json.loads(val)
+            except ValueError:
+                inner = val[1:-1].strip()
+                meta[key] = [x.strip().strip('"').strip("'") for x in inner.split(",") if x.strip()] if inner else []
+        elif val.lower() in ("true", "false"):
+            meta[key] = val.lower() == "true"
+        elif val.startswith('"') and val.endswith('"'):
+            try:
+                meta[key] = json.loads(val)
+            except ValueError:
+                meta[key] = val[1:-1]
+        elif val == "" or val.lower() == "null":
+            meta[key] = None
+        else:
+            meta[key] = val
+    body = "\n".join(lines[end + 1:]).lstrip("\r\n")
+    return meta, body
+
+
+def dump_frontmatter(meta: Dict[str, Any], body: str) -> str:
+    lines = ["---"]
+    for key, val in meta.items():
+        if val is None:
+            continue
+        if isinstance(val, bool):
+            lines.append(f"{key}: {'true' if val else 'false'}")
+        elif isinstance(val, (list, dict)):
+            lines.append(f"{key}: {json.dumps(val, ensure_ascii=False)}")
+        elif isinstance(val, (int, float)):
+            lines.append(f"{key}: {val}")
+        else:
+            s = str(val)
+            if any(c in s for c in (":", "#", '"', "\n", "[", "]")) or s.startswith(" "):
+                lines.append(f"{key}: {json.dumps(s, ensure_ascii=False)}")
+            else:
+                lines.append(f"{key}: {s}")
+    lines.append("---")
+    if body:
+        return "\n".join(lines) + "\n\n" + body.rstrip() + "\n"
+    return "\n".join(lines) + "\n"
+
+
+def extract_wikilinks(text: str) -> List[str]:
+    found = re.findall(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]", text or "")
+    seen = set()
+    out = []
+    for item in found:
+        clean = item.strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            out.append(clean)
+    return out
+
+
+def extract_tags(text: str) -> List[str]:
+    # Strip fenced code blocks and URLs before extracting #tags
+    cleaned = re.sub(r"```.*?```", "", text or "", flags=re.S)
+    cleaned = re.sub(r"https?://\S+", "", cleaned)
+    found = re.findall(r"(?<![\w&/])#([\w\u0400-\u04FF][\w\u0400-\u04FF/\-]*)", cleaned, flags=re.UNICODE)
+    seen = set()
+    out = []
+    for tag in found:
+        norm = tag.lower()
+        if norm.isdigit() or norm in seen:
+            continue
+        seen.add(norm)
+        out.append(tag)
+    return out
+
+
+def extract_tasks(text: str) -> List[Dict[str, Any]]:
+    tasks = []
+    for idx, line in enumerate((text or "").splitlines()):
+        m = re.match(r"^\s*[-*]\s+\[([ xX])\]\s+(.*)$", line)
+        if m:
+            tasks.append({"line": idx, "done": m.group(1).lower() == "x", "text": m.group(2).strip()})
+    return tasks
+
+
+def extract_urls(text: str) -> List[str]:
+    return list(dict.fromkeys(re.findall(r"https?://[^\s<>()\"']+", text or "")))

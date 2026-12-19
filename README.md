@@ -67,7 +67,11 @@ To create the original setup-based Windows ZIP after building both parts, run `p
 ## Working on the code
 
 - `app/src/` contains the React and TypeScript interface. `api.ts` defines the client requests.
-- `server.py` contains the Starlette routes, file formats, import and export code, and optional speech features.
+- `server.py` starts the server. The backend lives in the `verriera_notes/` package:
+  - `config.py` holds paths and limits, `helpers.py` small text and file helpers, and `settings.py` user settings.
+  - `vault.py` reads and writes rooms, memos, notes, daily notes and canvases. `graph.py` builds the graph, stats and search. `seed.py` creates the first-run tour.
+  - `voice.py` (local Whisper), `cloud_voice.py` (Groq and OpenAI) and `hardware.py` handle speech. `web_fetch.py` fetches link previews and YouTube captions.
+  - `security.py` holds phone pairing and the request checks. `api/` contains the HTTP handlers by feature, and `app.py` wires up the routes.
 - `launcher/` contains the tray launcher. The in-app pen works without a separate desktop drawing program.
 - `tests/` uses temporary vaults and simulated browser storage. Importing the server itself initializes the vault beside the script. Use an isolated copy for experiments.
 

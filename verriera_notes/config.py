@@ -1,0 +1,86 @@
+"""Paths, limits and constants shared by the whole backend."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Optional
+
+
+# The project folder (server.py, app/, vault/), one level above this package.
+APP_ROOT = Path(__file__).resolve().parent.parent
+
+VAULT_DIR = Path(os.environ.get("VERRIERA_NOTES_DATA") or APP_ROOT) / "vault"
+
+DIST_DIR = APP_ROOT / "app" / "dist"
+
+MEMOS_DIR = VAULT_DIR / "memos"
+
+NOTES_DIR = VAULT_DIR / "notes"
+
+DAILY_DIR = VAULT_DIR / "daily"
+
+CANVASES_DIR = VAULT_DIR / "canvases"
+
+CHANNELS_DIR = VAULT_DIR / "channels"
+
+ATTACHMENTS_DIR = VAULT_DIR / "attachments"
+
+PREVIEWS_DIR = VAULT_DIR / "previews"
+
+CHANNELS_FILE = VAULT_DIR / "channels.json"
+
+SETTINGS_FILE = VAULT_DIR / "settings.json"
+
+CLOUD_KEY_FILE = VAULT_DIR / "cloud_key.json"
+
+SCREENPEN_INK_FILE = VAULT_DIR / "screenpen.json"
+
+_SCREENPEN_ENV = (os.environ.get("VERRIERA_NOTES_SCREENPEN") or "").strip()
+
+SCREENPEN_EXE: Optional[Path] = Path(_SCREENPEN_ENV) if _SCREENPEN_ENV else None
+
+CLOUD_PROVIDERS = {
+    "groq": {
+        "label": "Groq (Whisper Large v3 Turbo)",
+        "url": "https://api.groq.com/openai/v1/audio/transcriptions",
+        "model": "whisper-large-v3-turbo",
+    },
+    "openai": {
+        "label": "OpenAI (Whisper-1)",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "model": "whisper-1",
+    },
+}
+
+MAX_AUDIO_BYTES = 25_000_000
+
+MAX_UPLOAD_BYTES = 25_000_000
+
+MAX_IMPORT_ASSETS = 100
+
+MAX_IMPORT_TOTAL_BYTES = 50_000_000
+
+# Request bodies: the largest upload (25 MB) plus multipart overhead, and share packs whose
+# attachments arrive base64-encoded (50 MB decoded is ~67 MB) next to their notes.
+MAX_REQUEST_BODY_BYTES = 32_000_000
+
+MAX_IMPORT_BODY_BYTES = 80_000_000
+
+MAX_SECONDS = 300
+
+SAMPLE_RATE = 16000
+
+IDLE_UNLOAD_SECONDS = 900
+
+# Every language Whisper can transcribe. Mirrors WHISPER_LANGUAGES in app/src/lib/languages.ts.
+WHISPER_LANGUAGES = (
+    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it", "id", "hi", "fi", "vi",
+    "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur", "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk",
+    "te", "fa", "lv", "bn", "sr", "az", "sl", "kn", "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw",
+    "gl", "mr", "pa", "si", "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo",
+    "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln", "ha", "ba", "jw", "su", "yue",
+)
+
+DEFAULT_VOCAB = "Verriera Notes, Markdown, canvas, YouTube."
+
+LAN_AUTH_FILE = VAULT_DIR / "lan_auth.json"

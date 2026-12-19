@@ -1,0 +1,217 @@
+"""Knowledge graph, heatmap/stats aggregation and search across the vault."""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional
+
+from .config import DAILY_DIR
+from .helpers import parse_frontmatter, slugify, today_str
+from .vault import list_canvases, list_memos, list_notes, load_channels_doc
+
+
+
+def build_graph() -> Dict[str, Any]:
+    ch_doc = load_channels_doc()
+    cat_map = {c["id"]: c for c in ch_doc.get("categories", [])}
+    nodes: Dict[str, Dict[str, Any]] = {}
+    edges: List[Dict[str, Any]] = []
+    edge_keys = set()
+
+    def add_node(nid: str, label: str, ntype: str, group: str, color: str, meta: Optional[Dict[str, Any]] = None):
+        if nid not in nodes:
+            nodes[nid] = {"id": nid, "label": label, "type": ntype, "group": group, "color": color, "degree": 0, **(meta or {})}
+
+    def add_edge(src: str, dst: str, kind: str = "link"):
+        if not src or not dst or src == dst:
+            return
+        if src not in nodes or dst not in nodes:
+            return
+        key = (min(src, dst), max(src, dst), kind)
+        if key in edge_keys:
+            return
+        edge_keys.add(key)
+        edges.append({"source": src, "target": dst, "kind": kind})
+        nodes[src]["degree"] += 1
+        nodes[dst]["degree"] += 1
+
+    # Home hub
+    add_node("hub:home", "Home", "hub", "home", "#e5a94c", {"summary": "Central map of Verriera Notes"})
+
+    # Channels
+    ch_colors: Dict[str, str] = {}
+    lookup: Dict[str, str] = {"home": "hub:home"}
+    for ch in ch_doc.get("channels", []):
+        cat = cat_map.get(ch.get("category"), {})
+        col = ch.get("color") or cat.get("color") or "#94a3b8"
+        ch_colors[ch["id"]] = col
+        nid = f"channel:{ch['id']}"
+        add_node(nid, f"#{ch['name']}", "channel", ch.get("category") or "general", col, {"refId": ch["id"]})
+        add_edge("hub:home", nid, "hierarchy")
+        lookup[ch["id"].lower()] = nid
+        lookup[ch["name"].lower()] = nid
+
+    # Notes
+    notes = list_notes()
+    for n in notes:
+        nid = f"note:{n['id']}"
+        col = ch_colors.get(n["channel"], "#a78bfa")
+        add_node(nid, n["title"], "note", n["channel"], col, {"refId": n["id"]})
+        add_edge(f"channel:{n['channel']}", nid, "contains")
+        lookup[n["id"].lower()] = nid
+        lookup[n["title"].lower()] = nid
+
+    # Canvases
+    canvases = list_canvases()
+    for cv in canvases:
+        nid = f"canvas:{cv['id']}"
+        col = "#38bdf8"
+        add_node(nid, cv["title"], "canvas", cv["channel"], col, {"refId": cv["id"]})
+        add_edge(f"channel:{cv['channel']}", nid, "contains")
+        lookup[cv["id"].lower()] = nid
+        lookup[cv["title"].lower()] = nid
+
+    # Memos (all memos that have links, tags, pins, voice, or canvas refs—plus recent ones up to 160 for readability)
+    memos = list_memos()
+    active_dates = set()
+    tag_nodes_added = set()
+    for m in memos[-160:]:
+        nid = f"memo:{m['id']}"
+        short_label = re.sub(r"[#*_`\[\]]+", "", (m["body"] or "").splitlines()[0] if m["body"] else m["id"]).strip()[:34] or m["id"]
+        col = ch_colors.get(m["channel"], "#94a3b8")
+        add_node(nid, short_label, "memo", m["channel"], col, {"refId": m["id"], "channel": m["channel"], "date": m["date"], "kind": m["kind"]})
+        add_edge(f"channel:{m['channel']}", nid, "memo")
+        active_dates.add(m["date"])
+        lookup[m["id"].lower()] = nid
+        if m.get("canvasRef"):
+            add_edge(nid, f"canvas:{m['canvasRef']}", "canvas")
+
+    # Daily nodes for active days (cap 20)
+    for d in sorted(active_dates)[-20:]:
+        nid = f"daily:{d}"
+        add_node(nid, d, "daily", "daily", "#f59e0b", {"refId": d})
+        add_edge("hub:home", nid, "daily")
+        for m in memos:
+            if m["date"] == d and f"memo:{m['id']}" in nodes:
+                add_edge(nid, f"memo:{m['id']}", "daily-memo")
+
+    # Resolve wikilinks
+    def resolve_link(target: str) -> Optional[str]:
+        low = target.strip().lower()
+        if low in lookup:
+            return lookup[low]
+        sl = slugify(low, "")
+        if sl in lookup:
+            return lookup[sl]
+        return None
+
+    for n in notes:
+        src = f"note:{n['id']}"
+        for lk in n.get("links", []):
+            dst = resolve_link(lk)
+            if not dst:
+                dst = f"ghost:{slugify(lk, 'concept')}"
+                add_node(dst, lk, "concept", "concept", "#64748b", {"ghost": True, "refId": lk})
+                lookup[lk.lower()] = dst
+            add_edge(src, dst, "wikilink")
+
+    for m in memos[-160:]:
+        src = f"memo:{m['id']}"
+        for lk in m.get("links", []):
+            dst = resolve_link(lk)
+            if not dst:
+                dst = f"ghost:{slugify(lk, 'concept')}"
+                add_node(dst, lk, "concept", "concept", "#64748b", {"ghost": True, "refId": lk})
+                lookup[lk.lower()] = dst
+            add_edge(src, dst, "wikilink")
+        # Shared top tags as soft links (only tags used >= 2 times)
+        for tag in m.get("tags", [])[:3]:
+            tid = f"tag:{tag.lower()}"
+            if tid not in tag_nodes_added:
+                count = sum(1 for mm in memos if any(t.lower() == tag.lower() for t in mm.get("tags", [])))
+                if count >= 2:
+                    add_node(tid, f"#{tag}", "tag", "tag", "#fbbf24", {"refId": tag})
+                    tag_nodes_added.add(tid)
+            if tid in tag_nodes_added:
+                add_edge(src, tid, "tag")
+
+    return {"nodes": list(nodes.values()), "edges": edges}
+
+
+def build_heatmap_and_stats() -> Dict[str, Any]:
+    memos = list_memos()
+    notes = list_notes()
+    canvases = list_canvases()
+    by_day: Dict[str, Dict[str, Any]] = {}
+    tag_counts: Dict[str, int] = {}
+    channel_counts: Dict[str, int] = {}
+    open_tasks = 0
+    done_tasks = 0
+
+    for m in memos:
+        d = m["date"]
+        slot = by_day.setdefault(d, {"count": 0, "voice": 0, "sketch": 0, "tasks": 0})
+        slot["count"] += 1
+        if m["kind"] == "voice":
+            slot["voice"] += 1
+        if m["kind"] == "sketch" or m.get("canvasRef"):
+            slot["sketch"] += 1
+        for t in m.get("tasks", []):
+            if t["done"]:
+                done_tasks += 1
+            else:
+                open_tasks += 1
+                slot["tasks"] += 1
+        channel_counts[m["channel"]] = channel_counts.get(m["channel"], 0) + 1
+        for tag in m.get("tags", []):
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+    for n in notes:
+        for t in n.get("tasks", []):
+            if t["done"]:
+                done_tasks += 1
+            else:
+                open_tasks += 1
+
+    if DAILY_DIR.is_dir():
+        for p in sorted(DAILY_DIR.glob("*.md")):
+            d = p.stem
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+                continue
+            try:
+                meta, dbody = parse_frontmatter(p.read_text(encoding="utf-8"))
+            except OSError:
+                continue
+            dfocus = str(meta.get("focus") or "").strip()
+            if dfocus or dbody.strip():
+                slot = by_day.setdefault(d, {"count": 0, "voice": 0, "sketch": 0, "tasks": 0})
+                slot["hasDaily"] = True
+                if dfocus:
+                    slot["dailyFocus"] = dfocus[:80]
+
+    tags = [{"tag": k, "count": v} for k, v in sorted(tag_counts.items(), key=lambda x: (-x[1], x[0].lower()))]
+    today = today_str()
+    return {
+        "heatmap": by_day,
+        "tags": tags,
+        "channelCounts": channel_counts,
+        "totals": {
+            "memos": len(memos),
+            "today": by_day.get(today, {}).get("count", 0),
+            "notes": len(notes),
+            "canvases": len(canvases),
+            "openTasks": open_tasks,
+            "doneTasks": done_tasks,
+        },
+    }
+
+
+def search_all(q: str) -> Dict[str, Any]:
+    needle = (q or "").strip().lower()
+    if not needle:
+        return {"memos": [], "notes": [], "canvases": [], "channels": []}
+    doc = load_channels_doc()
+    channels = [c for c in doc.get("channels", []) if needle in c["name"].lower() or needle in (c.get("description") or "").lower()]
+    memos = [m for m in list_memos(query=needle)][::-1][:25]
+    notes = [n for n in list_notes() if needle in n["title"].lower() or needle in n["body"].lower()][:15]
+    canvases = [c for c in list_canvases() if needle in c["title"].lower() or needle in (c.get("description") or "").lower()][:10]
+    return {"channels": channels, "memos": memos, "notes": notes, "canvases": canvases}
