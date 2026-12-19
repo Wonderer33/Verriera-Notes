@@ -9,12 +9,26 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
+[assembly: AssemblyTitle("Verriera Notes")]
+[assembly: AssemblyDescription("Local-first desktop launcher for Verriera Notes")]
+[assembly: AssemblyCompany("Verriera Notes contributors")]
+[assembly: AssemblyProduct("Verriera Notes")]
+[assembly: AssemblyCopyright("MIT License - Verriera Notes contributors")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
+
 namespace VerrieraNotesLauncher
 {
     internal static class Program
     {
-        private const string Url = "http://127.0.0.1:4177";
-        private const string HealthUrl = "http://127.0.0.1:4177/api/whisper/status";
+        internal static readonly string AppDir = AppDomain.CurrentDomain.BaseDirectory;
+        internal static readonly bool Standalone = Directory.Exists(Path.Combine(AppDir, "Files", "python"));
+        internal static readonly string Port = Standalone ? "4187" : "4177";
+        internal static readonly string Url = "http://127.0.0.1:" + Port;
+        internal static readonly string DataDir = Standalone
+            ? Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Verriera Notes")
+            : ResolveRoot();
+        private static readonly string HealthUrl = Url + "/api/whisper/status";
         private const string MutexName = @"Local\VerrieraNotesDesktopLauncher_v1";
 
         [STAThread]
@@ -24,7 +38,7 @@ namespace VerrieraNotesLauncher
             Application.SetCompatibleTextRenderingDefault(false);
 
             bool createdNew;
-            using (Mutex mutex = new Mutex(true, MutexName, out createdNew))
+            using (Mutex mutex = new Mutex(true, MutexName + Port, out createdNew))
             {
                 string root = ResolveRoot();
                 if (!createdNew)
@@ -42,6 +56,7 @@ namespace VerrieraNotesLauncher
 
         private static string ResolveRoot()
         {
+            if (Standalone) return Path.Combine(AppDir, "Files");
             string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? AppDomain.CurrentDomain.BaseDirectory;
             if (File.Exists(Path.Combine(exeDir, "server.py"))) return exeDir;
             string parent = Directory.GetParent(exeDir) != null ? Directory.GetParent(exeDir).FullName : exeDir;
@@ -123,24 +138,22 @@ namespace VerrieraNotesLauncher
 
     internal sealed class TrayApp : ApplicationContext
     {
-        private const string Url = "http://127.0.0.1:4177";
-        private static readonly string ScreenPenExe = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            "ScreenPen", "bin", "ScreenPen.exe"
-        );
+        private static readonly string Url = Program.Url;
+        private static readonly string ScreenPenExe = (Environment.GetEnvironmentVariable("VERRIERA_NOTES_SCREENPEN") ?? "").Trim();
 
         private readonly string root;
         private readonly string logFile;
         private readonly NotifyIcon tray;
         private readonly object procLock = new object();
         private Process serverProc;
+        private string shutdownToken;
         private bool spawnedByUs;
         private bool exiting;
 
         public TrayApp(string root, bool trayOnly)
         {
             this.root = root;
-            string logDir = Path.Combine(root, "logs");
+            string logDir = Path.Combine(Program.DataDir, "logs");
             Directory.CreateDirectory(logDir);
             this.logFile = Path.Combine(logDir, "server.log");
 
@@ -164,9 +177,11 @@ namespace VerrieraNotesLauncher
         {
             try
             {
-                using (Stream st = Assembly.GetExecutingAssembly().GetManifestResourceStream("verriera-notes.ico"))
+                string exePath = Assembly.GetExecutingAssembly().Location;
+                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
                 {
-                    if (st != null) return new Icon(st);
+                    Icon assoc = Icon.ExtractAssociatedIcon(exePath);
+                    if (assoc != null) return assoc;
                 }
             }
             catch { }
@@ -190,27 +205,29 @@ namespace VerrieraNotesLauncher
             ToolStripMenuItem vaultItem = new ToolStripMenuItem("Open Vault Folder");
             vaultItem.Click += delegate
             {
-                string vault = Path.Combine(root, "vault");
+                string vault = Path.Combine(Program.DataDir, "vault");
                 Directory.CreateDirectory(vault);
                 try { Process.Start(new ProcessStartInfo { FileName = vault, UseShellExecute = true }); } catch { }
             };
             menu.Items.Add(vaultItem);
 
-            ToolStripMenuItem penItem = new ToolStripMenuItem("Launch Desktop Screen Pen");
-            penItem.Enabled = File.Exists(ScreenPenExe);
-            penItem.Click += delegate
+            if (!string.IsNullOrEmpty(ScreenPenExe) && File.Exists(ScreenPenExe))
             {
-                try
+                ToolStripMenuItem penItem = new ToolStripMenuItem("Launch Desktop Screen Pen");
+                penItem.Click += delegate
                 {
-                    Process.Start(new ProcessStartInfo
+                    try
                     {
-                        FileName = ScreenPenExe,
-                        WorkingDirectory = Path.GetDirectoryName(ScreenPenExe)
-                    });
-                }
-                catch { }
-            };
-            menu.Items.Add(penItem);
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = ScreenPenExe,
+                            WorkingDirectory = Path.GetDirectoryName(ScreenPenExe)
+                        });
+                    }
+                    catch { }
+                };
+                menu.Items.Add(penItem);
+            }
 
             ToolStripMenuItem logItem = new ToolStripMenuItem("View Server Log");
             logItem.Click += delegate
@@ -256,7 +273,7 @@ namespace VerrieraNotesLauncher
             {
                 string detail = ReadLogTail();
                 MessageBox.Show(
-                    "Verriera Notes could not start its local server on http://127.0.0.1:4177.\n\n" +
+                    "Verriera Notes could not start its local server on " + Url + ".\n\n" +
                     "Log file: " + logFile + "\n\n" + detail,
                     "Verriera Notes — Startup Error",
                     MessageBoxButtons.OK,
@@ -284,20 +301,14 @@ namespace VerrieraNotesLauncher
 
         private string ResolvePython()
         {
+            if (Program.Standalone) return Path.Combine(root, "python", "python.exe");
             // 1. Portable venv created by Setup.cmd right next to Verriera Notes.exe (for shared copies)
             string localVenv = Path.Combine(root, ".venv", "Scripts", "python.exe");
             if (File.Exists(localVenv)) return localVenv;
 
-            // 2. Optional custom interpreter path via env var or local python_path.txt (not included in share zip)
+            // 2. Optional custom interpreter path via explicit environment variable
             string envPy = Environment.GetEnvironmentVariable("VERRIERA_NOTES_PYTHON");
             if (!string.IsNullOrEmpty(envPy) && File.Exists(envPy)) return envPy;
-
-            string customPtr = Path.Combine(root, "python_path.txt");
-            if (File.Exists(customPtr))
-            {
-                string line = File.ReadAllText(customPtr).Trim();
-                if (!string.IsNullOrEmpty(line) && File.Exists(line)) return line;
-            }
 
             // 3. Fallback to system python in PATH
             return "python";
@@ -308,7 +319,7 @@ namespace VerrieraNotesLauncher
             string serverPy = Path.Combine(root, "server.py");
             if (!File.Exists(serverPy))
             {
-                MessageBox.Show("server.py was not found next to Verriera Notes.exe:\n" + serverPy, "Verriera Notes", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Extract the entire ZIP first. Keep Verriera Notes.exe and the Files folder together. Missing file:\n" + serverPy, "Verriera Notes", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 ExitApp();
                 return false;
             }
@@ -333,7 +344,10 @@ namespace VerrieraNotesLauncher
                         StandardOutputEncoding = Encoding.UTF8,
                         StandardErrorEncoding = Encoding.UTF8
                     };
-                    psi.EnvironmentVariables["VERRIERA_NOTES_PORT"] = "4177";
+                    shutdownToken = Guid.NewGuid().ToString("N");
+                    psi.EnvironmentVariables["VERRIERA_NOTES_PORT"] = Program.Port;
+                    psi.EnvironmentVariables["VERRIERA_NOTES_DATA"] = Program.DataDir;
+                    psi.EnvironmentVariables["VERRIERA_NOTES_SHUTDOWN_TOKEN"] = shutdownToken;
                     psi.EnvironmentVariables["PYTHONUTF8"] = "1";
                     psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
                     psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
@@ -389,8 +403,12 @@ namespace VerrieraNotesLauncher
                 {
                     if (!serverProc.HasExited)
                     {
-                        KillProcessTree(serverProc.Id);
-                        serverProc.WaitForExit(3000);
+                        RequestGracefulShutdown();
+                        if (!serverProc.WaitForExit(3000))
+                        {
+                            serverProc.Kill();
+                            serverProc.WaitForExit(2000);
+                        }
                     }
                 }
                 catch { }
@@ -398,25 +416,26 @@ namespace VerrieraNotesLauncher
                 {
                     try { serverProc.Dispose(); } catch { }
                     serverProc = null;
+                    shutdownToken = null;
                     spawnedByUs = false;
                 }
             }
         }
 
-        private static void KillProcessTree(int pid)
+        private void RequestGracefulShutdown()
         {
+            if (string.IsNullOrEmpty(shutdownToken)) return;
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Url + "/api/shutdown");
+                req.Method = "POST";
+                req.ContentLength = 0;
+                req.Timeout = 1500;
+                req.ReadWriteTimeout = 1500;
+                req.Headers["X-Shutdown-Token"] = shutdownToken;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 {
-                    FileName = "taskkill.exe",
-                    Arguments = "/T /F /PID " + pid,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using (Process p = Process.Start(psi))
-                {
-                    if (p != null) p.WaitForExit(4000);
+                    resp.Close();
                 }
             }
             catch { }

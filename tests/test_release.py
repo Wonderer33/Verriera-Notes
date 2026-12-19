@@ -131,3 +131,57 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(status("/api/vault/import", remote, cookie=cookie), 403)
         self.app["_rotate_lan_auth"]()
         self.assertEqual(status("/api/memos", remote, cookie=cookie), 401)
+
+    def test_security_hardening(self):
+        import os
+        from starlette.requests import Request as HTTPRequest
+        from starlette.responses import Response
+
+        # 1. Cloud key encryption at rest via Windows DPAPI (plaintext never stored on Windows)
+        self.api("cloud_whisper_config", {"provider": "groq", "apiKey": "dpapi-test-secret"})
+        raw_cfg = self.app["CLOUD_KEY_FILE"].read_text(encoding="utf-8")
+        if os.name == "nt":
+            self.assertNotIn("dpapi-test-secret", raw_cfg)
+            self.assertIn('"dpapi": true', raw_cfg)
+        self.assertEqual(self.app["load_cloud_config"]()["apiKey"], "dpapi-test-secret")
+
+        # 2. LAN Host allowlist accepts detected LAN IP when bound to 0.0.0.0 with lanAccess=True
+        middleware = self.app["_LanAuthMiddleware"](self.app["app"])
+        lan_ip = self.app["_detect_lan_ip"]()
+
+        async def ok(_):
+            return Response(status_code=204)
+
+        self.app["save_settings"]({"lanAccess": True})
+        req_lan = HTTPRequest({
+            "type": "http", "method": "GET", "scheme": "http", "path": "/api/auth/status",
+            "server": ("0.0.0.0", 4177), "client": (lan_ip, 50000), "query_string": b"",
+            "headers": [(b"host", f"{lan_ip}:4177".encode())],
+        })
+        self.assertEqual(asyncio.run(middleware.dispatch(req_lan, ok)).status_code, 204)
+        req_bad = HTTPRequest({
+            "type": "http", "method": "GET", "scheme": "http", "path": "/api/auth/status",
+            "server": ("0.0.0.0", 4177), "client": (lan_ip, 50000), "query_string": b"",
+            "headers": [(b"host", b"evil.example:4177")],
+        })
+        self.assertEqual(asyncio.run(middleware.dispatch(req_bad, ok)).status_code, 403)
+
+        # 3. Graceful shutdown requires loopback + matching ephemeral token
+        class DummyReq:
+            def __init__(self, host, token):
+                self.client = type("C", (), {"host": host})()
+                self.headers = {"x-shutdown-token": token}
+
+        with patch.dict(os.environ, {"VERRIERA_NOTES_SHUTDOWN_TOKEN": "tok-123"}):
+            self.assertEqual(asyncio.run(self.app["api_shutdown"](DummyReq("127.0.0.1", "wrong"))).status_code, 403)
+            self.assertEqual(asyncio.run(self.app["api_shutdown"](DummyReq("192.0.2.9", "tok-123"))).status_code, 403)
+            self.assertEqual(asyncio.run(self.app["api_shutdown"](DummyReq("127.0.0.1", "tok-123"))).status_code, 200)
+
+        # 4. Streaming body cap rejects oversized raw bodies
+        class BigStreamReq:
+            async def stream(self):
+                for _ in range(3):
+                    yield b"x" * 10
+
+        self.assertIsNone(asyncio.run(self.app["_read_limited_body"](BigStreamReq(), 20)))
+        self.assertEqual(len(asyncio.run(self.app["_read_limited_body"](BigStreamReq(), 30))), 30)

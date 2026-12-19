@@ -1,8 +1,16 @@
 # Verriera Notes
 
-Verriera Notes is a Windows notebook for capturing a thought, connecting it to other notes, and drawing out a plan. Write in rooms, follow [[wikilinks]] in a graph, sketch on a canvas, or keep a daily journal. The data lives in Markdown, JSON and attachment files beside the app.
+Verriera Notes is a Windows notebook for capturing a thought, connecting it to other notes, and drawing out a plan. Write in rooms, follow [[wikilinks]] in a graph, sketch on a canvas, or keep a daily journal. The data lives in Markdown, JSON and attachment files.
 
-## Run the Windows package
+## Standalone Windows x64 ZIP
+
+Extract the entire **Verriera-Notes-Standalone-Windows-x64.zip** and double-click **Verriera Notes.exe**. Keep the Files folder next to it. A browser window opens automatically. No Python installation, administrator access or setup download is needed for the notebook. The launcher is unsigned.
+
+Notes are saved in %LOCALAPPDATA%\Verriera Notes\vault. Use **Open Vault Folder** in the tray menu to find them. Replacing the standalone app folder preserves this vault. The standalone app uses port 4187 and keeps its data separate from the original setup-based edition.
+
+Optional local speech recognition requires internet for installation and the first model download. Quit the app from the tray, open Files and run **Add Voice Recognition.cmd**, then restart. This add-on lives in the extracted folder. Voice clips work without the add-on.
+
+## Original setup-based Windows ZIP
 
 1. Install 64-bit Python 3.10 or later. Python 3.12 is the tested version. Enable the Python launcher or add Python to PATH.
 2. Extract the whole Windows share ZIP into a writable folder. Run `Setup.cmd` to create a local Python environment. Installation requires internet access. Local speech recognition is optional.
@@ -26,7 +34,9 @@ node tests/frontend.cjs
 
 The launcher build uses the Windows .NET Framework C# compiler and regenerates the icons before the web build. To run without the launcher, build the web interface, run `.\.venv\Scripts\python.exe server.py` and open the local address above. For UI development, run `npm.cmd --prefix app run dev` alongside the server. Vite proxies API requests to port 4177.
 
-To create the Windows ZIP after building both parts, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build_share_zip.ps1`. Build from a clean checkout. Inspect the archive before distributing it.
+To build the standalone ZIP after compiling the launcher and frontend, run `.\.venv\Scripts\python.exe build_standalone.py`. The script downloads the official Python embeddable runtime, verifies its checksum and includes the required packages.
+
+To create the original setup-based Windows ZIP after building both parts, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build_share_zip.ps1`. Build from a clean checkout. Inspect the archive before distributing it.
 
 ## Working on the code
 
@@ -39,7 +49,7 @@ If you use an AI coding assistant, give it a fresh checkout with sample data. Th
 
 ## Data and privacy
 
-Back up the entire `vault/` folder privately while the app is stopped. Copy it to the new installation before starting an upgrade. Never publish your working folder. Share packs can include private entries, audio and files. They omit settings and some large files, so use a separate backup.
+Back up the entire `vault/` folder privately while the app is stopped. For the setup-based edition only, copy it beside the launcher before starting an upgrade. Never publish your working folder. Share packs can include private entries, audio and files. They omit settings and some large files, so use a separate backup.
 
 New installations bind to localhost. Local users and programs on the PC can access the running service. Phone access is optional and uses unencrypted HTTP. Use a trusted private network only. A paired device can read and change the vault. Keep the PIN and QR code private and regenerate the PIN to revoke access.
 

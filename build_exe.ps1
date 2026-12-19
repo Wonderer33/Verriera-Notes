@@ -111,11 +111,10 @@ foreach ($x in $pngs) { $w.Write([byte[]]$x[1]) }
 [System.IO.File]::WriteAllBytes($ico, $out.ToArray())
 $w.Dispose(); $out.Dispose()
 
-# Compile native x64 GUI executable (no console flash)
+# Compile native x64 GUI executable (no console flash; icon only in .rsrc, not duplicated in .text)
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /warn:3 `
     "/out:$exe" `
     "/win32icon:$ico" `
-    "/resource:$ico,verriera-notes.ico" `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll /r:System.dll `
     "$src"
 

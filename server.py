@@ -30,7 +30,7 @@ from starlette.routing import Route
 from starlette.staticfiles import StaticFiles
 
 APP_ROOT = Path(__file__).resolve().parent
-VAULT_DIR = APP_ROOT / "vault"
+VAULT_DIR = Path(os.environ.get("VERRIERA_NOTES_DATA") or APP_ROOT) / "vault"
 DIST_DIR = APP_ROOT / "app" / "dist"
 MEMOS_DIR = VAULT_DIR / "memos"
 NOTES_DIR = VAULT_DIR / "notes"
@@ -43,7 +43,8 @@ CHANNELS_FILE = VAULT_DIR / "channels.json"
 SETTINGS_FILE = VAULT_DIR / "settings.json"
 CLOUD_KEY_FILE = VAULT_DIR / "cloud_key.json"
 SCREENPEN_INK_FILE = VAULT_DIR / "screenpen.json"
-SCREENPEN_EXE = Path.home() / "ScreenPen" / "bin" / "ScreenPen.exe"
+_SCREENPEN_ENV = (os.environ.get("VERRIERA_NOTES_SCREENPEN") or "").strip()
+SCREENPEN_EXE: Optional[Path] = Path(_SCREENPEN_ENV) if _SCREENPEN_ENV else None
 
 CLOUD_PROVIDERS = {
     "groq": {
@@ -60,6 +61,8 @@ CLOUD_PROVIDERS = {
 
 MAX_AUDIO_BYTES = 25_000_000
 MAX_UPLOAD_BYTES = 25_000_000
+MAX_IMPORT_ASSETS = 100
+MAX_IMPORT_TOTAL_BYTES = 50_000_000
 MAX_SECONDS = 300
 SAMPLE_RATE = 16000
 IDLE_UNLOAD_SECONDS = 900
@@ -239,7 +242,10 @@ def _add_cuda_dlls() -> None:
     if os.name != "nt" or _DLL_HANDLES:
         return
     for name in ("nvidia.cublas", "nvidia.cudnn", "ctranslate2"):
-        spec = importlib.util.find_spec(name)
+        try:
+            spec = importlib.util.find_spec(name)
+        except ModuleNotFoundError:
+            continue  # CPU-only installations have no NVIDIA namespace.
         for location in (spec.submodule_search_locations if spec and spec.submodule_search_locations else []):
             for folder in (Path(location) / "bin", Path(location)):
                 if folder.is_dir():
@@ -530,11 +536,32 @@ def _detect_ram_gb() -> float:
     return 0.0
 
 
+def _resolve_nvidia_smi() -> Optional[str]:
+    """Locate nvidia-smi using trusted system paths rather than bare PATH lookup."""
+    if os.name == "nt":
+        sys_root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+        candidates = [
+            sys_root / "System32" / "nvidia-smi.exe",
+            Path(os.environ.get("ProgramFiles") or r"C:\Program Files") / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
+        ]
+        for c in candidates:
+            if c.is_file():
+                return str(c)
+        return None
+    for p in ("/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi"):
+        if Path(p).is_file():
+            return p
+    return shutil.which("nvidia-smi")
+
+
 def _detect_nvidia_gpu() -> Tuple[str, int]:
     """Return (gpu_name, vram_mb) via nvidia-smi without importing heavy frameworks."""
+    exe = _resolve_nvidia_smi()
+    if not exe:
+        return "", 0
     try:
         res = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+            [exe, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=3,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
@@ -604,11 +631,75 @@ def detect_hardware(force: bool = False) -> Dict[str, Any]:
     return _HW_CACHE
 
 
+def _dpapi_protect(secret: str) -> Optional[str]:
+    """Encrypt a secret string with Windows DPAPI (CurrentUser scope). Returns base64 or None."""
+    if os.name != "nt" or not secret:
+        return None
+    try:
+        import base64
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        raw = secret.encode("utf-8")
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        in_blob = DATA_BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        out_blob = DATA_BLOB()
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        if not crypt32.CryptProtectData(ctypes.byref(in_blob), "VerrieraNotesKey", None, None, None, 0, ctypes.byref(out_blob)):
+            return None
+        try:
+            enc = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return base64.b64encode(enc).decode("ascii")
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+    except Exception:
+        return None
+
+
+def _dpapi_unprotect(b64_text: str) -> str:
+    """Decrypt a Windows DPAPI base64 string (CurrentUser scope)."""
+    if os.name != "nt" or not b64_text:
+        return ""
+    try:
+        import base64
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        raw = base64.b64decode(b64_text.encode("ascii"))
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        in_blob = DATA_BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        out_blob = DATA_BLOB()
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        if not crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)):
+            return ""
+        try:
+            return ctypes.string_at(out_blob.pbData, out_blob.cbData).decode("utf-8")
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+    except Exception:
+        return ""
+
+
 def load_cloud_config() -> Dict[str, Any]:
     if CLOUD_KEY_FILE.is_file():
         try:
             data = json.loads(CLOUD_KEY_FILE.read_text(encoding="utf-8"))
             if isinstance(data, dict):
+                if data.get("dpapi") and data.get("apiKeyB64"):
+                    return {
+                        "provider": data.get("provider") or "groq",
+                        "apiKey": _dpapi_unprotect(str(data["apiKeyB64"])),
+                        "model": data.get("model") or CLOUD_PROVIDERS["groq"]["model"],
+                        "encrypted": True,
+                    }
                 return data
         except (OSError, ValueError):
             pass
@@ -619,11 +710,13 @@ def save_cloud_config(provider: str, api_key: str, model: Optional[str] = None) 
     if provider not in CLOUD_PROVIDERS:
         raise ValueError("Unknown provider")
     prov = provider
-    cfg = {
-        "provider": prov,
-        "apiKey": api_key.strip(),
-        "model": (model or CLOUD_PROVIDERS[prov]["model"]).strip(),
-    }
+    key_clean = api_key.strip()
+    mdl = (model or CLOUD_PROVIDERS[prov]["model"]).strip()
+    enc = _dpapi_protect(key_clean)
+    if enc is not None:
+        cfg: Dict[str, Any] = {"provider": prov, "model": mdl, "dpapi": True, "apiKeyB64": enc}
+    else:
+        cfg = {"provider": prov, "model": mdl, "apiKey": key_clean}
     CLOUD_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
     write_text_atomic(CLOUD_KEY_FILE, json.dumps(cfg, indent=2))
     return public_cloud_status()
@@ -718,7 +811,9 @@ whisper_service = WhisperService()
 def default_settings() -> Dict[str, Any]:
     hw = detect_hardware()
     installed = whisper_service.installed_models()
-    if hw["tier"] == "gpu" and "large-v3" in installed:
+    if (APP_ROOT / "python" / "python314._pth").is_file() and not installed:
+        preferred = "base"
+    elif hw["tier"] == "gpu" and "large-v3" in installed:
         preferred = "large-v3"
     elif installed:
         preferred = installed[0]
@@ -1781,7 +1876,7 @@ async def api_bootstrap(request: Request):
         "stats": build_heatmap_and_stats(),
         "whisper": whisper_service.status(),
         "vaultPath": str(VAULT_DIR) if _is_loopback(request) else "",
-        "screenPenAvailable": SCREENPEN_EXE.is_file(),
+        "screenPenAvailable": bool(SCREENPEN_EXE and SCREENPEN_EXE.is_file()),
     })
 
 
@@ -2181,12 +2276,22 @@ async def api_cloud_whisper_config(request: Request):
     return JSONResponse(save_cloud_config(provider, api_key, str(model)))
 
 
+async def _read_limited_body(request: Request, max_bytes: int) -> Optional[bytes]:
+    """Read raw request body up to max_bytes without buffering unbounded payloads."""
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            return None
+    return bytes(buf)
+
+
 async def api_cloud_whisper_transcribe(request: Request):
     ctype = request.headers.get("content-type", "")
     lang = request.query_params.get("language") or "auto"
     save_clip = request.query_params.get("save", "1") != "0"
     orig_name = "recording.webm"
-    audio_bytes = b""
+    audio_bytes: Optional[bytes] = b""
 
     if "multipart/form-data" in ctype:
         form = await request.form()
@@ -2198,7 +2303,9 @@ async def api_cloud_whisper_transcribe(request: Request):
         save_clip = str(form.get("save", "1")) not in ("0", "false", "False")
         orig_name = getattr(file, "filename", "") or orig_name
     else:
-        audio_bytes = await request.body()
+        audio_bytes = await _read_limited_body(request, MAX_AUDIO_BYTES)
+        if audio_bytes is None:
+            return JSONResponse({"error": "Audio exceeds 25 MB"}, status_code=413)
 
     if len(audio_bytes) > MAX_AUDIO_BYTES:
         return JSONResponse({"error": "Audio exceeds 25 MB"}, status_code=413)
@@ -2255,7 +2362,9 @@ async def api_whisper_transcribe(request: Request):
         orig_name = getattr(file, "filename", "") or "recording.webm"
         ext = Path(orig_name).suffix.lower() or ".webm"
     else:
-        audio_bytes = await request.body()
+        audio_bytes = await _read_limited_body(request, MAX_AUDIO_BYTES)
+        if audio_bytes is None:
+            return JSONResponse({"error": "Audio exceeds 25 MB"}, status_code=413)
 
     if len(audio_bytes) > MAX_AUDIO_BYTES:
         return JSONResponse({"error": "Audio exceeds 25 MB"}, status_code=413)
@@ -2872,9 +2981,10 @@ async def api_share_import(request: Request):
 
     counts = {"channels": 0, "memos": 0, "notes": 0, "canvases": 0, "dailies": 0, "attachments": 0, "skipped": 0}
 
-    # 1. Attachments
+    # 1. Attachments (capped per file, count, and total decoded size)
     ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
-    for raw_name, meta in assets.items():
+    imported_asset_bytes = 0
+    for raw_name, meta in list(assets.items())[:MAX_IMPORT_ASSETS]:
         if not isinstance(meta, dict) or not meta.get("dataB64"):
             continue
         safe_name = Path(str(raw_name)).name
@@ -2886,9 +2996,13 @@ async def api_share_import(request: Request):
         try:
             dest = safe_child(ATTACHMENTS_DIR, safe_name)
             if not dest.is_file():
-                raw = base64.b64decode(str(meta["dataB64"]), validate=True)
-                if len(raw) <= 6_000_000:
+                b64_str = str(meta["dataB64"])
+                if len(b64_str) > 8_100_000:
+                    continue
+                raw = base64.b64decode(b64_str, validate=True)
+                if len(raw) <= 6_000_000 and imported_asset_bytes + len(raw) <= MAX_IMPORT_TOTAL_BYTES:
                     dest.write_bytes(raw)
+                    imported_asset_bytes += len(raw)
                     counts["attachments"] += 1
         except Exception:
             continue
@@ -3185,9 +3299,26 @@ async def api_phone_regenerate_pin(request: Request):
     return JSONResponse({"pin": auth["pin"], "pairUrl": f"{url}/#pair={auth['pin']}"})
 
 
+_UVICORN_SERVER: Optional[Any] = None
+
+
+async def api_shutdown(request: Request):
+    """Graceful loopback-only shutdown endpoint used by the desktop launcher."""
+    import hmac
+    if not _is_loopback(request):
+        return JSONResponse({"error": "Only allowed from the host PC."}, status_code=403)
+    expected = os.environ.get("VERRIERA_NOTES_SHUTDOWN_TOKEN") or ""
+    provided = request.headers.get("x-shutdown-token") or ""
+    if not expected or not provided or not hmac.compare_digest(provided, expected):
+        return JSONResponse({"error": "Shutdown token required."}, status_code=403)
+    if _UVICORN_SERVER is not None:
+        _UVICORN_SERVER.should_exit = True
+    return JSONResponse({"ok": True})
+
+
 async def api_launch_screenpen(request: Request):
-    if not SCREENPEN_EXE.is_file():
-        return JSONResponse({"error": f"ScreenPen.exe not found at {SCREENPEN_EXE}"}, status_code=404)
+    if not SCREENPEN_EXE or not SCREENPEN_EXE.is_file():
+        return JSONResponse({"error": "No desktop screen pen path configured (set VERRIERA_NOTES_SCREENPEN)."}, status_code=404)
     try:
         subprocess.Popen([str(SCREENPEN_EXE)], cwd=str(SCREENPEN_EXE.parent))
         return JSONResponse({"ok": True, "path": str(SCREENPEN_EXE)})
@@ -3307,6 +3438,7 @@ routes = [
     Route("/api/auth/pair", api_auth_pair, methods=["POST"]),
     Route("/api/phone/info", api_phone_info, methods=["GET"]),
     Route("/api/phone/regenerate-pin", api_phone_regenerate_pin, methods=["POST"]),
+    Route("/api/shutdown", api_shutdown, methods=["POST"]),
     Route("/api/screenpen/ink", api_screenpen_ink, methods=["GET", "PUT"]),
     Route("/api/screenpen/launch", api_launch_screenpen, methods=["POST"]),
     Route("/api/vault/open", api_open_vault, methods=["POST"]),
@@ -3322,9 +3454,12 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         local = _is_loopback(request)
         server = request.scope.get("server")
+        lan_on = bool(load_settings().get("lanAccess", False))
         hosts = {"localhost", "127.0.0.1", "::1"}
-        if server:
+        if server and server[0] not in ("0.0.0.0", "::"):
             hosts.add(server[0])
+        elif lan_on:
+            hosts.add(_detect_lan_ip())
         try:
             if request.url.hostname not in hosts:
                 return JSONResponse({"error": "Invalid host"}, status_code=403)
@@ -3336,12 +3471,12 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
             if (origin and origin != expected) or request.headers.get("sec-fetch-site") == "cross-site":
                 return JSONResponse({"error": "Use the app on this host"}, status_code=403)
             if not local:
-                if not load_settings().get("lanAccess"):
+                if not lan_on:
                     return JSONResponse({"error": "Phone access disabled"}, status_code=403)
                 if path not in {"/api/auth/status", "/api/auth/pair"} and not _lan_cookie_valid(request):
                     return JSONResponse({"error": "Pairing PIN required", "needsPair": True}, status_code=401)
                 if path in {"/api/vault/import", "/api/vault/open", "/api/screenpen/launch",
-                            "/api/whisper/cloud", "/api/whisper/cloud/transcribe"} or (
+                            "/api/whisper/cloud", "/api/whisper/cloud/transcribe", "/api/shutdown"} or (
                     path == "/api/settings" and request.method != "GET"
                 ):
                     return JSONResponse({"error": "Available only on the host PC"}, status_code=403)
@@ -3373,4 +3508,6 @@ if __name__ == "__main__":
         print(f"Verriera Notes LAN mode ON: http://{ip}:{port} (PIN protected) · local: http://127.0.0.1:{port}")
     else:
         print(f"Verriera Notes running at http://127.0.0.1:{port}  (vault: {VAULT_DIR})")
-    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=False)
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning", proxy_headers=False)
+    _UVICORN_SERVER = uvicorn.Server(config)
+    _UVICORN_SERVER.run()
