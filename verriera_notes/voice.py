@@ -138,7 +138,14 @@ class WhisperService:
     def cuda_available(self) -> bool:
         try:
             import ctranslate2
-            return ctranslate2.get_cuda_device_count() > 0
+            if ctranslate2.get_cuda_device_count() <= 0:
+                return False
+            if os.name == "nt":
+                # CTranslate2 can load the model before trying cuBLAS on the first audio frame.
+                import ctypes
+                _add_cuda_dlls()
+                ctypes.WinDLL("cublas64_12.dll")
+            return True
         except Exception:
             return False
 
@@ -178,11 +185,10 @@ class WhisperService:
         self._error = ""
         try:
             _add_cuda_dlls()
-            import ctranslate2
             from faster_whisper import WhisperModel
             self._model = None
             local_only = model_name in self.installed_models()
-            if ctranslate2.get_cuda_device_count() > 0:
+            if self.cuda_available():
                 try:
                     self._model = WhisperModel(
                         model_name, device="cuda", compute_type="float16", local_files_only=local_only

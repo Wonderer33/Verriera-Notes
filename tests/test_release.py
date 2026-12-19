@@ -304,6 +304,16 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Unsupported language"):
                 service.transcribe(b"audio", "xx")
 
+    @unittest.skipUnless(os.name == "nt", "Windows CUDA runtime")
+    def test_missing_cublas_disables_cuda(self):
+        from types import SimpleNamespace
+        service = self.app["whisper_service"]
+        gpu = SimpleNamespace(get_cuda_device_count=lambda: 1)
+        with patch.dict(sys.modules, {"ctranslate2": gpu}), \
+                patch.dict(service.cuda_available.__globals__, {"_add_cuda_dlls": lambda: None}), \
+                patch("ctypes.WinDLL", side_effect=OSError("missing cuBLAS")):
+            self.assertFalse(service.cuda_available())
+
     def test_english_only_models(self):
         service = self.app["whisper_service"]
         service_type = type(service)
