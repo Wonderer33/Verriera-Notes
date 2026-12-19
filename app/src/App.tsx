@@ -1403,7 +1403,7 @@ export function App() {
             <button
               type="button"
               className="rail-pill-btn"
-              onClick={() => api.openVault().catch(() => { })}
+              onClick={() => api.openVault().catch((e) => showToast(e.message))}
             >
               <FolderOpen size={13} /> {t(lang, 'openVaultFolder')}
             </button>
@@ -1490,7 +1490,7 @@ export function App() {
             y={ctxMenu.y}
             onClose={() => setCtxMenu(null)}
             onOpenNewWindow={(c) => window.open(`${window.location.origin}/?channel=${encodeURIComponent(c.id)}`, '_blank', 'width=1180,height=820')}
-            onOpenInExplorer={(c) => api.openVault(c.id).catch(() => { })}
+            onOpenInExplorer={(c) => api.openVault(c.id).catch((e) => showToast(e.message))}
             onCopyMarkdown={handleCopyChannelMarkdown}
             onDownloadMarkdown={handleDownloadChannelMarkdown}
             onShare={() => {

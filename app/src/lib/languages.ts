@@ -10,8 +10,8 @@ export const WHISPER_LANGUAGES = [
   'ht', 'ps', 'tk', 'nn', 'mt', 'sa', 'lb', 'my', 'bo', 'tl', 'mg', 'as', 'tt', 'haw', 'ln', 'ha', 'ba', 'jw', 'su', 'yue',
 ] as const;
 
-/** 'auto' or one of WHISPER_LANGUAGES. */
-export type DictationLanguage = string;
+/** 'auto' or one of WHISPER_LANGUAGES; a typo in a language code is a compile error. */
+export type DictationLanguage = 'auto' | (typeof WHISPER_LANGUAGES)[number];
 
 /** The language's name in the interface language, e.g. "Spanish" or "испански". */
 export function languageName(code: string, uiLang: UILanguage): string {
@@ -33,10 +33,10 @@ export function sortedLanguages(uiLang: UILanguage): { code: string; name: strin
 
 /** Languages the quick toggle cycles through: auto, English, the interface language, and the current pick. */
 export function quickLanguages(current: DictationLanguage, uiLang: UILanguage): DictationLanguage[] {
-  return Array.from(new Set(['auto', 'en', uiLang, current]));
+  return Array.from(new Set<DictationLanguage>(['auto', 'en', uiLang, current]));
 }
 
 /** The language a live (browser) dictation session listens in when the setting is auto. */
-export function liveDictationLanguage(language: DictationLanguage): string {
+export function liveDictationLanguage(language: DictationLanguage): DictationLanguage {
   return language === 'auto' ? 'en' : language;
 }

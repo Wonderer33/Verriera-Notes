@@ -533,6 +533,10 @@ async def api_open_vault(request: Request):
             subprocess.Popen(["open", "-R", str(select_file)] if select_file else ["open", str(target)])
         elif shutil.which("xdg-open"):
             subprocess.Popen(["xdg-open", str(select_file.parent if select_file else target)])
+        else:
+            folder = select_file.parent if select_file else target
+            return JSONResponse({"error": f"No file manager found. Open this folder yourself: {folder}",
+                                 "path": str(folder)}, status_code=501)
         return JSONResponse({"ok": True, "path": str(select_file or target)})
     except Exception as exc:
         return JSONResponse({"error": str(exc)}, status_code=500)

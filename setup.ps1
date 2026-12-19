@@ -63,7 +63,7 @@ Write-Host ("Hardware detected: {0} logical processors, {1}" -f $cores, $memory)
 if ($hasGpu) {
     Write-Host ("NVIDIA GPU found:  {0}" -f $gpuInfo) -ForegroundColor Green
     Write-Host ""
-    Write-Host "Recommended: Install local GPU Whisper for fast, private, offline EN/BG voice dictation."
+    Write-Host "Recommended: Install local GPU Whisper for fast, private, offline voice dictation in any of Whisper's ~100 languages."
     $ans = Read-Host "Install local faster-whisper + CUDA libraries now? (y/N)"
     if ($ans -match '^[Yy]') {
         Write-Host "Installing faster-whisper + CUDA runtime..." -ForegroundColor Cyan

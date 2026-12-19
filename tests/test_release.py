@@ -2,6 +2,7 @@
 import asyncio
 from collections import ChainMap
 import json
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -30,6 +31,11 @@ class ReleaseTests(unittest.TestCase):
         shutil.copyfile(project / "server.py", server)
         shutil.copytree(project / "verriera_notes", Path(temp.name) / "verriera_notes",
                         ignore=shutil.ignore_patterns("__pycache__"))
+        # VERRIERA_NOTES_DATA wins over the script folder, so point it at the temporary folder too:
+        # an inherited value must never let the tests touch someone's real vault.
+        env = patch.dict(os.environ, {"VERRIERA_NOTES_DATA": temp.name})
+        env.start()
+        self.addCleanup(env.stop)
         # Import a fresh copy of the package from the temporary folder, so every test gets its own vault.
         self._forget_package()
         self.addCleanup(self._forget_package)
@@ -38,6 +44,9 @@ class ReleaseTests(unittest.TestCase):
         # One namespace with every backend name, e.g. self.app["save_settings"] or self.app["api_memos"].
         modules = [m for name, m in sorted(sys.modules.items()) if name.split(".")[0] == "verriera_notes"]
         self.app = ChainMap(*(vars(m) for m in modules))
+        vault = self.app["VAULT_DIR"].resolve()
+        if Path(temp.name).resolve() not in vault.parents:
+            raise RuntimeError(f"Refusing to test against a vault outside the test folder: {vault}")
 
     @staticmethod
     def _forget_package():
@@ -243,12 +252,41 @@ class ReleaseTests(unittest.TestCase):
             return sent[0]["status"], b"".join(m.get("body", b"") for m in sent[1:])
 
         with patch.dict(self.app["_BodyLimitMiddleware"].__call__.__globals__,
-                        {"MAX_REQUEST_BODY_BYTES": 10, "MAX_IMPORT_BODY_BYTES": 20}):
+                        {"MAX_REQUEST_BODY_BYTES": 10, "MAX_IMPORT_BODY_BYTES": 20, "MAX_PAIR_BODY_BYTES": 4}):
             self.assertEqual(call("/api/memos", [b"12345", b"67890"]), (200, b"10"))
+            self.assertEqual(call("/api/memos", [b"12", b"34", b"5"]), (200, b"5"))
             self.assertEqual(call("/api/memos", [b"123456", b"78901"])[0], 413)
             self.assertEqual(call("/api/memos", [b"1"], content_length=11)[0], 413)
             self.assertEqual(call("/api/share/import", [b"x" * 15]), (200, b"15"))
             self.assertEqual(call("/api/share/import", [b"x" * 21])[0], 413)
+            self.assertEqual(call("/api/auth/pair", [b"1234"]), (200, b"4"))
+            self.assertEqual(call("/api/auth/pair", [b"12345"])[0], 413)
+
+    def test_disconnect_during_upload(self):
+        # Both layers together, as in the real app: a client that leaves mid-upload must not
+        # make the outer BaseHTTPMiddleware raise "No response returned".
+        endpoint_called = False
+
+        async def endpoint(scope, receive, send):
+            nonlocal endpoint_called
+            endpoint_called = True
+
+        stack = self.app["_LanAuthMiddleware"](self.app["_BodyLimitMiddleware"](endpoint))
+        messages = [{"type": "http.request", "body": b"partial", "more_body": True}, {"type": "http.disconnect"}]
+        sent = []
+
+        async def receive():
+            return messages.pop(0) if messages else {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {"type": "http", "method": "POST", "scheme": "http", "path": "/api/memos", "query_string": b"",
+                 "headers": [(b"host", b"127.0.0.1:4177")], "client": ("127.0.0.1", 5000),
+                 "server": ("127.0.0.1", 4177)}
+        asyncio.run(stack(scope, receive, send))
+        self.assertFalse(endpoint_called)
+        self.assertEqual(sent[0]["status"], 400)
 
     def test_voice_languages(self):
         auto_languages, pick_language = self.app["auto_languages"], self.app["pick_language"]

@@ -1,6 +1,7 @@
 """Phone (LAN) pairing, the host/origin/PIN middleware and the request-size limit."""
 from __future__ import annotations
 
+from collections import deque
 import json
 import secrets
 from typing import Dict, List
@@ -9,7 +10,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .config import LAN_AUTH_FILE, MAX_IMPORT_BODY_BYTES, MAX_REQUEST_BODY_BYTES
+from .config import LAN_AUTH_FILE, MAX_IMPORT_BODY_BYTES, MAX_PAIR_BODY_BYTES, MAX_REQUEST_BODY_BYTES
 from .helpers import write_text_atomic
 from .settings import load_settings
 
@@ -118,18 +119,24 @@ class _BodyLimitMiddleware:
         if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
             await self.app(scope, receive, send)
             return
-        limit = MAX_IMPORT_BODY_BYTES if scope["path"] == "/api/share/import" else MAX_REQUEST_BODY_BYTES
+        limit = {
+            "/api/share/import": MAX_IMPORT_BODY_BYTES,
+            "/api/auth/pair": MAX_PAIR_BODY_BYTES,
+        }.get(scope["path"], MAX_REQUEST_BODY_BYTES)
         too_large = JSONResponse({"error": "Request is too large."}, status_code=413)
         declared = dict(scope.get("headers") or []).get(b"content-length", b"")
         if declared.isdigit() and int(declared) > limit:
             await too_large(scope, receive, send)
             return
-        chunks: List[bytes] = []
+        chunks: deque = deque()
         size = 0
         more = True
         while more:
             message = await receive()
             if message["type"] == "http.disconnect":
+                # The client left mid-upload. Reply anyway (nobody will read it): the outer
+                # BaseHTTPMiddleware treats an app that sends no response as a crash.
+                await JSONResponse({"error": "Client disconnected."}, status_code=400)(scope, receive, send)
                 return
             chunk = message.get("body", b"")
             size += len(chunk)
@@ -138,14 +145,13 @@ class _BodyLimitMiddleware:
                 return
             chunks.append(chunk)
             more = message.get("more_body", False)
-        body = b"".join(chunks)
-        replayed = False
 
         async def replay():
-            nonlocal replayed
-            if replayed:
-                return await receive()
-            replayed = True
-            return {"type": "http.request", "body": body, "more_body": False}
+            # Hand the buffered chunks on one at a time and let go of each, rather than joining
+            # them into a second full copy of the body.
+            if chunks:
+                chunk = chunks.popleft()
+                return {"type": "http.request", "body": chunk, "more_body": bool(chunks)}
+            return await receive()
 
         await self.app(scope, replay, send)

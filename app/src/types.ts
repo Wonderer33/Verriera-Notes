@@ -1,3 +1,5 @@
+import type { DictationLanguage } from './lib/languages';
+
 export interface Category {
   id: string;
   name: string;
@@ -332,7 +334,7 @@ export interface Settings {
   voiceEngine: VoiceEngine;
   whisperModel: string;
   /** 'auto' or a Whisper language code (see lib/languages.ts). */
-  whisperLanguage: string;
+  whisperLanguage: DictationLanguage;
   whisperMixed: boolean;
   saveAudioClips: boolean;
   streamOrder: 'chat' | 'feed';

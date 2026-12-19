@@ -5,7 +5,7 @@ import type { PhoneInfo, Settings, UILanguage, WhisperStatus } from '../types';
 import { api } from '../api';
 import { browserSpeechSupported, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
 import { t, UI_LANGUAGES } from '../lib/i18n';
-import { sortedLanguages } from '../lib/languages';
+import { sortedLanguages, type DictationLanguage } from '../lib/languages';
 
 interface SettingsModalProps {
   open: boolean;
@@ -312,7 +312,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <select
                   className="field-select"
                   value={settings.whisperLanguage}
-                  onChange={(e) => onSave({ whisperLanguage: e.target.value as any })}
+                  onChange={(e) => onSave({ whisperLanguage: e.target.value as DictationLanguage })}
                 >
                   <option value="auto">{t(lang, 'langAuto')}</option>
                   {sortedLanguages(lang).map(({ code, name }) => (
@@ -353,7 +353,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={settings.whisperMixed}
                     onChange={(e) => onSave({ whisperMixed: e.target.checked })}
                   />
-                  {t(lang, 'mixedBgEn')}
+                  {t(lang, 'mixedLanguages')}
                 </label>
                 {whisper.cuda && (
                   <button
@@ -589,7 +589,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {vaultPath}
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={() => api.openVault().catch(() => {})}>
+                  <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={() => api.openVault().catch((e) => onToast(e.message))}>
                     <FolderOpen size={13} /> {t(lang, 'openVaultBtn')}
                   </button>
                   <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={onCopyLlmBundle}>

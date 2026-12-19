@@ -2,7 +2,7 @@
 
 Verriera Notes is a local-first notebook for capturing a thought, connecting it to other notes, and drawing out a plan. Write in rooms, follow [[wikilinks]] in a graph, sketch on a canvas, or keep a daily journal. The data lives in Markdown, JSON and attachment files.
 
-The ready-made downloads are for **Windows x64**. On **macOS and Linux** you can run it from source: see [macOS and Linux](#macos-and-linux-run-from-source).
+The ready-made downloads are for **Windows x64**. **macOS and Linux** support is experimental: you can run it from source, see [macOS and Linux](#macos-and-linux-run-from-source).
 
 ## Standalone Windows x64 ZIP
 
@@ -22,7 +22,7 @@ Press **Ctrl+K** to search and **Alt+P** to draw over the app. Type **[[** to li
 
 ## macOS and Linux (run from source)
 
-The app is a Python server (Starlette) plus a React interface that runs in your browser, so it also runs on macOS and Linux. There is no installer, tray launcher or standalone ZIP for these systems yet, and they are less tested than Windows, so please open an issue if something breaks.
+**Experimental.** The app is a Python server (Starlette) plus a React interface that runs in your browser, so it is designed to run on macOS and Linux too, but it has not been tested on them yet. There is no installer, tray launcher or standalone ZIP for these systems. Please open an issue if something breaks.
 
 You need Python 3.10 or later and Node.js 20 or later. From the project folder:
 
@@ -42,7 +42,15 @@ Differences from Windows: the cloud transcription key is stored in plain text in
 
 ## Voice languages
 
-Local and cloud transcription accept every language Whisper supports (about 100). Pick one under **Settings → Default Language**, or use the language chip next to the voice button to switch between Auto, English and your interface language. **Auto-detect** chooses between English and the interface language, which keeps mixed-language dictation (for example English and Bulgarian) accurate; with an English interface it detects any language. Browser live dictation uses your browser's speech service and follows the same setting.
+Transcription accepts every language Whisper supports (about 100). Pick one under **Settings → Default Language**, or use the language chip next to the voice button to switch between Auto, English and your interface language. What **Auto-detect** does depends on the voice engine:
+
+| Engine | Auto-detect |
+|---|---|
+| Local Whisper | Chooses between English and the interface language, which keeps mixed-language dictation (for example English and Bulgarian) accurate. With an English interface it detects any language. |
+| Cloud (Groq or OpenAI) | The provider detects the language. |
+| Browser live dictation | Listens in English. Pick a language to dictate in anything else. |
+
+A language you pick explicitly is used by all three engines.
 
 ## Build from source
 
