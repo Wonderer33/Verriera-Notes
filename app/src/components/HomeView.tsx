@@ -274,7 +274,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       ...customWidgets.map((w) => w.id).filter((id) => !rawWidgets.includes(id)),
     ]));
     return {
-      title: raw.title || 'Verriera Notes',
+      // Keep an empty title as typed so the field can be cleared; the heading falls back to the app name.
+      title: typeof raw.title === 'string' ? raw.title : 'Verriera Notes',
       widgets: ordered,
       hidden,
       routine: Array.isArray(raw.routine) ? raw.routine : DEFAULT_HOME_CONFIG.routine,
@@ -1141,6 +1142,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     className="field-input"
                     style={{ width: 170, height: 28, fontSize: 12.5 }}
                     value={cfg.title}
+                    placeholder="Verriera Notes"
                     onChange={(e) => patchCfg({ title: e.target.value })}
                   />
                 </label>

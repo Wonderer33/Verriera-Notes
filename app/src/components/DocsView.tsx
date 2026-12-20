@@ -20,6 +20,7 @@ import {
 import { api } from '../api';
 import { DOC_UPLOAD_ACCEPT, UnsupportedFileError, readDocFile } from '../lib/docFiles';
 import { localeOf, t } from '../lib/i18n';
+import { useColumnResize } from '../lib/useColumnResize';
 import type { Doc, DocSummary, DocsLibrary, UILanguage } from '../types';
 import { appConfirm, appPrompt } from './AppDialog';
 import { DocEditor, fill } from './DocEditor';
@@ -27,6 +28,9 @@ import { DocEditor, fill } from './DocEditor';
 /** '' = all docs, TRASH = the Trash, anything else = a folder path. */
 export const DOCS_ALL = '';
 export const DOCS_TRASH = '\u0000trash';
+
+const LIST_MIN_WIDTH = 220;
+const LIST_MAX_WIDTH = 640;
 
 const folderLabel = (folder: string) => folder.split('/').pop() || folder;
 
@@ -190,6 +194,29 @@ export const DocsView: React.FC<ViewProps> = ({
   const uploadRef = React.useRef<HTMLInputElement | null>(null);
   const inTrash = selection === DOCS_TRASH;
 
+  // The doc list can be dragged wider or narrower, like the left sidebar.
+  // Leave at least 360px for the page being written.
+  const viewRef = React.useRef<HTMLDivElement>(null);
+  const [viewWidth, setViewWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const measure = () => setViewWidth(view.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(view);
+    return () => observer.disconnect();
+  }, []);
+  const maxListWidth = Math.max(LIST_MIN_WIDTH, Math.min(LIST_MAX_WIDTH, viewWidth - 360));
+  const listResize = useColumnResize({
+    storageKey: 'atrium.docsListWidth',
+    defaultSize: 300,
+    min: LIST_MIN_WIDTH,
+    max: maxListWidth,
+    direction: 'left',
+  });
+  const listWidth = viewWidth ? Math.min(listResize.size, maxListWidth) : listResize.size;
+
   React.useEffect(() => {
     let live = true;
     setDocError(null);
@@ -306,7 +333,11 @@ export const DocsView: React.FC<ViewProps> = ({
   const editorInTrash = !!editorDoc && (lib?.trash ?? []).some((d) => d.id === editorDoc.id);
 
   return (
-    <div className={`docs-view ${showEditor ? 'has-doc' : ''}`}>
+    <div
+      ref={viewRef}
+      className={`docs-view ${showEditor ? 'has-doc' : ''}`}
+      style={{ '--docs-list-w': `${listWidth}px` } as React.CSSProperties}
+    >
       <section
         className={`docs-list ${dragOver ? 'drag-over' : ''}`}
         aria-label={heading}
@@ -407,6 +438,13 @@ export const DocsView: React.FC<ViewProps> = ({
           ))}
         </div>
       </section>
+
+      <div
+        className={`split-handle docs-split-handle ${listResize.dragging ? 'dragging' : ''}`}
+        title={t(lang, 'tipResize')}
+        onPointerDown={listResize.onPointerDown}
+        onDoubleClick={listResize.reset}
+      />
 
       <section className="docs-editor-pane">
         {showEditor && (

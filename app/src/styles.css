@@ -4066,12 +4066,13 @@ select.lang-chip:focus {
 .docs-view {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(240px, 300px) 1fr;
+  display: flex;
 }
 .docs-list {
   display: flex;
   flex-direction: column;
+  width: var(--docs-list-w, 300px);
+  flex-shrink: 0;
   min-height: 0;
   border-right: 1px solid var(--border);
   background: var(--bg-rail);
@@ -4183,6 +4184,7 @@ select.lang-chip:focus {
 
 .docs-editor-pane {
   position: relative;
+  flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -4405,12 +4407,12 @@ select.lang-chip:focus {
 .doc-save-state.error, .doc-save-state.conflict { color: var(--rose); }
 
 @media (max-width: 1020px) {
-  .docs-view { grid-template-columns: minmax(210px, 250px) 1fr; }
   .doc-scroll { padding: 18px 14px 48px; }
   .doc-page { padding-top: 40px; }
 }
 @media (max-width: 780px) {
-  .docs-view { grid-template-columns: 1fr; }
+  .docs-list { width: auto; flex: 1; }
+  .docs-split-handle { display: none; }
   .docs-view.has-doc .docs-list { display: none; }
   .docs-view:not(.has-doc) .docs-editor-pane { display: none; }
   .docs-list { border-right: 0; }
