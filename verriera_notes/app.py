@@ -6,6 +6,16 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 from starlette.routing import Route
 
+from .api.docs import (
+    api_doc_detail,
+    api_doc_folders,
+    api_doc_restore,
+    api_doc_trash,
+    api_doc_trash_item,
+    api_docs,
+    api_doc_convert,
+    api_doc_export,
+)
 from .api.storage import api_checks, api_storage, lifespan
 from .api.share import api_share_export, api_share_import
 from .api.system import api_auth_pair, api_auth_status, api_phone_info, api_phone_regenerate_pin, api_shutdown
@@ -88,6 +98,14 @@ routes = [
     Route("/api/voice/memos", api_voice_memo, methods=["POST"]),
     Route("/api/notes", api_notes, methods=["GET", "POST"]),
     Route("/api/notes/{note_id}", api_note_detail, methods=["GET", "PUT", "PATCH", "DELETE"]),
+    Route("/api/docs", api_docs, methods=["GET", "POST"]),
+    Route("/api/doc-convert", api_doc_convert, methods=["POST"]),
+    Route("/api/docs/{doc_id}/export", api_doc_export, methods=["GET"]),
+    Route("/api/docs/{doc_id}", api_doc_detail, methods=["GET", "PUT", "PATCH", "DELETE"]),
+    Route("/api/docs/{doc_id}/restore", api_doc_restore, methods=["POST"]),
+    Route("/api/doc-trash", api_doc_trash, methods=["DELETE"]),
+    Route("/api/doc-trash/{doc_id}", api_doc_trash_item, methods=["DELETE"]),
+    Route("/api/doc-folders", api_doc_folders, methods=["POST", "PATCH", "DELETE"]),
     Route("/api/daily/{day}", api_daily, methods=["GET", "PUT"]),
     Route("/api/canvases", api_canvases, methods=["GET", "POST"]),
     Route("/api/canvases/{canvas_id}", api_canvas_detail, methods=["GET", "PUT", "PATCH", "DELETE"]),

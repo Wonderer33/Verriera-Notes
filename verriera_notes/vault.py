@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .docs import list_docs
 from .config import CANVASES_DIR, CHANNELS_DIR, CHANNELS_FILE, DAILY_DIR, DELETED_MEMOS_FILE, MEMOS_DIR, NOTES_DIR, VAULT_DIR
 from .helpers import (
     dump_frontmatter,
@@ -188,6 +189,8 @@ and visual concept diagram is stored here as clean flat files.
 - `channels/<slug>.md` — per-room hub note linking every entry inside that room.
 - `memos/YYYY-MM/<id>.md` — atomic timestamped entries (text, voice transcriptions, checklists, link cards, sketches) with YAML frontmatter.
 - `notes/<slug>.md` — long-form evergreen notes (drafts, frameworks, guides, reading notes).
+- `docs/<folder>/<Title>.md` — documents: essays and longer structured writing, organised in folders. The file is named after the doc's title; its `id` in the frontmatter never changes.
+- `trash/docs/<id>.md` — deleted docs waiting to be restored; ignore them when answering questions.
 - `daily/YYYY-MM-DD.md` — daily journal & activity index.
 - `canvases/<slug>.canvas.json` — full visual concept map geometry, shapes, freehand strokes, and bound connectors.
 - `canvases/<slug>.md` — clean Markdown outline of every node and directed arrow on the canvas for fast LLM reading.
@@ -239,6 +242,15 @@ and visual concept diagram is stored here as clean flat files.
             home_lines.append(f"- [[{n['id']}|{n['title']}]]")
         idx_lines.append("")
         home_lines.append("")
+
+    docs = list_docs()
+    if docs:
+        idx_lines.append("## Docs")
+        idx_lines.append("")
+        for d in sorted(docs, key=lambda d: (d["folder"].lower(), d["title"].lower())):
+            where = f" ({d['folder']})" if d["folder"] else ""
+            idx_lines.append(f"- [[{d['id']}|{d['title']}]]{where} — {d['words']} words")
+        idx_lines.append("")
 
     if canvases:
         idx_lines.append("## Visual Canvases")

@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from .config import DAILY_DIR
 from .helpers import parse_frontmatter, slugify, today_str
+from .docs import list_docs
 from .vault import list_canvases, list_memos, list_notes, load_channels_doc
 
 
@@ -70,6 +71,15 @@ def build_graph() -> Dict[str, Any]:
         lookup[cv["id"].lower()] = nid
         lookup[cv["title"].lower()] = nid
 
+    # Docs (long-form writing), linked from the Home hub
+    docs = list_docs()
+    for d in docs:
+        nid = f"doc:{d['id']}"
+        add_node(nid, d["title"], "doc", "docs", "#34d399", {"refId": d["id"], "folder": d["folder"]})
+        add_edge("hub:home", nid, "contains")
+        lookup[d["id"].lower()] = nid
+        lookup[d["title"].lower()] = nid
+
     # Memos (all memos that have links, tags, pins, voice, or canvas refs—plus recent ones up to 160 for readability)
     memos = list_memos()
     active_dates = set()
@@ -107,6 +117,16 @@ def build_graph() -> Dict[str, Any]:
     for n in notes:
         src = f"note:{n['id']}"
         for lk in n.get("links", []):
+            dst = resolve_link(lk)
+            if not dst:
+                dst = f"ghost:{slugify(lk, 'concept')}"
+                add_node(dst, lk, "concept", "concept", "#64748b", {"ghost": True, "refId": lk})
+                lookup[lk.lower()] = dst
+            add_edge(src, dst, "wikilink")
+
+    for d in docs:
+        src = f"doc:{d['id']}"
+        for lk in d.get("links", []):
             dst = resolve_link(lk)
             if not dst:
                 dst = f"ghost:{slugify(lk, 'concept')}"
@@ -208,10 +228,13 @@ def build_heatmap_and_stats() -> Dict[str, Any]:
 def search_all(q: str) -> Dict[str, Any]:
     needle = (q or "").strip().lower()
     if not needle:
-        return {"memos": [], "notes": [], "canvases": [], "channels": []}
+        return {"memos": [], "notes": [], "canvases": [], "channels": [], "docs": []}
     doc = load_channels_doc()
     channels = [c for c in doc.get("channels", []) if needle in c["name"].lower() or needle in (c.get("description") or "").lower()]
     memos = [m for m in list_memos(query=needle)][::-1][:25]
     notes = [n for n in list_notes() if needle in str(n.get("source") or "").lower() or needle in n["title"].lower() or needle in n["body"].lower()][:15]
     canvases = [c for c in list_canvases() if needle in c["title"].lower() or needle in (c.get("description") or "").lower()][:10]
-    return {"channels": channels, "memos": memos, "notes": notes, "canvases": canvases}
+    docs = [d for d in list_docs(with_body=True) if needle in d["title"].lower() or needle in d["body"].lower()][:15]
+    for d in docs:
+        d.pop("body", None)
+    return {"channels": channels, "memos": memos, "notes": notes, "canvases": canvases, "docs": docs}

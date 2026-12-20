@@ -1,6 +1,7 @@
 """Run with python -m unittest discover -s tests. Never import the live vault."""
 import asyncio
 from collections import ChainMap
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 
@@ -143,6 +145,142 @@ class ReleaseTests(unittest.TestCase):
         result = asyncio.run(self.app["api_" + name](Request(data, **kwargs)))
         self.assertEqual(result.status_code, status, result.body)
         return json.loads(result.body)
+
+    def test_docs_folders_trash_and_links(self):
+        root = self.app["VAULT_DIR"]
+        docs_dir = root / "docs"
+        self.app["save_note"](None, {"title": "Project"})
+        made = self.api("docs", {"title": "My Essay", "folder": "Writing/Essays",
+                                 "body": "# Start\n\nAn idea about [[Project]] #essay\n"}, status=201)
+        doc = made["doc"]
+        doc_id = doc["id"]
+        self.assertRegex(doc_id, r"^doc-[0-9a-f]{8}$")
+        self.assertEqual(doc["folder"], "Writing/Essays")
+        # The file is named after the title; the id lives in the frontmatter.
+        essay_file = docs_dir / "Writing" / "Essays" / "My Essay.md"
+        self.assertIn(f"id: {doc_id}", essay_file.read_text(encoding="utf-8"))
+        self.assertIn("essay", doc["tags"])
+        self.assertEqual(made["folders"], ["Writing", "Writing/Essays"])
+        # A second doc with the same title gets its own id and file name.
+        twin = self.api("docs", {"title": "My Essay"}, status=201)["doc"]
+        self.assertNotEqual(twin["id"], doc_id)
+        self.assertTrue((docs_dir / "My Essay.md").is_file())
+        twin2 = self.api("docs", {"title": "My Essay"}, status=201)["doc"]
+        self.assertTrue((docs_dir / "My Essay (2).md").is_file())
+        self.assertEqual(self.app["get_doc"](twin2["id"])["title"], "My Essay")
+
+        # Saving checks the version the editor loaded; a stale editor gets the current doc back.
+        # Renaming the doc renames its file and keeps its id.
+        params = {"doc_id": doc_id}
+        saved = self.api("doc_detail", {"title": "Renamed: a/b?", "body": "Longer text", "expectedUpdated": doc["updated"]},
+                         method="PUT", params=params)["doc"]
+        self.assertEqual((saved["id"], saved["title"], saved["words"]), (doc_id, "Renamed: a/b?", 2))
+        self.assertFalse(essay_file.exists())
+        self.assertTrue((docs_dir / "Writing" / "Essays" / "Renamed ab.md").is_file())
+        self.assertGreater(saved["updated"], doc["updated"])
+        stale = self.api("doc_detail", {"body": "lost?", "expectedUpdated": doc["updated"]}, status=409,
+                         method="PUT", params=params)
+        self.assertEqual(stale["doc"]["body"], "Longer text")
+        cased = self.api("doc_detail", {"title": "renamed ab"}, method="PATCH", params=params)["doc"]
+        self.assertEqual(cased["path"], "docs/Writing/Essays/renamed ab.md")
+        self.api("doc_detail", {"title": "Renamed"}, method="PATCH", params=params)
+
+        # Moving keeps the id; deleting goes to the Trash and restoring puts it back where it was.
+        moved = self.api("doc_detail", {"folder": "Writing"}, method="PATCH", params=params)["doc"]
+        self.assertTrue((docs_dir / "Writing" / "Renamed.md").is_file())
+        self.assertEqual(moved["folder"], "Writing")
+        trashed = self.api("doc_detail", None, method="DELETE", params=params)
+        self.assertEqual([d["id"] for d in trashed["trash"]], [doc_id])
+        self.assertEqual(trashed["trash"][0]["originalFolder"], "Writing")
+        self.assertNotIn(doc_id, [d["id"] for d in trashed["docs"]])
+        # Another doc took the name meanwhile: the restored one gets "(2)".
+        self.api("docs", {"title": "Renamed", "folder": "Writing"}, status=201)
+        restored = self.api("doc_restore", None, params=params)["doc"]
+        self.assertEqual((restored["id"], restored["folder"], restored["title"]), (doc_id, "Writing", "Renamed"))
+        self.assertNotIn("deletedAt", (docs_dir / "Writing" / "Renamed (2).md").read_text(encoding="utf-8"))
+
+        # Folder names cannot climb out of the docs folder.
+        for bad in ("..", "../outside", "a/" * 6, "con"):
+            self.api("doc_folders", {"path": bad}, status=400)
+        self.assertFalse((root / "outside").exists())
+
+        # Renaming a folder carries its docs; deleting one sends its docs to the Trash.
+        renamed = self.api("doc_folders", {"path": "Writing", "name": "Drafts"}, method="PATCH")
+        self.assertEqual(renamed["folder"], "Drafts")
+        self.assertEqual(self.app["get_doc"](doc_id)["folder"], "Drafts")
+        req = Request(None, method="DELETE")
+        req.query_params = {"path": "Drafts"}
+        gone = asyncio.run(self.app["api_doc_folders"](req))
+        self.assertEqual(gone.status_code, 200, gone.body)
+        self.assertNotIn("Drafts", json.loads(gone.body)["folders"])
+        self.assertIn(doc_id, [d["id"] for d in self.app["list_trashed_docs"]()])
+        self.api("doc_trash", None, method="DELETE")
+        self.assertEqual(self.app["list_trashed_docs"](), [])
+
+        # Files added by hand (no id) and files named by id (first Docs version) both work,
+        # and a copied file that repeats an id still gets an id of its own.
+        (docs_dir / "Ideas").mkdir()
+        (docs_dir / "Ideas" / "Есе.md").write_text("Plain text from another app\n", encoding="utf-8")
+        (docs_dir / "old-id.md").write_text("---\nid: old-id\ntitle: Old doc\n---\n\nBody\n", encoding="utf-8")
+        (docs_dir / "Old copy.md").write_text("---\nid: old-id\ntitle: Old copy\n---\n\nCopy\n", encoding="utf-8")
+        listed = {d["title"]: d["id"] for d in self.app["list_docs"]()}
+        self.assertEqual(len(set(listed.values())), len(listed))
+        self.assertEqual(listed["Old doc"], "old-id")
+        hand = listed["Plain text from another app"]
+        self.api("doc_detail", {"body": "Edited"}, method="PATCH", params={"doc_id": hand})
+        self.assertEqual((docs_dir / "Ideas" / "Есе.md").read_text(encoding="utf-8").count("Edited"), 1)
+        self.api("doc_detail", {"body": "Body 2"}, method="PATCH", params={"doc_id": "old-id"})
+        self.assertFalse((docs_dir / "old-id.md").exists())
+        self.assertTrue((docs_dir / "Old doc.md").is_file())
+        self.assertEqual(self.app["get_doc"]("old-id")["body"].strip(), "Body 2")
+
+        # Docs join search, the vault index and the Brain graph, with [[links]] to notes.
+        self.api("doc_detail", {"body": "See [[Project]]"}, method="PUT", params={"doc_id": twin["id"]})
+        self.assertEqual([d["id"] for d in self.app["search_all"]("see")["docs"]], [twin["id"]])
+        self.assertIn("## Docs", (root / "INDEX.md").read_text(encoding="utf-8"))
+        graph = self.app["build_graph"]()
+        self.assertIn({"source": f"doc:{twin['id']}", "target": "note:project", "kind": "wikilink"}, graph["edges"])
+
+    def test_docs_word_export_and_import(self):
+        made = self.api("docs", {"title": "Report: Q1", "body": (
+            "## Summary\n\nIt **grew** by *10%*, see [site](https://example.com) and [[Report]].\n\n"
+            "- one\n  - nested\n- two\n\n1. first\n2. second\n\n- [x] done\n- [ ] open\n\n"
+            "> Quoted.\n\n```\nx = 1\n```\n\n---\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n")}, status=201)["doc"]
+        req = Request(None, method="GET", params={"doc_id": made["id"]})
+        req.query_params = {"format": "docx"}
+        response = asyncio.run(self.app["api_doc_export"](req))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("filename*=UTF-8''Report%20Q1.docx", response.headers["content-disposition"])
+        data = response.body
+        self.assertTrue(zipfile.is_zipfile(io.BytesIO(data)))
+
+        class Upload:
+            filename = "Report.docx"
+
+            async def read(self, size=-1):
+                return data
+
+        class FormRequest(Request):
+            async def form(self):
+                return {"file": Upload()}
+
+        converted = asyncio.run(self.app["api_doc_convert"](FormRequest(None)))
+        self.assertEqual(converted.status_code, 200, converted.body)
+        result = json.loads(converted.body)
+        self.assertEqual(result["title"], "Report: Q1")
+        for piece in ("## Summary", "**grew**", "*10%*", "[site](https://example.com)", "- one\n  - nested\n- two",
+                      "1. first\n2. second", "- [x] done\n- [ ] open", "> Quoted.", "```\nx = 1\n```", "---", "| 1 | 2 |"):
+            self.assertIn(piece, result["body"])
+
+        class BadUpload(Upload):
+            async def read(self, size=-1):
+                return b"not a zip"
+
+        class BadRequest(Request):
+            async def form(self):
+                return {"file": BadUpload()}
+
+        self.assertEqual(asyncio.run(self.app["api_doc_convert"](BadRequest(None))).status_code, 400)
 
     def test_home_checks_migrate_without_replacing_newer_changes(self):
         day = "2026-03-01"

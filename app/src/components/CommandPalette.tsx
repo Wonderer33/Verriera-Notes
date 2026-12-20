@@ -3,6 +3,7 @@ import React from 'react';
 import {
   CalendarDays,
   Copy,
+  FilePen,
   FileText,
   Hash,
   Network,
@@ -11,7 +12,7 @@ import {
   Share2,
   Sparkles,
 } from 'lucide-react';
-import type { CanvasSummary, Channel, Memo, Note, UILanguage } from '../types';
+import type { CanvasSummary, Channel, DocSummary, Memo, Note, UILanguage } from '../types';
 import { api } from '../api';
 import { t } from '../lib/i18n';
 
@@ -22,10 +23,12 @@ interface CommandPaletteProps {
   memos: Memo[];
   notes: Note[];
   canvases: CanvasSummary[];
+  docs: DocSummary[];
   onClose: () => void;
   onOpenChannel: (id: string, memoId?: string) => void;
   onOpenNote: (id: string) => void;
   onOpenCanvas: (id: string) => void;
+  onOpenDoc: (id: string) => void;
   onTogglePen: () => void;
   onOpenCalendar: () => void;
   onCopyLlmBundle: () => void;
@@ -39,10 +42,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   memos,
   notes,
   canvases,
+  docs,
   onClose,
   onOpenChannel,
   onOpenNote,
   onOpenCanvas,
+  onOpenDoc,
   onTogglePen,
   onOpenCalendar,
   onCopyLlmBundle,
@@ -130,6 +135,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: () => onOpenNote(n.id),
       }));
 
+    const docItems = docs
+      .filter((d) => !low || d.title.toLowerCase().includes(low) || d.excerpt.toLowerCase().includes(low) || d.folder.toLowerCase().includes(low))
+      .slice(0, 5)
+      .map((d) => ({
+        key: `doc_${d.id}`,
+        label: d.title,
+        hint: d.folder ? `${t(lang, 'docs')} · ${d.folder}` : t(lang, 'docs'),
+        icon: 'doc',
+        run: () => onOpenDoc(d.id),
+      }));
+
     const cvItems = canvases
       .filter((c) => !low || c.title.toLowerCase().includes(low))
       .slice(0, 4)
@@ -149,8 +165,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       run: () => onOpenChannel(m.channel, m.id),
     }));
 
-    return [...chItems, ...noteItems, ...cvItems, ...mItems, ...actions];
-  }, [q, lang, channels, notes, canvases, memoHits, onTogglePen, onOpenCalendar, onCopyLlmBundle, onOpenChannel, onOpenNote, onOpenCanvas]);
+    return [...chItems, ...docItems, ...noteItems, ...cvItems, ...mItems, ...actions];
+  }, [q, lang, channels, notes, docs, canvases, memoHits, onTogglePen, onOpenCalendar, onCopyLlmBundle, onOpenChannel, onOpenNote, onOpenDoc, onOpenCanvas]);
 
   if (!open) return null;
 
@@ -223,6 +239,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               >
                 {it.icon === 'hash' && <Hash size={14} style={{ color: 'var(--accent)' }} />}
                 {it.icon === 'note' && <FileText size={14} style={{ color: 'var(--violet)' }} />}
+                {it.icon === 'doc' && <FilePen size={14} style={{ color: 'var(--emerald)' }} />}
                 {it.icon === 'canvas' && <Network size={14} style={{ color: 'var(--sky)' }} />}
                 {it.icon === 'share' && <Share2 size={14} style={{ color: 'var(--accent)' }} />}
                 {it.icon === 'pen' && <PenTool size={14} style={{ color: 'var(--emerald)' }} />}

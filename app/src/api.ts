@@ -7,6 +7,8 @@ import type {
   CanvasSummary,
   ChannelsDoc,
   DailyNote,
+  Doc,
+  DocsLibrary,
   GraphData,
   LinkPreview,
   Memo,
@@ -36,7 +38,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     url === '/api/auth/status' ? 5000
     : url === '/api/bootstrap' ? 10000
     : url === '/api/memos' ? 15000
-    : url === '/api/upload' || url === '/api/voice/memos' || url.endsWith('/transcribe') ? 180000
+    : url === '/api/upload' || url === '/api/doc-convert' || url === '/api/voice/memos' || url.endsWith('/transcribe') ? 180000
     : undefined;
   const res = await fetch(url, {
     credentials: 'same-origin',
@@ -176,6 +178,40 @@ export const api = {
         }),
   deleteNote: (id: string) =>
     req<{ ok: boolean; stats: StatsData }>(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listDocs: () => req<DocsLibrary>('/api/docs'),
+  getDoc: (id: string) => req<{ doc: Doc }>(`/api/docs/${encodeURIComponent(id)}`),
+  createDoc: (payload: { title?: string; folder?: string; body?: string }) =>
+    req<{ doc: Doc } & DocsLibrary>('/api/docs', { method: 'POST', body: JSON.stringify(payload) }),
+  /** Rejects with ApiError status 409 (data.doc = current version) when the doc changed elsewhere. */
+  saveDoc: (id: string, patch: { title?: string; body?: string; folder?: string; expectedUpdated?: string }) =>
+    req<{ doc: Doc }>(`/api/docs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  trashDoc: (id: string) => req<{ ok: boolean } & DocsLibrary>(`/api/docs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  restoreDoc: (id: string) =>
+    req<{ doc: Doc } & DocsLibrary>(`/api/docs/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  purgeDoc: (id: string) => req<{ ok: boolean } & DocsLibrary>(`/api/doc-trash/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  emptyDocTrash: () => req<{ ok: boolean; deleted: number } & DocsLibrary>('/api/doc-trash', { method: 'DELETE' }),
+  /** Turns a Word (.docx) file into a doc title and Markdown body; pictures become attachments. */
+  convertDocx: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return req<{ title: string; body: string }>('/api/doc-convert', { method: 'POST', body: fd });
+  },
+  exportDocx: async (id: string): Promise<Blob> => {
+    const res = await fetch(`/api/docs/${encodeURIComponent(id)}/export?format=docx`, { credentials: 'same-origin' });
+    if (!res.ok) {
+      let message = `Request failed (${res.status})`;
+      try { message = (await res.json()).error || message; } catch { /* not JSON */ }
+      throw new ApiError(message, res.status);
+    }
+    return res.blob();
+  },
+  createDocFolder: (path: string) =>
+    req<{ folder: string } & DocsLibrary>('/api/doc-folders', { method: 'POST', body: JSON.stringify({ path }) }),
+  renameDocFolder: (path: string, name: string) =>
+    req<{ folder: string } & DocsLibrary>('/api/doc-folders', { method: 'PATCH', body: JSON.stringify({ path, name }) }),
+  deleteDocFolder: (path: string) =>
+    req<{ folder: string } & DocsLibrary>('/api/doc-folders?path=' + encodeURIComponent(path), { method: 'DELETE' }),
 
   getDaily: (day: string) => req<DailyNote>(`/api/daily/${encodeURIComponent(day)}`),
   saveDaily: (day: string, payload: { focus: string; mood: string; body: string }) =>

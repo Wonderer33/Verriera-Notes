@@ -6,6 +6,7 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
+  FileText,
   FolderOpen,
   Home as HomeIcon,
   Inbox,
@@ -34,6 +35,8 @@ import type {
   Category,
   Channel,
   ChannelsDoc,
+  DocSummary,
+  DocsLibrary,
   Memo,
   Note,
   Settings,
@@ -95,6 +98,7 @@ import { CalendarView } from './components/CalendarView';
 import { HeatmapCalendar } from './components/HeatmapCalendar';
 import { ScreenPenOverlay } from './components/ScreenPenOverlay';
 import { CommandPalette } from './components/CommandPalette';
+import { DOCS_ALL, DocsSidebar, DocsView } from './components/DocsView';
 import { SettingsModal } from './components/SettingsModal';
 import { ChannelContextMenu } from './components/ChannelContextMenu';
 import { CategoryContextMenu } from './components/CategoryContextMenu';
@@ -192,6 +196,11 @@ export function App() {
 
   const [activeChannelId, setActiveChannelId] = React.useState<string>('inbox');
   const [activeNoteId, setActiveNoteId] = React.useState<string | null>(null);
+  // Docs: the library (summaries, folders, Trash), the folder or Trash shown, and the open doc.
+  const [docsLib, setDocsLib] = React.useState<DocsLibrary | null>(null);
+  const [docsLoading, setDocsLoading] = React.useState(false);
+  const [docsSelection, setDocsSelection] = React.useState<string>(DOCS_ALL);
+  const [activeDocId, setActiveDocId] = React.useState<string | null>(null);
   const [activeCanvasId, setActiveCanvasId] = React.useState<string | null>(null);
   const [filterByDate, setFilterByDate] = React.useState(() => {
     try { return localStorage.getItem('atrium.streamCalendar') === 'filter'; }
@@ -1384,6 +1393,51 @@ export function App() {
     setView('canvas');
   };
 
+  const loadDocs = React.useCallback(async (): Promise<DocsLibrary | null> => {
+    setDocsLoading(true);
+    try {
+      const lib = await api.listDocs();
+      setDocsLib(lib);
+      return lib;
+    } catch (err: any) {
+      if (err instanceof ApiError && err.needsPair) setNeedsPair(true);
+      else showToast(err?.message || t(lang, 'docsOffline'));
+      return null;
+    } finally {
+      setDocsLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang]);
+
+  // Refresh the doc list when Docs opens and when the window regains focus (edits from the phone).
+  React.useEffect(() => {
+    if (view !== 'docs' || !loaded || needsPair) return;
+    void loadDocs();
+    const onFocus = () => { if (!document.activeElement?.closest('.doc-editor')) void loadDocs(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [view, loaded, needsPair, loadDocs]);
+
+  // The command palette searches docs too, so fetch the list once when it opens.
+  React.useEffect(() => {
+    if (!paletteOpen || docsLib || needsPair) return;
+    api.listDocs().then(setDocsLib).catch(() => {});
+  }, [paletteOpen, docsLib, needsPair]);
+
+  const handleOpenDoc = (id: string) => {
+    setActiveDocId(id);
+    setView('docs');
+    setMobileMenuOpen(false);
+  };
+
+  const handleDocSaved = (doc: DocSummary) => {
+    setDocsLib((prev) => prev && {
+      ...prev,
+      docs: [doc, ...prev.docs.filter((d) => d.id !== doc.id)].sort((a, b) => (a.updated < b.updated ? 1 : -1)),
+      folders: doc.folder && !prev.folders.includes(doc.folder) ? [...prev.folders, doc.folder].sort() : prev.folders,
+    });
+  };
+
   const handleWikilink = async (target: string) => {
     const low = target.trim().toLowerCase();
     const cv = canvases.find((c) => c.id.toLowerCase() === low || c.title.toLowerCase() === low)
@@ -1403,6 +1457,12 @@ export function App() {
     if (nt) {
       setActiveNoteId(nt.id);
       setView('brain');
+      return;
+    }
+    const docs = (docsLib ?? (await loadDocs()))?.docs ?? [];
+    const dc = docs.find((d) => d.id.toLowerCase() === low || d.title.toLowerCase() === low);
+    if (dc) {
+      handleOpenDoc(dc.id);
       return;
     }
     // Create concept note on demand if it doesn't exist yet!
@@ -1547,6 +1607,8 @@ export function App() {
         ? activeChannel
           ? `#${activeChannel.name}`
           : t(lang, 'allRooms')
+        : view === 'docs'
+          ? t(lang, 'docs')
         : view === 'brain'
           ? t(lang, 'secondBrain')
           : view === 'canvas'
@@ -1558,6 +1620,8 @@ export function App() {
       ? t(lang, 'homeDesc')
       : view === 'stream'
         ? activeChannel?.description || t(lang, 'allRoomsDesc')
+        : view === 'docs'
+          ? t(lang, 'docsDesc')
         : view === 'brain'
           ? t(lang, 'secondBrainDesc')
           : view === 'canvas'
@@ -1738,11 +1802,18 @@ export function App() {
           <button
             type="button"
             className={`mode-btn ${view === 'home' ? 'active' : ''}`}
-            style={railCollapsed ? undefined : { gridColumn: 'span 2' }}
             title={t(lang, 'home')}
             onClick={() => { setView('home'); setMobileMenuOpen(false); }}
           >
             <HomeIcon size={14} /> {!railCollapsed && t(lang, 'home')}
+          </button>
+          <button
+            type="button"
+            className={`mode-btn ${view === 'docs' ? 'active' : ''}`}
+            title={t(lang, 'docs')}
+            onClick={() => { setView('docs'); setMobileMenuOpen(false); }}
+          >
+            <FileText size={14} /> {!railCollapsed && t(lang, 'docs')}
           </button>
           <button
             type="button"
@@ -1778,8 +1849,17 @@ export function App() {
           </button>
         </nav>
 
-        {/* Themed rooms sidebar */}
-        {!railCollapsed ? (
+        {/* Themed rooms sidebar (doc folders and Trash while Docs is open) */}
+        {!railCollapsed && view === 'docs' ? (
+          <DocsSidebar
+            lang={lang}
+            lib={docsLib}
+            selection={docsSelection}
+            onSelect={(sel) => { setDocsSelection(sel); setActiveDocId(null); setMobileMenuOpen(false); }}
+            onLibChange={setDocsLib}
+            onToast={showToast}
+          />
+        ) : !railCollapsed ? (
           <div
             className="channels-scroll"
             onContextMenu={(e) => {
@@ -2173,6 +2253,7 @@ export function App() {
             onNotesChanged={refreshNotes}
             onOpenChannel={handleOpenChannel}
             onOpenCanvas={handleOpenCanvas}
+            onOpenDoc={handleOpenDoc}
             onOpenDaily={(d) => {
               setCalendarDate(d);
               setView('calendar');
@@ -2182,6 +2263,21 @@ export function App() {
               setSelectedTag(tag);
               setView('stream');
             }}
+            onToast={showToast}
+          />
+        )}
+
+        {view === 'docs' && (
+          <DocsView
+            lang={lang}
+            lib={docsLib}
+            loading={docsLoading}
+            selection={docsSelection}
+            activeDocId={activeDocId}
+            onSelectDoc={setActiveDocId}
+            onLibChange={setDocsLib}
+            onDocSaved={handleDocSaved}
+            onWikilink={(target) => void handleWikilink(target)}
             onToast={showToast}
           />
         )}
@@ -2570,6 +2666,7 @@ export function App() {
         memos={memos}
         notes={notes}
         canvases={canvases}
+        docs={docsLib?.docs ?? []}
         onClose={() => setPaletteOpen(false)}
         onOpenChannel={(id, memoId) => {
           handleOpenChannel(id);
@@ -2581,6 +2678,7 @@ export function App() {
           setView('brain');
         }}
         onOpenCanvas={handleOpenCanvas}
+        onOpenDoc={handleOpenDoc}
         onTogglePen={() => setPenActive((p) => !p)}
         onOpenCalendar={() => setView('calendar')}
         onCopyLlmBundle={handleCopyLlmBundle}

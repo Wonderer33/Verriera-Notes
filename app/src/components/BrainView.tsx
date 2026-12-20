@@ -36,6 +36,7 @@ interface BrainViewProps {
   onNotesChanged: () => Promise<void>;
   onOpenChannel: (slug: string) => void;
   onOpenCanvas: (slug: string) => void;
+  onOpenDoc: (id: string) => void;
   onOpenDaily: (date: string) => void;
   onWikilink: (target: string) => void;
   onTag: (tag: string) => void;
@@ -52,6 +53,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
   onNotesChanged,
   onOpenChannel,
   onOpenCanvas,
+  onOpenDoc,
   onOpenDaily,
   onWikilink,
   onTag,
@@ -181,7 +183,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
       const old = prevMap.get(n.id);
       if (old) return { ...n, x: old.x, y: old.y, vx: old.vx, vy: old.vy };
       const angle = (i / Math.max(1, filteredGraph.nodes.length)) * Math.PI * 2;
-      const radius = n.type === 'hub' ? 0 : n.type === 'channel' ? 130 : n.type === 'note' || n.type === 'canvas' ? 210 : 280;
+      const radius = n.type === 'hub' ? 0 : n.type === 'channel' ? 130 : n.type === 'note' || n.type === 'doc' || n.type === 'canvas' ? 210 : 280;
       return {
         ...n,
         x: Math.cos(angle) * radius + (Math.random() - 0.5) * 35,
@@ -307,7 +309,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
         // Draw nodes
         for (const n of nodes) {
           const radius =
-            n.type === 'hub' ? 13 : n.type === 'channel' ? 8.5 : n.type === 'note' || n.type === 'canvas' ? 7.5 : n.type === 'daily' ? 6.5 : 4.6;
+            n.type === 'hub' ? 13 : n.type === 'channel' ? 8.5 : n.type === 'note' || n.type === 'doc' || n.type === 'canvas' ? 7.5 : n.type === 'daily' ? 6.5 : 4.6;
           const matchQ = !q || n.label.toLowerCase().includes(q);
           const dim = (activeId && !neighbors.has(n.id)) || (q && !matchQ);
 
@@ -398,6 +400,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
       if (clicked.type === 'note' && clicked.refId) onSelectNote(clicked.refId);
       else if (clicked.type === 'channel' && clicked.refId) onOpenChannel(clicked.refId);
       else if (clicked.type === 'canvas' && clicked.refId) onOpenCanvas(clicked.refId);
+      else if (clicked.type === 'doc' && clicked.refId) onOpenDoc(clicked.refId);
       else if (clicked.type === 'daily' && clicked.refId) onOpenDaily(clicked.refId);
       else if (clicked.type === 'tag' && clicked.refId) onTag(clicked.refId);
       else if (clicked.type === 'concept' && clicked.refId) onWikilink(clicked.refId);

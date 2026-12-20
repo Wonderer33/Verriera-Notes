@@ -21,6 +21,15 @@ DAILY_DIR = VAULT_DIR / "daily"
 
 CANVASES_DIR = VAULT_DIR / "canvases"
 
+# Long-form documents; sub-folders are the user's doc folders.
+DOCS_DIR = VAULT_DIR / "docs"
+
+# Deleted docs wait here until restored or deleted for good.
+DOCS_TRASH_DIR = VAULT_DIR / "trash" / "docs"
+
+# Doc folders can be nested this deep (for example Writing/Essays/Drafts).
+MAX_DOC_FOLDER_DEPTH = 4
+
 CHANNELS_DIR = VAULT_DIR / "channels"
 
 ATTACHMENTS_DIR = VAULT_DIR / "attachments"

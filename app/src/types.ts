@@ -208,7 +208,7 @@ export interface CanvasDoc {
 export interface GraphNode {
   id: string;
   label: string;
-  type: 'hub' | 'channel' | 'note' | 'canvas' | 'memo' | 'daily' | 'tag' | 'concept';
+  type: 'hub' | 'channel' | 'note' | 'doc' | 'canvas' | 'memo' | 'daily' | 'tag' | 'concept';
   group: string;
   color: string;
   degree: number;
@@ -372,7 +372,35 @@ export interface Settings {
   screenPenShortcut: string;
 }
 
-export type ActiveView = 'home' | 'stream' | 'brain' | 'canvas' | 'calendar';
+export type ActiveView = 'home' | 'docs' | 'stream' | 'brain' | 'canvas' | 'calendar';
+
+/** A long-form document; `body` is present only when one doc is loaded for editing. */
+export interface DocSummary {
+  id: string;
+  title: string;
+  /** Folder path such as "Writing/Essays"; "" is the top level. */
+  folder: string;
+  created: string;
+  updated: string;
+  tags: string[];
+  links: string[];
+  words: number;
+  excerpt: string;
+  path: string;
+  /** Only for docs in the Trash. */
+  deletedAt?: string;
+  originalFolder?: string;
+}
+
+export interface Doc extends DocSummary {
+  body: string;
+}
+
+export interface DocsLibrary {
+  docs: DocSummary[];
+  folders: string[];
+  trash: DocSummary[];
+}
 
 export interface BootstrapData {
   revision?: string;
