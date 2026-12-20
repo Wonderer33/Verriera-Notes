@@ -166,13 +166,10 @@ async function test() {
   assert.deepEqual(appearance.readAppearance(), {
     ...appearance.defaults, theme: 'Nord', paper: 'Letter', landscape: true, zoom: 175, margin: 5,
   });
+  // The logo and name options were removed; older saved values are ignored.
   storage.set('verriera.appearance.v1', JSON.stringify({
     sidebarName: 'My library', showSidebarLogo: false, showSidebarName: false,
   }));
-  assert.deepEqual(appearance.readAppearance(), {
-    ...appearance.defaults, sidebarName: 'My library', showSidebarLogo: false, showSidebarName: false,
-  });
-  storage.set('verriera.appearance.v1', JSON.stringify({ sidebarName: 42, showSidebarLogo: 'false' }));
   assert.deepEqual(appearance.readAppearance(), appearance.defaults);
   storage.set('verriera.appearance.v1', 'broken');
   assert.deepEqual(appearance.readAppearance(), appearance.defaults);

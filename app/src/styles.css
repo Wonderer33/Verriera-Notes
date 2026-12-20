@@ -203,23 +203,23 @@ body.col-resizing * {
   gap: 8px;
 }
 
-.brand-mark svg, .hm-logo { flex-shrink: 0; }
-
-.brand-mark span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.brand-mark {
-  min-width: 0;
+.rail-tools {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-weight: 650;
-  font-size: 14.5px;
-  letter-spacing: -0.02em;
-  color: var(--text-primary);
+  gap: 4px;
+}
+
+/* Collapsed: the expand button sits on top, Screen Pen and Settings below it. */
+.app-shell.rail-collapsed .brand-row {
+  flex-direction: column-reverse;
+}
+
+.app-shell.rail-collapsed .rail-tools {
+  flex-direction: column;
+}
+
+.app-shell.rail-collapsed .brand-row {
+  padding: 12px 0 8px;
 }
 
 .brand-orb {
@@ -643,14 +643,6 @@ body.col-resizing * {
   height: 1px;
   background: rgba(255, 255, 255, 0.08);
   margin: 4px 6px;
-}
-
-.rail-footer {
-  padding: 9px 10px 11px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 
 .rail-pill-btn {
@@ -1962,16 +1954,54 @@ select.lang-chip:focus {
   font-size: 12px;
 }
 
-.stream-calendar-setting {
-  display: grid;
-  gap: 7px;
-  font-size: 13px;
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.stream-calendar-setting span {
-  font-size: 12px;
+.settings-row + .settings-row {
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.settings-row-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.settings-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+
+.settings-row-help {
+  font-size: 11.5px;
+  line-height: 1.45;
   color: var(--text-secondary);
-  line-height: 1.5;
+}
+
+.settings-row > .field-select {
+  width: 205px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .settings-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .settings-row > .field-select {
+    width: 100%;
+  }
 }
 
 .heat-cell:hover {
@@ -2543,7 +2573,7 @@ select.lang-chip:focus {
   min-height: 0;
   overflow-y: auto;
   background: var(--theme-app, #0c0e13);
-  padding: 30px 32px 44px;
+  padding: 20px 32px 44px;
 }
 
 .hm-inner {
@@ -2559,13 +2589,6 @@ select.lang-chip:focus {
   flex-direction: column;
   align-items: center;
   gap: 14px;
-  padding-top: 6px;
-}
-
-.hm-title {
-  display: flex;
-  align-items: center;
-  gap: 12px;
 }
 
 .hm-orb {
@@ -2573,14 +2596,6 @@ select.lang-chip:focus {
   height: 34px;
   font-size: 17px;
   border-radius: 10px;
-}
-
-.hm-title h1 {
-  margin: 0;
-  font-size: 34px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  color: var(--theme-primary, #f3f4f8);
 }
 
 .hm-search-row {
@@ -2658,36 +2673,6 @@ select.lang-chip:focus {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: var(--border-accent);
-}
-
-.hm-nav-strip {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  background: var(--theme-rail, rgba(17, 21, 29, 0.72));
-}
-
-.hm-jump-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 7px;
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  transition: background 0.12s, color 0.12s;
-}
-
-.hm-jump-link:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-primary);
 }
 
 .hm-popover-card {
@@ -3721,10 +3706,6 @@ select.lang-chip:focus {
 
   .hm-inner {
     gap: 18px;
-  }
-
-  .hm-title h1 {
-    font-size: 26px;
   }
 
   .hm-stats {

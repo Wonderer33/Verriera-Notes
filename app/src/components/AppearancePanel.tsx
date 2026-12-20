@@ -30,20 +30,6 @@ export function AppearancePanel({ value: a, update, sessionOnly, lang, open, onT
             );
           })}
         </div>
-        <div className="ap-row">
-          <strong>{t(lang, 'sidebarHeading')}</strong>
-          <label className="ap-check">
-            <input type="checkbox" checked={a.showSidebarLogo} onChange={e => update({ showSidebarLogo: e.target.checked })}/>
-            {t(lang, 'showSidebarLogo')}
-          </label>
-          <label className="ap-check">
-            <input type="checkbox" checked={a.showSidebarName} onChange={e => update({ showSidebarName: e.target.checked })}/>
-            {t(lang, 'showSidebarName')}
-          </label>
-        </div>
-        {a.showSidebarName && <input className="field-input" type="text" maxLength={64}
-          aria-label={t(lang, 'sidebarName')} placeholder="Verriera Notes" value={a.sidebarName}
-          onChange={e => update({ sidebarName: e.target.value })}/>}
         <div className="ap-pair">
           <label>{t(lang, 'font')}
             <select className="field-select" value={a.font} onChange={e => update({ font: e.target.value as Appearance['font'] })}>{options(fonts)}</select>

@@ -2,7 +2,7 @@ import React from 'react';
 import { AppearancePanel } from './AppearancePanel';
 import type { useAppearance } from '../lib/appearance';
 import QRCode from 'qrcode';
-import { ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, Globe, Mic, RefreshCw, Smartphone, Volume2, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, Globe, Mic, RefreshCw, Settings2, Smartphone, Volume2, X } from 'lucide-react';
 import { activeViews, startupView, type ActiveView, type PhoneInfo, type Settings, type UILanguage, type WhisperStatus } from '../types';
 import { api, type StorageInfo } from '../api';
 import { requestPersistence } from '../lib/sync';
@@ -85,9 +85,10 @@ interface SettingsModalProps {
   onToast: (msg: string) => void;
 }
 
-type SectionKey = 'appearance' | 'voice' | 'cloud' | 'tts' | 'phone' | 'vault';
+type SectionKey = 'general' | 'appearance' | 'voice' | 'cloud' | 'tts' | 'phone' | 'vault';
 
 const DEFAULT_SECTIONS: Record<SectionKey, boolean> = {
+  general: true,
   appearance: false,
   voice: true,
   cloud: false,
@@ -271,65 +272,74 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="modal-body settings-body">
-          {/* Interface Language & Startup Screen */}
-          <div style={{ padding: 12, borderRadius: 10, background: 'rgb(var(--accent-rgb) / 0.06)', border: '1px solid rgb(var(--accent-rgb) / 0.24)', display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
-                  <Globe size={14} style={{ color: 'var(--accent)' }} /> {t(lang, 'uiLanguage')}
-                </span>
-                <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  {t(lang, 'uiLanguageDesc')}
-                </span>
+          {/* General: language, startup screen and Stream preferences (collapsible) */}
+          <div className="settings-section">
+            <button type="button" className="settings-sec-head" aria-expanded={openSec.general} onClick={() => toggleSec('general')}>
+              {openSec.general ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <Settings2 size={14} style={{ color: 'var(--accent)' }} />
+              <span className="settings-sec-title">{t(lang, 'generalSettings')}</span>
+              <span className="memo-badge">{UI_LANGUAGES.find((opt) => opt.code === lang)?.nativeName || lang}</span>
+            </button>
+            {openSec.general && (
+              <div className="settings-sec-body">
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <span className="settings-row-label"><Globe size={13} /> {t(lang, 'uiLanguage')}</span>
+                    <span className="settings-row-help">{t(lang, 'uiLanguageDesc')}</span>
+                  </div>
+                  <select
+                    className="field-select"
+                    aria-label={t(lang, 'uiLanguage')}
+                    value={lang}
+                    onChange={(e) => onSave({ uiLanguage: e.target.value as UILanguage })}
+                  >
+                    {UI_LANGUAGES.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.nativeName} ({opt.englishName})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <span className="settings-row-label">{t(lang, 'startupScreen')}</span>
+                  </div>
+                  <select
+                    className="field-select"
+                    aria-label={t(lang, 'startupScreen')}
+                    value={startupView(settings)}
+                    onChange={(e) => onSave({ startupScreen: e.target.value as ActiveView })}
+                  >
+                    {activeViews.map(view => <option key={view} value={view}>
+                      {t(lang, view === 'home' ? 'startupHome' : view === 'stream' ? 'startupStream' : view)}
+                    </option>)}
+                  </select>
+                </div>
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <label className="settings-row-label" htmlFor="stream-calendar-mode">{t(lang, 'streamCalendar')} · {t(lang, 'deviceOnly')}</label>
+                    <span className="settings-row-help" id="stream-calendar-help">{t(lang, filterByDate ? 'filterHelp' : 'jumpHelp')}</span>
+                  </div>
+                  <select id="stream-calendar-mode" className="field-select"
+                    aria-describedby="stream-calendar-help" value={filterByDate ? 'filter' : 'jump'}
+                    onChange={e => onDateModeChange(e.target.value === 'filter')}>
+                    <option value="jump">{t(lang, 'jumpDay')}</option>
+                    <option value="filter">{t(lang, 'filterDay')}</option>
+                  </select>
+                </div>
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <label className="ap-check">
+                      <input type="checkbox" checked={confirmStreamDelete} aria-describedby="stream-delete-help"
+                        onChange={e => onConfirmStreamDeleteChange(e.target.checked)} />
+                      {t(lang, 'confirmStreamDelete')}
+                    </label>
+                    <span className="settings-row-help" id="stream-delete-help">{t(lang, 'deviceOnly')} · {t(lang, 'streamDeleteHelp')}</span>
+                  </div>
+                </div>
               </div>
-              <select
-                className="field-select"
-                style={{ width: 205, flexShrink: 0 }}
-                value={lang}
-                onChange={(e) => onSave({ uiLanguage: e.target.value as UILanguage })}
-              >
-                {UI_LANGUAGES.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.nativeName} ({opt.englishName})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.07)' }}>
-              <span style={{ fontWeight: 550, fontSize: 12.5 }}>{t(lang, 'startupScreen')}</span>
-              <select
-                className="field-select"
-                style={{ width: 205, flexShrink: 0 }}
-                aria-label={t(lang, 'startupScreen')}
-                value={startupView(settings)}
-                onChange={(e) => onSave({ startupScreen: e.target.value as ActiveView })}
-              >
-                {activeViews.map(view => <option key={view} value={view}>
-                  {t(lang, view === 'home' ? 'startupHome' : view === 'stream' ? 'startupStream' : view)}
-                </option>)}
-              </select>
-            </div>
+            )}
           </div>
-
-          <section className="stream-calendar-setting">
-            <label htmlFor="stream-calendar-mode">{t(lang, 'streamCalendar')} · {t(lang, 'deviceOnly')}</label>
-            <select id="stream-calendar-mode" className="field-select"
-              aria-describedby="stream-calendar-help" value={filterByDate ? 'filter' : 'jump'}
-              onChange={e => onDateModeChange(e.target.value === 'filter')}>
-              <option value="jump">{t(lang, 'jumpDay')}</option>
-              <option value="filter">{t(lang, 'filterDay')}</option>
-            </select>
-            <span id="stream-calendar-help">{t(lang, filterByDate ? 'filterHelp' : 'jumpHelp')}</span>
-          </section>
-
-          <section className="stream-calendar-setting">
-            <label className="ap-check">
-              <input type="checkbox" checked={confirmStreamDelete} aria-describedby="stream-delete-help"
-                onChange={e => onConfirmStreamDeleteChange(e.target.checked)} />
-              {t(lang, 'confirmStreamDelete')}
-            </label>
-            <span id="stream-delete-help">{t(lang, 'deviceOnly')} · {t(lang, 'streamDeleteHelp')}</span>
-          </section>
 
           <AppearancePanel {...appearance} lang={lang} open={openSec.appearance}
             onToggle={() => toggleSec('appearance')} />

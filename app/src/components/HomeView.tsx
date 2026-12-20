@@ -6,12 +6,11 @@ import {
   CalendarDays,
   CheckSquare,
   ExternalLink,
+  FileText,
   GripVertical,
-  Layers,
   Link2,
   MessageSquareText,
   Network,
-  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -23,7 +22,6 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  CanvasSummary,
   Channel,
   CustomHomeWidget,
   CustomWidgetKind,
@@ -39,7 +37,6 @@ import type {
 import { api, saveCalendarItems, type HomeChecks } from '../api';
 import { readItems, scheduleRows, timeLabel } from '../lib/calendar';
 import { HeatmapCalendar } from './HeatmapCalendar';
-import { VerrieraLogo } from './VerrieraLogo';
 import { buildTimestampUrl } from './RichLinkCard';
 import { localeOf, t, type MessageKey } from '../lib/i18n';
 import { toIsoDate, toggleTaskLine } from '../lib/tts';
@@ -109,10 +106,10 @@ interface HomeViewProps {
   channels: Channel[];
   memos: Memo[];
   notes: Note[];
-  canvases: CanvasSummary[];
   stats: StatsData;
   onUpdateSettings: (patch: Partial<Settings>) => void;
   onOpenPalette: () => void;
+  onOpenDocs: () => void;
   onOpenStream: (channelId?: string) => void;
   onOpenBrain: (noteId?: string) => void;
   onOpenCanvas: (canvasId?: string) => void;
@@ -237,10 +234,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   settings,
   channels,
   memos,
-  canvases,
   stats,
   onUpdateSettings,
   onOpenPalette,
+  onOpenDocs,
   onOpenStream,
   onOpenBrain,
   onOpenCanvas,
@@ -283,7 +280,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       ...customWidgets.map((w) => w.id).filter((id) => !rawWidgets.includes(id)),
     ]));
     return {
-      // Keep an empty title as typed so the field can be cleared; the heading falls back to the app name.
+      // Kept for older saved layouts; Home no longer shows a title.
       title: typeof raw.title === 'string' ? raw.title : 'Verriera Notes',
       widgets: ordered,
       hidden,
@@ -534,9 +531,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     day: 'numeric',
   });
   const streak = computeStreak(stats.heatmap);
-
-  const pinnedRooms = channels.filter((c) => c.pinned && !c.archived).slice(0, 4);
-  const shortcutRooms = pinnedRooms.length ? pinnedRooms : channels.filter((c) => !c.archived).slice(0, 4);
 
   const wrapCard = (id: string, label: string, extraClass: string, content: React.ReactNode, customBox?: CustomHomeWidget) => {
     const idx = visibleWidgets.indexOf(id);
@@ -1052,29 +1046,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {checksFailed && <div role="alert" className="queue-warning">{t(lang, 'checkError')}</div>}
         {/* Clean Minimal Hero */}
         <header className="hm-hero">
-          <div className="hm-title">
-            <VerrieraLogo size={36} className="hm-logo" />
-            <h1>{cfg.title || 'Verriera Notes'}</h1>
-          </div>
-
-          <div className="hm-search-row">
-            <button type="button" className="hm-search" onClick={onOpenPalette}>
-              <Search size={14} />
-              <span>{t(lang, 'searchJump')}</span>
-              <span className="kbd">Ctrl+K</span>
-            </button>
-            <button
-              type="button"
-              className="hm-new-btn"
-              onClick={() => setQuickOpen((v) => !v)}
-            >
-              <Plus size={14} /> {t(lang, 'quickEntry')}
-            </button>
-          </div>
-
           <div className="hm-icons">
             <button type="button" title={t(lang, 'stream')} onClick={() => onOpenStream('all')}>
               <MessageSquareText size={15} />
+            </button>
+            <button type="button" title={t(lang, 'docs')} onClick={onOpenDocs}>
+              <FileText size={15} />
             </button>
             <button type="button" title={t(lang, 'brain')} onClick={() => onOpenBrain()}>
               <Brain size={15} />
@@ -1109,24 +1086,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
 
-          {/* Slim Quiet Quick-Jump Strip */}
-          {(shortcutRooms.length > 0 || canvases.length > 0) && (
-            <div className="hm-nav-strip">
-              {shortcutRooms.map((ch) => (
-                <button key={ch.id} type="button" className="hm-jump-link" onClick={() => onOpenStream(ch.id)}>
-                  {ch.pinned && <Pin size={10} style={{ color: 'var(--accent)' }} />}
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: ch.color }} />
-                  #{ch.name}
-                </button>
-              ))}
-              {canvases.slice(0, 2).map((cv) => (
-                <button key={cv.id} type="button" className="hm-jump-link" onClick={() => onOpenCanvas(cv.id)}>
-                  <Layers size={11} style={{ color: 'var(--sky)' }} />
-                  {cv.title}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="hm-search-row">
+            <button type="button" className="hm-search" onClick={onOpenPalette}>
+              <Search size={14} />
+              <span>{t(lang, 'searchJump')}</span>
+              <span className="kbd">Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              className="hm-new-btn"
+              onClick={() => setQuickOpen((v) => !v)}
+            >
+              <Plus size={14} /> {t(lang, 'quickEntry')}
+            </button>
+          </div>
 
           {/* Optional Inline Quick Entry */}
           {quickOpen && (
@@ -1174,16 +1147,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {customizing && (
             <div className="hm-popover-card">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)' }}>
-                  <span>{t(lang, 'homeTitleLabel')}</span>
-                  <input
-                    className="field-input"
-                    style={{ width: 170, height: 28, fontSize: 12.5 }}
-                    value={cfg.title}
-                    placeholder="Verriera Notes"
-                    onChange={(e) => patchCfg({ title: e.target.value })}
-                  />
-                </label>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <span style={{ fontSize: 11.5, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     <GripVertical size={12} /> {t(lang, 'dragToReorder')}

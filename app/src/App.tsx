@@ -112,7 +112,6 @@ import { SharePackModal, downloadSharePack, triggerDownload } from './components
 import { DEFAULT_HOME_CONFIG, HomeView } from './components/HomeView';
 import { PairScreen } from './components/PairScreen';
 import { AppDialogHost, DialogHeading, appConfirm, appPrompt } from './components/AppDialog';
-import { VerrieraLogo } from './components/VerrieraLogo';
 
 const CHANNEL_COLORS = ['#e5a94c', '#f59e0b', '#34c98b', '#10b981', '#2dd4bf', '#38bdf8', '#60a5fa', '#818cf8', '#a78bfa', '#c084fc', '#f26878'];
 
@@ -287,8 +286,6 @@ export function App() {
   }, [refreshMenu]);
 
   const appearance = useAppearance();
-  const { showSidebarLogo, showSidebarName, sidebarName } = appearance.value;
-  const sidebarTitle = sidebarName.trim() || 'Verriera Notes';
   const [ctxMenu, setCtxMenu] = React.useState<{ topBar?: boolean; channelId: string | null; x: number; y: number } | null>(null);
   const [catCtxMenu, setCatCtxMenu] = React.useState<{ categoryId: string | null; x: number; y: number } | null>(null);
   const [renameCh, setRenameCh] = React.useState<{ id: string; name: string; description: string; color: string } | null>(null);
@@ -1665,7 +1662,7 @@ export function App() {
 
   const topbarTitle =
     view === 'home'
-      ? settings.homeConfig?.title || 'Verriera Notes'
+      ? t(lang, 'home')
       : view === 'stream'
         ? activeChannel
           ? `#${activeChannel.name}`
@@ -1790,7 +1787,7 @@ export function App() {
         if (!supportsRefreshMenu || e.defaultPrevented || !(e.target instanceof Element)) return;
         // Leave room menus, message content, links and editing controls alone.
         const background = view === 'home'
-          ? '.hm-wrap, .hm-inner, .hm-hero, .hm-grid, .hm-card, .hm-search-row, .hm-icons, .hm-nav-strip'
+          ? '.hm-wrap, .hm-inner, .hm-hero, .hm-grid, .hm-card, .hm-search-row, .hm-icons'
           : '.stream-scroll, .stream-inner, .stream-wrap, .composer-dock, .stream-inner > .empty-state';
         if (!e.target.matches(background) && !e.target.matches('.split-handle')) return;
         e.preventDefault();
@@ -1833,12 +1830,27 @@ export function App() {
         style={railCollapsed ? undefined : { width: railResize.size }}
       >
         <div className="brand-row">
-          {!railCollapsed && (
-            <div className="brand-mark">
-              {showSidebarLogo && <VerrieraLogo size={25} />}
-              {showSidebarName && <span title={sidebarTitle}>{sidebarTitle}</span>}
-            </div>
-          )}
+          <div className="rail-tools">
+            <button
+              type="button"
+              className={`icon-btn ${penActive ? 'active' : ''}`}
+              title={`${t(lang, 'drawOverScreen')} (Alt+P)`}
+              aria-label={t(lang, 'screenPen')}
+              aria-pressed={penActive}
+              onClick={() => setPenActive((p) => !p)}
+            >
+              <PenTool size={15} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              title={`${t(lang, 'settingsTitle')} (${voiceEngineBadge(resolveVoiceEngine(settings, whisper), whisper, lang)})`}
+              aria-label={t(lang, 'settings')}
+              onClick={() => setSettingsOpen(true)}
+            >
+              <SettingsIcon size={15} />
+            </button>
+          </div>
           <button
             type="button"
             className="icon-btn desktop-only-btn"
@@ -2060,39 +2072,7 @@ export function App() {
               <span>{t(lang, 'newCategory')}</span>
             </button>
           </div>
-        ) : (
-          <div style={{ flex: 1 }} />
-        )}
-
-        {/* Footer quick controls */}
-        <div className="rail-footer">
-          <button
-            type="button"
-            className={`rail-pill-btn ${penActive ? 'active' : ''}`}
-            title={t(lang, 'drawOverScreen')}
-            onClick={() => setPenActive((p) => !p)}
-            style={railCollapsed ? { justifyContent: 'center', padding: 0 } : undefined}
-          >
-            <PenTool size={14} />
-            {!railCollapsed && (
-              <>
-                <span>{t(lang, 'screenPen')}</span>
-                <span className="kbd" style={{ marginLeft: 'auto' }}>Alt+P</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className="rail-pill-btn"
-            title={`${t(lang, 'settingsTitle')} (${voiceEngineBadge(resolveVoiceEngine(settings, whisper), whisper, lang)})`}
-            onClick={() => setSettingsOpen(true)}
-            style={railCollapsed ? { justifyContent: 'center', padding: 0 } : undefined}
-          >
-            <SettingsIcon size={14} />
-            {!railCollapsed && <span>{t(lang, 'settings')}</span>}
-          </button>
-        </div>
+        ) : null}
       </aside>
 
       {/* Draggable Split Handle: Left Rail <-> Main Stage */}
@@ -2123,7 +2103,7 @@ export function App() {
             >
               <Menu size={17} />
             </button>
-            <span className="mobile-home-title">{settings.homeConfig?.title || 'Verriera Notes'}</span>
+            <span className="mobile-home-title" />
             <button
               type="button"
               className={`pill-tab sync-btn ${pendingSyncCount ? 'pending' : ''}`}
@@ -2236,10 +2216,10 @@ export function App() {
             channels={channelsDoc.channels}
             memos={memos}
             notes={notes}
-            canvases={canvases}
             stats={homeStats}
             onUpdateSettings={handleUpdateSettings}
             onOpenPalette={() => setPaletteOpen(true)}
+            onOpenDocs={() => setView('docs')}
             onOpenStream={(chId) => handleOpenChannel(chId || activeChannelId || 'all')}
             onOpenBrain={(noteId) => {
               if (noteId) setActiveNoteId(noteId);
