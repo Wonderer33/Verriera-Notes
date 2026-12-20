@@ -2857,6 +2857,23 @@ select.lang-chip:focus {
   color: var(--text-muted);
 }
 
+/* Daily routine remove button: appears on hover, while customizing, and always on touch screens. */
+.hm-row-remove.memo-act-btn {
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.hm-row:hover .hm-row-remove,
+.hm-row-remove:focus-visible,
+.hm-row-remove.shown { opacity: 1; }
+.hm-row-remove:hover:not(:disabled) { color: var(--rose); }
+@media (hover: none) {
+  .hm-row-remove.memo-act-btn { opacity: 1; }
+}
+
 .hm-task-txt {
   flex: 1;
   min-width: 0;
@@ -4083,6 +4100,21 @@ select.lang-chip:focus {
   gap: 8px;
   padding: 14px 14px 8px;
 }
+.docs-collapse-btn { flex-shrink: 0; margin-right: -4px; }
+.docs-view.list-collapsed .docs-list,
+.docs-view.list-collapsed .docs-split-handle { display: none; }
+/* Slim strip left when the doc list is hidden, so the page can be the focus. */
+.docs-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 42px;
+  flex-shrink: 0;
+  padding-top: 12px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-rail);
+}
 .docs-list-head h2 {
   flex: 1;
   min-width: 0;
@@ -4412,7 +4444,8 @@ select.lang-chip:focus {
 }
 @media (max-width: 780px) {
   .docs-list { width: auto; flex: 1; }
-  .docs-split-handle { display: none; }
+  .docs-split-handle, .docs-strip, .docs-collapse-btn { display: none; }
+  .docs-view.list-collapsed:not(.has-doc) .docs-list { display: flex; }
   .docs-view.has-doc .docs-list { display: none; }
   .docs-view:not(.has-doc) .docs-editor-pane { display: none; }
   .docs-list { border-right: 0; }

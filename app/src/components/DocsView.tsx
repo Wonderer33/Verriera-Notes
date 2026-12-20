@@ -10,6 +10,8 @@ import {
   FolderPlus,
   Files,
   Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   RotateCcw,
   Search,
@@ -31,6 +33,7 @@ export const DOCS_TRASH = '\u0000trash';
 
 const LIST_MIN_WIDTH = 220;
 const LIST_MAX_WIDTH = 640;
+const LIST_COLLAPSED_KEY = 'atrium.docsListCollapsed';
 
 const folderLabel = (folder: string) => folder.split('/').pop() || folder;
 
@@ -217,6 +220,17 @@ export const DocsView: React.FC<ViewProps> = ({
   });
   const listWidth = viewWidth ? Math.min(listResize.size, maxListWidth) : listResize.size;
 
+  // Hide the doc list so the page gets the whole width (desktop only; phones already show one at a time).
+  const [listCollapsed, setListCollapsed] = React.useState(() => {
+    try { return localStorage.getItem(LIST_COLLAPSED_KEY) === '1'; } catch { return false; }
+  });
+  const toggleList = () => {
+    setListCollapsed((was) => {
+      try { localStorage.setItem(LIST_COLLAPSED_KEY, was ? '0' : '1'); } catch {}
+      return !was;
+    });
+  };
+
   React.useEffect(() => {
     let live = true;
     setDocError(null);
@@ -335,9 +349,21 @@ export const DocsView: React.FC<ViewProps> = ({
   return (
     <div
       ref={viewRef}
-      className={`docs-view ${showEditor ? 'has-doc' : ''}`}
+      className={`docs-view ${showEditor ? 'has-doc' : ''} ${listCollapsed ? 'list-collapsed' : ''}`}
       style={{ '--docs-list-w': `${listWidth}px` } as React.CSSProperties}
     >
+      {listCollapsed && (
+        <div className="docs-strip">
+          <button type="button" className="icon-btn" title={t(lang, 'showDocList')} aria-label={t(lang, 'showDocList')} onClick={toggleList}>
+            <PanelLeftOpen size={15} />
+          </button>
+          {!inTrash && (
+            <button type="button" className="icon-btn" title={t(lang, 'newDoc')} aria-label={t(lang, 'newDoc')} onClick={() => void createDoc()}>
+              <FilePlus2 size={15} />
+            </button>
+          )}
+        </div>
+      )}
       <section
         className={`docs-list ${dragOver ? 'drag-over' : ''}`}
         aria-label={heading}
@@ -375,6 +401,15 @@ export const DocsView: React.FC<ViewProps> = ({
               </button>
             </>
           )}
+          <button
+            type="button"
+            className="icon-btn docs-collapse-btn"
+            title={t(lang, 'hideDocList')}
+            aria-label={t(lang, 'hideDocList')}
+            onClick={toggleList}
+          >
+            <PanelLeftClose size={15} />
+          </button>
           <input
             ref={uploadRef}
             type="file"

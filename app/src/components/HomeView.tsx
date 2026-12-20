@@ -449,6 +449,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
     finally { if (id === checksRequest.current) setChecksBusy(false); }
   };
 
+  // Today's routine ticks are saved by position, so when an item is removed
+  // the ticks below it move up one place to stay with their items.
+  const removeRoutineItem = async (idx: number) => {
+    const count = cfg.routine.length;
+    const shifted: Record<string, boolean> = {};
+    for (let i = idx; i < count; i++) {
+      const next = i + 1 < count ? !!routineDone[i + 1] : false;
+      if (!!routineDone[i] !== next) shifted[String(i)] = next;
+    }
+    patchCfg({ routine: cfg.routine.filter((_, i) => i !== idx) });
+    if (!Object.keys(shifted).length) return;
+    const id = ++checksRequest.current;
+    setChecks((prev) => ({ ...prev, routine: { ...(prev.routine || {}), ...shifted } }));
+    setChecksBusy(true);
+    try {
+      const saved = await api.homeChecks(todayIso, { changes: { routine: shifted } });
+      if (id === checksRequest.current) setChecks(saved);
+    } catch { onToast(t(lang, 'checkError')); }
+    finally { if (id === checksRequest.current) setChecksBusy(false); }
+  };
+
   const handleQuickSave = async () => {
     if (!quickText.trim() || quickSaving) return;
     setQuickSaving(true);
@@ -648,7 +669,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
 
     if (id === 'routine') {
-      const doneCount = Object.values(routineDone).filter(Boolean).length;
+      // Count only ticks of items still in the list.
+      const doneCount = cfg.routine.filter((_, i) => routineDone[i]).length;
       return wrapCard(
         id,
         t(lang, 'widgetRoutine'),
@@ -670,16 +692,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onChange={() => toggleCheck('routine', String(idx))}
                 />
                 <span className={routineDone[idx] ? 'done' : ''}>{routineLabel(item)}</span>
-                {customizing && (
-                  <button
-                    type="button"
-                    className="memo-act-btn"
-                    style={{ width: 20, height: 20 }}
-                    onClick={() => patchCfg({ routine: cfg.routine.filter((_, i) => i !== idx) })}
-                  >
-                    <Trash2 size={11} />
-                  </button>
-                )}
+                {/* Shown on hover (always on touch screens and while customizing). */}
+                <button
+                  type="button"
+                  className={`memo-act-btn hm-row-remove ${customizing ? 'shown' : ''}`}
+                  title={t(lang, 'delete')}
+                  aria-label={`${t(lang, 'delete')}: ${routineLabel(item)}`}
+                  disabled={checksBusy}
+                  onClick={() => void removeRoutineItem(idx)}
+                >
+                  <Trash2 size={11} />
+                </button>
               </div>
             ))}
           </div>
