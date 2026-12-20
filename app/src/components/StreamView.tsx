@@ -1,5 +1,6 @@
 import { starterTarget } from '../lib/starter';
 import { clipDraft } from '../lib/clipDraft';
+import { CLIP_GAP_SECONDS, joinClips, rememberClipSeconds, stagedSeconds } from '../lib/voiceClips';
 import {
   MAX_AUDIO_BYTES,
   discardRecordingSession,
@@ -45,7 +46,7 @@ import { api } from '../api';
 import { appConfirm } from './AppDialog';
 import { MarkdownView } from './MarkdownView';
 import { formatDateHeading, formatTimeShort, toggleTaskLine, useTTS } from '../lib/tts';
-import { getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
+import { LOCAL_RECORDING_SECONDS, getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
 import { localeOf, t } from '../lib/i18n';
 import {
   englishOnlyConflict,
@@ -158,25 +159,32 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const [pendingAudioUrl, setPendingAudioUrl] = React.useState<string | null>(restored?.pendingAudioUrl ?? null);
   const [pendingLang, setPendingLang] = React.useState<string | null>(restored?.pendingLang ?? null);
   const [targetChannel, setTargetChannel] = React.useState<string>(restored?.targetChannel || channel?.id || channels[0]?.id || 'inbox');
-  const [retryClip, setRetryClip] = React.useState<File | null>(null);
-  const [stagedClipUrl, setStagedClipUrl] = React.useState<string | null>(null);
-  const clearClipAfterSave = React.useRef(false);
+  // Unsent recordings, in the order they were made. Each new recording is added to the list;
+  // only the user's X removes one. Sending joins them into one voice memo.
+  const [clips, setClips] = React.useState<File[]>([]);
+  const clipsRef = React.useRef(clips);
+  clipsRef.current = clips;
+  const clipsRestored = React.useRef(false);
+  const [clipUrls, setClipUrls] = React.useState<string[]>([]);
   const sendOnStopRef = React.useRef(false);
   const [volatile, setVolatile] = React.useState(false);
   React.useEffect(() => {
-    if (!retryClip) {
-      setStagedClipUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(retryClip);
-    setStagedClipUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [retryClip]);
+    const urls = clips.map((clip) => URL.createObjectURL(clip));
+    setClipUrls(urls);
+    return () => urls.forEach((url) => URL.revokeObjectURL(url));
+  }, [clips]);
   React.useEffect(() => {
     let active = true;
-    clipDraft(draftKey).then(file => {
-      if (active && file) setRetryClip(prev => prev || file);
-    }).catch(() => {});
+    clipsRestored.current = false;
+    clipDraft(draftKey).then(saved => {
+      if (!active || !saved.length) return;
+      // Keep anything recorded while the saved draft was loading, after the saved clips.
+      setClips(prev => [...saved, ...prev.filter(clip => !saved.includes(clip))]);
+    }).catch(() => {}).finally(() => {
+      if (!active) return;
+      clipsRestored.current = true;
+      if (clipsRef.current.length) void clipDraft(draftKey, clipsRef.current).catch(() => setVolatile(true));
+    });
     return () => { active = false; };
   }, [draftKey]);
   React.useEffect(() => {
@@ -184,12 +192,13 @@ export const StreamView: React.FC<StreamViewProps> = ({
       if (draft || attachments.length || pendingAudioUrl) {
         localStorage.setItem(draftKey, JSON.stringify({ draft, attachments, pendingAudioUrl, pendingLang, targetChannel }));
       } else localStorage.removeItem(draftKey);
-      if (clearClipAfterSave.current) {
-        clearClipAfterSave.current = false;
-        void clipDraft(draftKey, null).catch(() => setVolatile(true));
-      }
     } catch { setVolatile(true); }
   }, [draftKey, draft, attachments, pendingAudioUrl, pendingLang, targetChannel]);
+  // Declared after the text draft effect so a transcript is stored before its clip is dropped.
+  React.useEffect(() => {
+    if (!clipsRestored.current) return;
+    void clipDraft(draftKey, clips).catch(() => setVolatile(true));
+  }, [draftKey, clips]);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editBody, setEditBody] = React.useState('');
   const [editingTrId, setEditingTrId] = React.useState<string | null>(null);
@@ -400,20 +409,29 @@ export const StreamView: React.FC<StreamViewProps> = ({
   };
 
   const handleSubmit = async () => {
-    if (recording || transcribing || (!draft.trim() && attachments.length === 0 && !pendingAudioUrl && !retryClip) || submitting) return;
+    if (recording || transcribing || (!draft.trim() && attachments.length === 0 && !pendingAudioUrl && !clips.length) || submitting) return;
     setSubmitting(true);
     try {
       if (settings.streamOrder === 'chat') forceScrollBottomRef.current = true;
-      if (retryClip && activeVoiceEngine !== 'cloud') {
+      if (clips.length && activeVoiceEngine !== 'cloud') {
+        const sentClips = clips;
+        let voiceClip: File;
+        try {
+          voiceClip = await joinClips(sentClips);
+        } catch {
+          forceScrollBottomRef.current = false;
+          onToast(t(lang, 'joinClipsFailed'));
+          return;
+        }
         const savedOk = await onCreateVoiceMemo(
-          retryClip,
+          voiceClip,
           {
             channel: targetChannel,
             body: draft.trim(),
             created: selectedDate || undefined,
             attachments: [...attachments],
-            filename: retryClip.name || `voice_${Date.now()}.webm`,
-            mime: retryClip.type || 'audio/webm',
+            filename: voiceClip.name || `voice_${Date.now()}.webm`,
+            mime: voiceClip.type || 'audio/webm',
             language: settings.whisperLanguage || 'auto',
             model: settings.whisperModel || undefined,
             mixed: settings.whisperMixed !== false,
@@ -421,8 +439,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
           draftKey
         );
         if (savedOk) {
-          setRetryClip(null);
-          void clipDraft(draftKey, null).catch(() => setVolatile(true));
+          // Clips recorded while this one was saving stay in the composer.
+          setClips(prev => prev.filter(clip => !sentClips.includes(clip)));
           setDraft('');
           setAttachments([]);
           setPendingAudioUrl(null);
@@ -569,6 +587,17 @@ export const StreamView: React.FC<StreamViewProps> = ({
       onToast(englishOnlyConflictMessage(settings.whisperModel, lang));
       // Do not block capture completely: warn clearly, still let user record & fix model/language before retry!
     }
+    // Unsent clips are joined into one memo, and a memo is transcribed up to the 5-minute limit,
+    // so a new recording only gets the time the staged clips leave.
+    let recordLimit = LOCAL_RECORDING_SECONDS;
+    if (useImmediateSave && clipsRef.current.length) {
+      const used = (await stagedSeconds(clipsRef.current)) + CLIP_GAP_SECONDS;
+      recordLimit = Math.floor(LOCAL_RECORDING_SECONDS - used);
+      if (recordLimit < 1) {
+        onToast(t(lang, 'voiceMemoFull'));
+        return;
+      }
+    }
     try {
       if (useImmediateSave && activeVoiceEngine === 'local' && navigator.onLine) {
         api.whisperWarm(settings.whisperModel).catch(() => {});
@@ -633,7 +662,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
         }
       };
 
+      let startedAt = 0;
       rec.onstop = () => {
+        const recordedSeconds = startedAt ? (performance.now() - startedAt) / 1000 : 0;
         stream.getTracks().forEach((tr) => tr.stop());
         streamRef.current = null;
         if (timerRef.current) {
@@ -656,6 +687,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
           const fileName = `voice_${Date.now()}.${ext}`;
           const finalBlob = new Blob(chunks, { type: finalType });
           const finalFile = new File([finalBlob], fileName, { type: finalType });
+          if (recordedSeconds) rememberClipSeconds(finalFile, recordedSeconds);
           if (!useImmediateSave) {
             sendOnStopRef.current = false;
             void handleAudioUpload(finalFile);
@@ -665,36 +697,49 @@ export const StreamView: React.FC<StreamViewProps> = ({
           sendOnStopRef.current = false;
 
           if (!shouldSendNow) {
-            // Stop without sending: persist playable clip durably in composer draft store so it survives reload.
+            // Stop without sending: add the playable clip after any earlier unsent ones and store
+            // the list durably before dropping the crash-recovery chunks, so it survives a reload.
+            const staged = [...clipsRef.current, finalFile];
             try {
-              await clipDraft(draftKey, finalFile);
-              if (recSessionId) await discardRecordingSession(recSessionId).catch(() => {});
-              setRetryClip(finalFile);
-              activeRecSessionRef.current = null;
-              return;
+              if (clipsRestored.current) await clipDraft(draftKey, staged);
             } catch {
-              setRetryClip(finalFile);
               setVolatile(true);
+            }
+            setClips(prev => [...prev, finalFile]);
+            if (recSessionId) await discardRecordingSession(recSessionId).catch(() => {});
+            activeRecSessionRef.current = null;
+            return;
+          }
+
+          // User explicitly tapped Send while recording: stop and save/send immediately,
+          // together with any clips recorded earlier and not yet sent.
+          const earlierClips = clipsRef.current;
+          let voiceClip: File = finalFile;
+          if (earlierClips.length) {
+            try {
+              voiceClip = await joinClips([...earlierClips, finalFile]);
+            } catch {
+              // Keep every recording in the composer rather than send only part of the message.
+              setClips(prev => [...prev, finalFile]);
               if (recSessionId) await discardRecordingSession(recSessionId).catch(() => {});
               activeRecSessionRef.current = null;
+              onToast(t(lang, 'joinClipsFailed'));
               return;
             }
           }
-
-          // User explicitly tapped Send while recording: stop and save/send immediately!
           const typedBody = draftRef.current.trim();
           const curAttachments = [...attachmentsRef.current];
           const curChannel = targetChannelRef.current;
           const curSettings = settingsRef.current;
           const savedOk = await onCreateVoiceMemo(
-            finalBlob,
+            voiceClip,
             {
               channel: curChannel,
               body: typedBody,
               created: captureCreated,
               attachments: curAttachments,
-              filename: fileName,
-              mime: finalType,
+              filename: voiceClip === finalFile ? fileName : voiceClip.name,
+              mime: voiceClip === finalFile ? finalType : voiceClip.type,
               language: curSettings.whisperLanguage || 'auto',
               model: curSettings.whisperModel || undefined,
               mixed: curSettings.whisperMixed !== false,
@@ -708,8 +753,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
           activeRecSessionRef.current = null;
           if (savedOk) {
             if (curSettings.streamOrder === 'chat') forceScrollBottomRef.current = true;
-            setRetryClip(null);
-            void clipDraft(draftKey, null).catch(() => {});
+            setClips(prev => prev.filter(clip => !earlierClips.includes(clip)));
             setDraft('');
             setAttachments([]);
             setPendingAudioUrl(null);
@@ -720,8 +764,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
               onToast(isRemoteDevice ? t(lang, 'savedOnPhone') : t(lang, 'savedLocally'));
             }
           } else {
-            // Keep recoverable clip in memory / legacy draft store if IndexedDB failed.
-            setRetryClip(finalFile);
+            // Keep every recording in the composer (and its draft store) if saving failed.
+            setClips(prev => [...prev, finalFile]);
             setVolatile(true);
           }
         })();
@@ -729,12 +773,13 @@ export const StreamView: React.FC<StreamViewProps> = ({
 
       mediaRecorderRef.current = rec;
       rec.start(1000);
+      startedAt = performance.now();
       if (useImmediateSave) {
         limitLocalRecording(rec, () => {
           hitLimit = true;
           stopRecording();
           onToast(t(lang, 'recordingLimitSaved'));
-        });
+        }, recordLimit);
       }
       setRecording(true);
       setRecSeconds(0);
@@ -751,23 +796,17 @@ export const StreamView: React.FC<StreamViewProps> = ({
       if (file.size > MAX_AUDIO_BYTES) {
         onToast(t(lang, 'audioTooLargeLocal'));
       }
-      setRetryClip(file);
-      try {
-        await clipDraft(draftKey, file);
-      } catch {
-        setVolatile(true);
-      }
+      // Added after any earlier unsent recordings; the clip effect stores the list.
+      setClips(prev => [...prev, file]);
       return;
     }
 
-    // Explicit cloud Whisper API engine keeps existing behavior.
+    // Explicit cloud Whisper API engine keeps existing behavior: one clip, transcribed into the text.
     setTranscribing(true);
-    setRetryClip(file);
-    try { await clipDraft(draftKey, file); } catch { setVolatile(true); }
-    const finish = () => {
-      clearClipAfterSave.current = true;
-      setRetryClip(null);
-    };
+    setClips([file]);
+    try { await clipDraft(draftKey, [file]); } catch { setVolatile(true); }
+    // Clearing the clip in the same update as the transcript lets the text draft be stored first.
+    const finish = () => setClips([]);
     try {
       const res = await api.cloudTranscribe(file, {
         language: settings.whisperLanguage,
@@ -1465,21 +1504,34 @@ export const StreamView: React.FC<StreamViewProps> = ({
               )}
             </div>
           )}
-          {retryClip && !transcribing && (
-            <div className="staged-clip-bar">
-              {stagedClipUrl && <audio controls src={stagedClipUrl} preload="metadata" className="staged-clip-audio" />}
-              <button
-                type="button"
-                className="icon-btn staged-clip-discard"
-                title={t(lang, 'discardClip')}
-                aria-label={t(lang, 'discardClip')}
-                onClick={() => {
-                  setRetryClip(null);
-                  void clipDraft(draftKey, null).catch(() => setVolatile(true));
-                }}
-              >
-                <X size={14} />
-              </button>
+          {clips.length > 0 && !transcribing && (
+            <div className="staged-clips">
+              {clips.map((clip, i) => (
+                <div className="staged-clip-bar" key={clipUrls[i] || i}>
+                  {clips.length > 1 && <span className="staged-clip-index">{i + 1}</span>}
+                  {clipUrls[i] && <audio controls src={clipUrls[i]} preload="metadata" className="staged-clip-audio" />}
+                  <button
+                    type="button"
+                    className="icon-btn staged-clip-discard"
+                    title={t(lang, 'discardClip')}
+                    aria-label={clips.length > 1 ? `${t(lang, 'discardClip')} ${i + 1}` : t(lang, 'discardClip')}
+                    disabled={submitting}
+                    onClick={() => setClips(prev => prev.filter(item => item !== clip))}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ))}
+              {clips.length > 1 && (
+                <button
+                  type="button"
+                  className="staged-clips-discard-all"
+                  disabled={submitting}
+                  onClick={() => setClips([])}
+                >
+                  <Trash2 size={12} /> {t(lang, 'discardAllClips')}
+                </button>
+              )}
             </div>
           )}
           {/* Pending attachments / voice chip */}
@@ -1659,7 +1711,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 className="btn btn-primary composer-send-btn"
                 title={t(lang, 'drop')}
                 aria-label={t(lang, 'drop')}
-                disabled={transcribing || submitting || (!recording && !draft.trim() && attachments.length === 0 && !pendingAudioUrl && !retryClip)}
+                disabled={transcribing || submitting || (!recording && !draft.trim() && attachments.length === 0 && !pendingAudioUrl && !clips.length)}
                 onClick={() => {
                   if (recording) {
                     sendOnStopRef.current = true;
@@ -1689,7 +1741,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
             ref={audioInputRef}
             type="file"
             accept="audio/*,video/*"
-            disabled={transcribing || !!retryClip || !!pendingAudioUrl}
+            disabled={transcribing || (activeVoiceEngine === 'cloud' && clips.length > 0) || !!pendingAudioUrl}
             hidden
             onChange={(e) => {
               const f = e.target.files?.[0];

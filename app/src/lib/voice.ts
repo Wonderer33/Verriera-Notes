@@ -5,10 +5,11 @@ export type ResolvedVoiceEngine = Exclude<VoiceEngine, 'auto'>;
 
 export const LOCAL_RECORDING_SECONDS = 300;
 
-export function limitLocalRecording(recorder: MediaRecorder, stop: () => void): void {
+/** Stops a recording after `seconds` (the full limit by default, less when earlier clips use part of it). */
+export function limitLocalRecording(recorder: MediaRecorder, stop: () => void, seconds = LOCAL_RECORDING_SECONDS): void {
   const timeout = window.setTimeout(() => {
     if (recorder.state === 'recording') stop();
-  }, LOCAL_RECORDING_SECONDS * 1000);
+  }, Math.max(1, Math.min(seconds, LOCAL_RECORDING_SECONDS)) * 1000);
   recorder.addEventListener('stop', () => window.clearTimeout(timeout), { once: true });
 }
 
