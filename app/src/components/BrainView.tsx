@@ -650,8 +650,9 @@ export const BrainView: React.FC<BrainViewProps> = ({
                 title={t(lang, 'delete')}
                 onClick={async () => {
                   const ok = await appConfirm({
-                    title: t(lang, 'delete'),
-                    message: `Delete note "${activeNote.title}"?`,
+                    context: <><BookOpen size={16} aria-hidden />{t(lang, 'brain')}</>,
+                    title: t(lang, 'deleteNamed').replace('{name}', () => activeNote.title),
+                    message: t(lang, 'brainDeleteImpact'),
                     confirmText: t(lang, 'delete'),
                     cancelText: t(lang, 'cancel'),
                     danger: true,

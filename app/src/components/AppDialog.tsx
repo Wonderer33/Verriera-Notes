@@ -1,5 +1,5 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { Trash2, X } from 'lucide-react';
 
 export interface PromptOptions {
   title: string;
@@ -16,6 +16,8 @@ export interface ConfirmOptions {
   confirmText?: string;
   cancelText?: string;
   danger?: boolean;
+  context?: React.ReactNode;
+  preview?: string;
 }
 
 type ActiveDialog =
@@ -52,6 +54,20 @@ export function appConfirm(opts: ConfirmOptions): Promise<boolean> {
   });
 }
 
+export function DialogHeading({ context, title, cancelText, onCancel }: {
+  context?: React.ReactNode; title: string; cancelText?: string; onCancel: () => void;
+}) {
+  return <div className="modal-header">
+    <div>
+      {context && <div className="confirm-context">{context}</div>}
+      <span className="dialog-title">{title}</span>
+    </div>
+    <button type="button" className="icon-btn" aria-label={cancelText || 'Cancel'} onClick={onCancel}>
+      <X size={15} />
+    </button>
+  </div>;
+}
+
 export const AppDialogHost: React.FC = () => {
   const [dialog, setDialog] = React.useState<ActiveDialog | null>(currentDialog);
   const [value, setValue] = React.useState('');
@@ -81,6 +97,7 @@ export const AppDialogHost: React.FC = () => {
 
   if (!dialog) return null;
 
+  const context = dialog.kind === 'confirm' ? dialog.opts.context : null;
   const closeCancel = () => {
     const d = dialog;
     emit(null);
@@ -117,16 +134,15 @@ export const AppDialogHost: React.FC = () => {
       }}
     >
       <div
-        className="modal-card"
+        className={context ? 'modal-card context-confirm' : 'modal-card'}
+        role={dialog.kind === 'confirm' ? 'alertdialog' : 'dialog'}
+        aria-modal="true"
+        aria-label={dialog.opts.title}
+        aria-describedby={dialog.kind === 'confirm' ? 'app-dialog-message' : undefined}
         style={{ width: 'min(420px, 100%)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-header">
-          <span>{dialog.opts.title}</span>
-          <button type="button" className="icon-btn" onClick={closeCancel}>
-            <X size={15} />
-          </button>
-        </div>
+        <DialogHeading context={context} title={dialog.opts.title} cancelText={dialog.opts.cancelText} onCancel={closeCancel} />
 
         <div className="modal-body">
           {dialog.kind === 'prompt' ? (
@@ -158,7 +174,8 @@ export const AppDialogHost: React.FC = () => {
             </form>
           ) : (
             <>
-              <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
+              {dialog.opts.preview && <div className="confirm-preview">{dialog.opts.preview}</div>}
+              <div id="app-dialog-message" style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
                 {dialog.opts.message}
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -171,6 +188,7 @@ export const AppDialogHost: React.FC = () => {
                   autoFocus={!dialog.opts.danger}
                   onClick={submitConfirm}
                 >
+                  {context && dialog.opts.danger && <Trash2 size={15} aria-hidden />}
                   {dialog.opts.confirmText || 'Confirm'}
                 </button>
               </div>

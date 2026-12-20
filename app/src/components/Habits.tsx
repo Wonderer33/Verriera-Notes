@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowDown, ArrowUp, Check, ChartNoAxesColumn, Minus, Plus, SlidersHorizontal, Trash2, X, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChartNoAxesColumn, Minus, Plus, Repeat2, SlidersHorizontal, Trash2, X, Zap } from 'lucide-react';
 import { appConfirm } from './AppDialog';
 import { api } from '../api';
 import { cacheHabitStats } from '../lib/offlineStore';
@@ -113,8 +113,10 @@ export function Habits({ data, today, scopeId, lang, channels, onStats, onQueue,
     const wasOpen = editor?.open;
     if (wasOpen) editor.close();
     const confirmed = await appConfirm({
-      title: tr('delete'), message: h.name + '\n' + tr('habitRemove'),
-      confirmText: tr('delete'), cancelText: tr('cancel'), danger: true,
+      context: <><Repeat2 size={16} aria-hidden />{tr('widgetHabits')}</>,
+      title: tr('deleteNamed').replace('{name}', () => h.name),
+      message: tr('habitRemove'),
+      confirmText: tr('habitDelete'), cancelText: tr('habitKeep'), danger: true,
     });
     if (!editor?.isConnected) return;
     if (wasOpen) editor.showModal();

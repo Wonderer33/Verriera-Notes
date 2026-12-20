@@ -111,7 +111,7 @@ import { CategoryContextMenu } from './components/CategoryContextMenu';
 import { SharePackModal, downloadSharePack, triggerDownload } from './components/SharePackModal';
 import { DEFAULT_HOME_CONFIG, HomeView } from './components/HomeView';
 import { PairScreen } from './components/PairScreen';
-import { AppDialogHost, appConfirm, appPrompt } from './components/AppDialog';
+import { AppDialogHost, DialogHeading, appConfirm, appPrompt } from './components/AppDialog';
 import { VerrieraLogo } from './components/VerrieraLogo';
 
 const CHANNEL_COLORS = ['#e5a94c', '#f59e0b', '#34c98b', '#10b981', '#2dd4bf', '#38bdf8', '#60a5fa', '#818cf8', '#a78bfa', '#c084fc', '#f26878'];
@@ -1120,8 +1120,16 @@ export function App() {
       }));
       return;
     }
+    const memo = memos.find(m => m.id === id);
+    if (!memo) return;
+    const room = channelsDoc.channels.find(c => c.id === memo.channel)?.name || memo.channel;
+    const text = (memo.body || memo.transcriptCorrection || memo.transcript ||
+      memo.attachments?.[0]?.name || (memo.audio ? t(lang, 'voice') : memo.kind)).replace(/\s+/g, ' ').trim();
     const ok = await appConfirm({
-      title: t(lang, 'delete'), message: t(lang, 'confirmDeleteMemo'),
+      context: <><MessageSquareText size={16} aria-hidden />#{room} · {memo.date}</>,
+      title: t(lang, 'confirmDeleteMemo'),
+      preview: text.length > 140 ? text.slice(0, 139) + '…' : text,
+      message: t(lang, 'entryDeleteImpact'),
       confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel'), danger: true,
     });
     if (ok && scope.scopeId === activeScopeRef.current?.scopeId) await commitDeletes(scope, [id], true);
@@ -1280,8 +1288,9 @@ export function App() {
   const handleClearChannelMemos = async (ch: Channel) => {
     const count = stats.channelCounts[ch.id] || 0;
     const ok = await appConfirm({
-      title: `${t(lang, 'clearAllMemos')} — #${ch.name}`,
-      message: `Clear all ${count} entries inside #${ch.name}? This permanently deletes those files.`,
+      context: <><MessageSquareText size={16} aria-hidden />#{ch.name}</>,
+      title: t(lang, 'clearAllMemos'),
+      message: t(lang, 'clearRoomImpact').replace('{count}', String(count)),
       confirmText: t(lang, 'delete'),
       cancelText: t(lang, 'cancel'),
       danger: true,
@@ -1368,12 +1377,12 @@ export function App() {
     const movedCount = channelsDoc.channels.filter((c) => c.category === cat.id).length;
     const message = movedCount > 0
       ? t(lang, 'deleteCategoryMoveConfirm')
-          .replace('{name}', cat.name)
           .replace('{count}', String(movedCount))
-          .replace('{target}', fallback.name)
-      : t(lang, 'deleteCategoryConfirm').replace('{name}', cat.name);
+          .replace('{target}', () => fallback.name)
+      : t(lang, 'deleteCategoryConfirm');
     const ok = await appConfirm({
-      title: t(lang, 'deleteCategory'),
+      context: <><Layers size={16} aria-hidden />{t(lang, 'deleteCategory')}</>,
+      title: t(lang, 'deleteNamed').replace('{name}', () => cat.name),
       message,
       confirmText: t(lang, 'deleteCategory'),
       cancelText: t(lang, 'cancel'),
@@ -2677,21 +2686,17 @@ export function App() {
       {/* Delete Channel Confirm Modal */}
       {deleteCh && (
         <div className="modal-backdrop" onClick={() => setDeleteCh(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ width: 'min(440px, 100%)' }}>
-            <div className="modal-header">
-              <span>Delete #{deleteCh.name}?</span>
-              <button type="button" className="icon-btn" onClick={() => setDeleteCh(null)}>
-                ×
-              </button>
-            </div>
+          <div className="modal-card context-confirm bulk-confirm" role="alertdialog" aria-modal="true" aria-label={deleteCh.name} onClick={e => e.stopPropagation()} style={{ width: 'min(440px, 100%)' }}
+            onKeyDown={e => { if (e.key === 'Escape') setDeleteCh(null); }}>
+            <DialogHeading context={<><MessageSquareText size={16} aria-hidden />{t(lang, 'stream')}</>}
+              title={t(lang, 'deleteNamed').replace('{name}', () => '#' + deleteCh.name)}
+              cancelText={t(lang, 'cancel')} onCancel={() => setDeleteCh(null)} />
             <div className="modal-body">
               <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                This room currently has <strong>{stats.channelCounts[deleteCh.id] || 0}</strong> entries.
-                You can remove it from the sidebar while keeping the Markdown files safe in{' '}
-                <code>vault/memos/</code>, or permanently delete the room and all its entries.
+                {t(lang, 'roomDeleteImpact').replace('{count}', String(stats.channelCounts[deleteCh.id] || 0))}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-ghost" onClick={() => setDeleteCh(null)}>
+              <div className="bulk-confirm-actions">
+                <button type="button" className="btn btn-ghost" autoFocus onClick={() => setDeleteCh(null)}>
                   {t(lang, 'cancel')}
                 </button>
                 <button type="button" className="btn" onClick={() => handleConfirmDeleteChannel(false)}>

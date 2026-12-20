@@ -2361,6 +2361,72 @@ select.lang-chip:focus {
   font-weight: 600;
 }
 
+.context-confirm {
+  background-image: radial-gradient(ellipse at top left, rgb(var(--accent-rgb) / 0.075), transparent 68%);
+}
+.context-confirm .modal-header {
+  flex-shrink: 0;
+  max-height: 36vh;
+  overflow-y: auto;
+  align-items: flex-start;
+  border: 0;
+  gap: 12px;
+  padding: 20px 20px 0;
+}
+.confirm-context {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.context-confirm .modal-header > div { min-width: 0; }
+.confirm-context svg { flex: none; }
+.confirm-preview {
+  background: rgb(var(--accent-rgb) / .055);
+  border-left: 2px solid var(--accent);
+  border-radius: 0 7px 7px 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.context-confirm .dialog-title {
+  color: var(--text-primary);
+  font-size: 19px;
+  letter-spacing: -.02em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.context-confirm .icon-btn { margin: -6px -6px 0 0; flex: none; }
+.context-confirm .modal-body { padding: 10px 20px 18px; gap: 12px; }
+.context-confirm .modal-body > div:last-child { margin-top: 9px; }
+.context-confirm .btn {
+  min-height: 36px;
+  height: auto;
+  padding-block: 8px;
+  justify-content: center;
+  font-weight: 600;
+}
+.context-confirm .btn-ghost { border-color: var(--border-strong); color: var(--text-primary); }
+.bulk-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.bulk-confirm .pill-tab { height: auto; min-height: 32px; }
+.bulk-confirm .modal-body { line-height: 1.55; }
+@media (max-width: 500px) {
+  .bulk-confirm-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+}
+.context-confirm .btn-danger:hover { background: color-mix(in srgb, var(--rose) 20%, transparent); }
+@media (max-width: 480px) {
+  .context-confirm .btn { flex: 1; min-height: 42px; padding-inline: 6px; white-space: normal; }
+  .context-confirm .btn svg { flex: none; }
+}
+
 .modal-body {
   padding: 16px 18px;
   overflow-y: auto;

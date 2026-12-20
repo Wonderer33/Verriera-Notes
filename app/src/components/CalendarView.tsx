@@ -1,5 +1,5 @@
 import { starterDaily, starterFocus } from '../lib/starter';
-import { appConfirm } from './AppDialog';
+import { appConfirm, DialogHeading } from './AppDialog';
 import { emptyItem, readItems, timeLabel, type CalendarItem } from '../lib/calendar';
 import React from 'react';
 import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, Network, Save, Share2, Trash2, X } from 'lucide-react';
@@ -180,7 +180,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const weekMemosCount = React.useMemo(() => {
     const set = new Set(weekDates);
-    return memos.filter((m) => set.has(m.date)).length;
+    return memos.filter((m) => !m.offline && set.has(m.date)).length;
   }, [memos, weekDates]);
 
   const handleConfirmClear = async (includeEntries: boolean) => {
@@ -490,7 +490,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 }}><Pencil size={14} /></button>
               <button className="icon-btn" title={t(lang, 'delete')} disabled={saving || editing !== null}
                 onClick={async () => {
-                  if (await appConfirm({ title: t(lang, 'delete'), message: item.title || item.body.slice(0, 120),
+                  if (await appConfirm({
+                    context: <><CalendarDays size={16} aria-hidden />{t(lang, item.kind)} · {selectedDate} {timeLabel(item)}</>,
+                    title: item.title ? t(lang, 'deleteNamed').replace('{name}', () => item.title) : t(lang, 'confirmDeleteMemo'),
+                    preview: !item.title ? item.body.slice(0, 120) + (item.body.length > 120 ? '…' : '') : undefined,
+                    message: t(lang, 'calendarDeleteImpact'),
                     danger: true, confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel') })) {
                     persist(items.filter((_, i) => i !== index), false);
                   }
@@ -566,13 +570,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       {/* Native Clear Schedule Modal (Day / Week) */}
       {clearModal && (
         <div className="modal-backdrop" onClick={() => !clearing && setClearModal(null)}>
-          <div className="modal-card" style={{ width: 'min(450px, 100%)' }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <span>{t(lang, 'clearSchedule')}</span>
-              <button type="button" className="icon-btn" onClick={() => !clearing && setClearModal(null)}>
-                <X size={15} />
-              </button>
-            </div>
+          <div className="modal-card context-confirm bulk-confirm" role="alertdialog" aria-modal="true" aria-label={t(lang, 'clearSchedule')} style={{ width: 'min(450px, 100%)' }} onClick={e => e.stopPropagation()}
+            onKeyDown={e => { if (!clearing && e.key === 'Escape') setClearModal(null); }}>
+            <DialogHeading context={<><CalendarDays size={16} aria-hidden />
+              {clearModal === 'day' ? selectedDate : weekDates[0] + ' – ' + weekDates[6]}</>}
+              title={t(lang, 'clearSchedule')} cancelText={t(lang, 'cancel')} onCancel={() => !clearing && setClearModal(null)} />
             <div className="modal-body">
               <div style={{ display: 'flex', gap: 6 }}>
                 <button
@@ -580,23 +582,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   className={`pill-tab ${clearModal === 'day' ? 'active' : ''}`}
                   onClick={() => setClearModal('day')}
                 >
-                  {t(lang, 'clearDay')} ({selectedDate})
+                  {t(lang, 'clearDay')}
                 </button>
                 <button
                   type="button"
                   className={`pill-tab ${clearModal === 'week' ? 'active' : ''}`}
                   onClick={() => setClearModal('week')}
                 >
-                  {t(lang, 'clearWeek')} ({weekDates[0].slice(5)} – {weekDates[6].slice(5)})
+                  {t(lang, 'clearWeek')}
                 </button>
               </div>
               <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                {clearModal === 'day'
-                  ? `${t(lang, 'clearDayDesc')} (${dayMemos.length} ${t(lang, 'memos').toLowerCase()}).`
-                  : `${t(lang, 'clearWeekDesc')} (${weekDates[0]} – ${weekDates[6]}, ${weekMemosCount} ${t(lang, 'memos').toLowerCase()}).`}
+                {t(lang, 'clearScheduleImpact').replace('{count}', String(clearModal === 'day'
+                  ? dayMemos.filter(m => !m.offline).length : weekMemosCount))}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-ghost" disabled={clearing} onClick={() => setClearModal(null)}>
+              <div className="bulk-confirm-actions">
+                <button type="button" className="btn btn-ghost" autoFocus disabled={clearing} onClick={() => setClearModal(null)}>
                   {t(lang, 'cancel')}
                 </button>
                 <button type="button" className="btn" disabled={clearing} onClick={() => handleConfirmClear(false)}>

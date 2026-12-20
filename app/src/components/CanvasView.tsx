@@ -957,8 +957,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const handleDeleteCanvas = async () => {
     if (!doc) return;
     const ok = await appConfirm({
-      title: t(lang, 'delete'),
-      message: `Delete canvas "${doc.title}"?`,
+      context: <><Frame size={16} aria-hidden />{t(lang, 'canvas')}</>,
+      title: t(lang, 'deleteNamed').replace('{name}', () => doc.title),
+      message: t(lang, 'canvasDeleteImpact'),
       confirmText: t(lang, 'delete'),
       cancelText: t(lang, 'cancel'),
       danger: true,

@@ -87,8 +87,10 @@ export const DocsSidebar: React.FC<SidebarProps> = ({ lang, lib, selection, onSe
   };
   const deleteFolder = async (folder: string) => {
     const ok = await appConfirm({
-      title: t(lang, 'deleteFolder'),
-      message: fill(t(lang, 'deleteFolderConfirm'), { name: folderLabel(folder) }),
+      context: <><Folder size={16} aria-hidden />{t(lang, 'docs')}</>,
+      title: t(lang, 'deleteNamed').replace('{name}', () => folderLabel(folder)),
+      message: t(lang, 'deleteFolderConfirm'),
+      cancelText: t(lang, 'cancel'),
       confirmText: t(lang, 'deleteFolder'),
       danger: true,
     });
@@ -314,8 +316,10 @@ export const DocsView: React.FC<ViewProps> = ({
 
   const purgeDoc = async (d: DocSummary) => {
     const ok = await appConfirm({
-      title: t(lang, 'deleteForever'),
-      message: fill(t(lang, 'deleteForeverConfirm'), { name: d.title }),
+      context: <><FileText size={16} aria-hidden />{t(lang, 'docs')} · {t(lang, 'docsTrash')}</>,
+      title: t(lang, 'deleteNamed').replace('{name}', () => d.title),
+      message: t(lang, 'deleteForeverConfirm'),
+      cancelText: t(lang, 'cancel'),
       confirmText: t(lang, 'deleteForever'),
       danger: true,
     });
@@ -329,7 +333,9 @@ export const DocsView: React.FC<ViewProps> = ({
 
   const emptyTrash = async () => {
     const ok = await appConfirm({
+      context: <><Files size={16} aria-hidden />{t(lang, 'docs')} · {lib?.trash.length ?? 0}</>,
       title: t(lang, 'emptyTrash'),
+      cancelText: t(lang, 'cancel'),
       message: t(lang, 'emptyTrashConfirm'),
       confirmText: t(lang, 'emptyTrash'),
       danger: true,
