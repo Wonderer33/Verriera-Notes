@@ -4,6 +4,8 @@ Verriera Notes is a local-first notebook for capturing a thought, connecting it 
 
 **[Download for Windows](https://github.com/Wonderer33/Verriera-Notes/releases/latest)** (latest release). The ready-made downloads are for **Windows x64**. **macOS and Linux** support is experimental: you can run it from source, see [macOS and Linux](#macos-and-linux-run-from-source).
 
+Already using Verriera Notes? See [Updating to a new version](#updating-to-a-new-version-your-notes-stay-safe). Your notes are kept.
+
 ## Standalone Windows x64 ZIP
 
 Extract the entire **Verriera-Notes-Standalone-Windows-x64.zip** and double-click **Verriera Notes.exe**. Keep the Files folder next to it. A browser window opens automatically. No Python installation, administrator access or setup download is needed for the notebook. The launcher is unsigned.
@@ -25,6 +27,53 @@ New entries record their source in frontmatter. Search for values such as `lan-m
 **One writer per vault.** A local file lock prevents a second server on this computer. When using OneDrive or Dropbox, quit Verriera and let both PCs finish syncing before opening the other copy. A local lock cannot coordinate separate PCs.
 
 Press **Ctrl+K** to search and **Alt+P** to draw over the app. Type **[[** to link notes or **#** to add tags. The first launch creates a short tour in an empty vault.
+
+## Updating to a new version (your notes stay safe)
+
+You never need to delete or re-create your notes to update. The app and your notes are stored separately: you replace the app and keep the notes.
+
+New to GitHub? The downloads are on the [Releases page](https://github.com/Wonderer33/Verriera-Notes/releases/latest). Scroll to **Assets** at the bottom of the newest release and click the ZIP to download it. You do not need a GitHub account.
+
+**Before you start (recommended):** in the app, open **Settings → Vault & Integrations** and press **Back up now**. This makes an extra ZIP of all your notes that stays until you delete it.
+
+### Standalone Windows ZIP (a `Verriera Notes.exe` with a `Files` folder next to it)
+
+1. Quit the old version. Right-click the Verriera Notes icon in the system tray, near the clock, and choose **Quit Verriera Notes**.
+2. Download **Verriera-Notes-Standalone-Windows-x64.zip** from the latest release. Extract the whole ZIP into a **new, empty folder**. Do not extract it over the old folder.
+3. Your notes are already safe. This edition keeps them in `%LOCALAPPDATA%\Verriera Notes\vault`, outside the app folder, so the new version finds them by itself. To see them, paste `%LOCALAPPDATA%\Verriera Notes` into the File Explorer address bar.
+4. Optional, to save time: if you installed voice recognition, copy the `Files\voice` folder from the old folder into the new `Files` folder, so you do not have to install it again. If you have a `Files\phone-https.txt`, copy it too.
+5. Open **Verriera Notes.exe** from the new folder. If a desktop, taskbar or startup shortcut points to the old folder, change it to the new one.
+6. Check that your notes are all there. Then you can delete the old folder.
+
+### Setup-based Windows ZIP (the one with `Setup.cmd`)
+
+This edition keeps your notes **inside** the app folder, in a folder named `vault`. Step 3 is the one that matters.
+
+1. Quit the old version from the tray icon (**Quit Verriera Notes**).
+2. Download **Verriera-Notes-Share.zip** from the latest release and extract it into a **new, empty folder**.
+3. **Copy the `vault` folder** from the old folder into the new folder, next to `Verriera Notes.exe`. Copy it, do not move it, so the old folder stays as a spare copy.
+4. In the new folder, double-click `Setup.cmd` once, then start `Verriera Notes.exe`.
+5. Check that your notes are all there. Then you can delete the old folder.
+
+### On your phone
+
+After the PC is updated, refresh the page on your phone, or tap **Update ready → Refresh** when it appears. If you added the app to your home screen, close it and open it again. You do not need to pair again unless you changed networks or reset the PIN.
+
+### Running from source with Git
+
+Quit the app, then run these in the project folder and start the app again:
+
+~~~bash
+git pull
+npm --prefix app ci
+npm --prefix app run build
+~~~
+
+Your `vault/` folder is not tracked by Git, so `git pull` does not touch your notes.
+
+### If something looks wrong
+
+Do not delete anything. Quit the new version and start `Verriera Notes.exe` from the old folder again; your notes are untouched. To restore from a backup ZIP, see **Restore** under [Data and privacy](#data-and-privacy).
 
 ## macOS and Linux (run from source)
 
