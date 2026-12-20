@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verriera_notes.app import app  # noqa: E402  (imports after the sys.path fix on purpose)
 from verriera_notes.api import system  # noqa: E402
 from verriera_notes.config import VAULT_DIR  # noqa: E402
-from verriera_notes.security import _detect_lan_ip, _load_lan_auth  # noqa: E402
+from verriera_notes.security import _detect_lan_ip, PHONE_AUTHORITY, PHONE_PORT  # noqa: E402
 from verriera_notes.settings import load_settings  # noqa: E402
 
 
@@ -24,9 +24,10 @@ def main() -> None:
 
     port = int(os.environ.get("VERRIERA_NOTES_PORT", "4177"))
     lan = bool(load_settings().get("lanAccess", False))
-    host = "0.0.0.0" if lan else "127.0.0.1"
-    if lan:
-        _load_lan_auth()
+    host = "0.0.0.0" if lan and not PHONE_AUTHORITY else "127.0.0.1"
+    if lan and PHONE_AUTHORITY:
+        print(f"Verriera Notes private phone access: https://{PHONE_AUTHORITY} (PIN protected)")
+    elif lan:
         ip = _detect_lan_ip()
         print(f"Verriera Notes LAN mode ON: http://{ip}:{port} (PIN protected) · local: http://127.0.0.1:{port}")
     else:
@@ -34,7 +35,15 @@ def main() -> None:
     config = uvicorn.Config(app, host=host, port=port, log_level="warning", proxy_headers=False)
     # api_shutdown (used by the desktop launcher) stops this server object.
     system._UVICORN_SERVER = uvicorn.Server(config)
-    system._UVICORN_SERVER.run()
+    if PHONE_AUTHORITY and lan:
+        # Both sockets share an event loop, a model and a vault writer.
+        import socket
+        with socket.socket() as desktop, socket.socket() as phone:
+            desktop.bind(("127.0.0.1", port))
+            phone.bind(("127.0.0.1", PHONE_PORT))
+            system._UVICORN_SERVER.run(sockets=[desktop, phone])
+    else:
+        system._UVICORN_SERVER.run()
 
 
 if __name__ == "__main__":

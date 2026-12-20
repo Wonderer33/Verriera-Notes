@@ -1,6 +1,7 @@
 """HTTP handlers for rooms, memos, notes, daily notes, canvases, uploads and vault tools."""
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import os
@@ -8,18 +9,21 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
+import zipfile
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import List
 
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 
 from ..config import (
     ATTACHMENTS_DIR,
     CANVASES_DIR,
     CHANNELS_DIR,
+    MAX_AUDIO_BYTES,
     MAX_UPLOAD_BYTES,
     NOTES_DIR,
     SCREENPEN_EXE,
@@ -27,11 +31,27 @@ from ..config import (
     VAULT_DIR,
 )
 from ..graph import build_graph, build_heatmap_and_stats, search_all
-from ..helpers import memo_key, new_id, now_iso, parse_frontmatter, safe_child, short_id, slugify, write_text_atomic
-from ..security import _is_loopback
+from ..helpers import (
+    patch_header,
+    memo_key,
+    new_id,
+    now_iso,
+    parse_frontmatter,
+    safe_child,
+    short_id,
+    slugify,
+    write_bytes_atomic,
+    write_text_atomic,
+)
+from .. import security
+from ..security import _is_loopback, get_scope_info
 from ..settings import load_settings, save_settings
+from ..transcription import audio_filename_from_url, check_local_transcription_ready, transcription_queue
 from ..vault import (
+    MemoConflictError,
+    VAULT_LOCK,
     _find_memo_file,
+    _memo_path,
     _parse_memo_file,
     _parse_note_file,
     create_memo,
@@ -40,6 +60,7 @@ from ..vault import (
     delete_note,
     get_canvas,
     get_daily_note,
+    is_memo_deleted,
     list_canvases,
     list_memos,
     list_notes,
@@ -50,6 +71,7 @@ from ..vault import (
     save_note,
     sync_channel_hubs,
     update_memo,
+    update_memo_transcript,
     write_agents_and_index,
 )
 from ..voice import whisper_service
@@ -57,7 +79,12 @@ from ..voice import whisper_service
 
 
 async def api_bootstrap(request: Request):
+    if request.query_params.get("revision") == "1":
+        return JSONResponse({"revision": security.REVISION})
     return JSONResponse({
+        "revision": security.REVISION,
+        **get_scope_info(request),
+        "pendingTranscripts": transcription_queue.pending_count(),
         "settings": load_settings(),
         "channelsDoc": load_channels_doc(),
         "memos": list_memos(),
@@ -202,26 +229,34 @@ async def api_channel_fork(request: Request):
     }
     if desired:
         new_ch["name"] = slugify(desired, new_id)
-    doc["channels"].append(new_ch)
-    save_channels_doc(doc)
-
-    # Copy all memos from source channel into the forked channel
-    src_memos = list_memos(channel=cid)
+    try:
+        entries = [m for m in list_memos(channel=cid, strict=True) if m["channel"] == cid]
+    except (OSError, ValueError, TypeError):
+        return JSONResponse({"error": "Unreadable memo. Fork cancelled."}, status_code=409)
+    ids = {m["id"]: short_id("m") for m in entries}
+    if len(ids) != len(entries):
+        return JSONResponse({"error": "Duplicate memo IDs in this room."}, status_code=409)
     created_memos = []
-    for m in src_memos:
-        cloned = create_memo({
-            "channel": new_id,
-            "body": m["body"],
-            "created": m["created"],
-            "pinned": m["pinned"],
-            "kind": m["kind"],
-            "language": m.get("language"),
-            "audio": m.get("audio"),
-            "canvasRef": m.get("canvasRef"),
-            "attachments": m.get("attachments") or [],
-            "tags": m.get("tags") or [],
-        })
-        created_memos.append(cloned)
+    written = []
+    try:
+        for m in entries:
+            original = safe_child(VAULT_DIR, m["path"]).read_bytes().decode("utf-8")
+            changes = {"id": ids[m["id"]], "channel": new_id}
+            if isinstance(m.get("replyTo"), str) and m["replyTo"] in ids:
+                changes["replyTo"] = ids[m["replyTo"]]
+            target = _memo_path(changes["id"], m["created"])
+            with target.open("xb") as out:
+                written.append(target)
+                out.write(patch_header(original, changes).encode("utf-8"))
+            created_memos.append(_parse_memo_file(target))
+        doc["channels"].append(new_ch)
+        save_channels_doc(doc)
+    except Exception:
+        # save_channels_doc writes the registry before refreshing generated hubs.
+        if not any(ch["id"] == new_id for ch in load_channels_doc()["channels"]):
+            for path in written:
+                path.unlink(missing_ok=True)
+        raise
     write_agents_and_index()
     sync_channel_hubs(doc)
     return JSONResponse({
@@ -245,12 +280,53 @@ async def api_channel_clear(request: Request):
     return JSONResponse({"deletedMemoIds": deleted, "stats": build_heatmap_and_stats()})
 
 
+def channel_archive(ch, memos):
+    """Preserve native paths and bytes without including unrelated rooms or secrets."""
+    archive = tempfile.SpooledTemporaryFile(max_size=4 * 1024 * 1024)
+    try:
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("channel.json", json.dumps(ch, ensure_ascii=False, indent=2))
+            paths = {m["path"] for m in memos}
+            paths.update(n["path"] for n in list_notes(strict=True) if n["channel"] == ch["id"])
+            for memo in memos:
+                for url in [memo.get("audio"), *(a.get("url") for a in memo["attachments"] if isinstance(a, dict))]:
+                    if url and re.fullmatch(r"/api/attachments/[\w.-]+", str(url)):
+                        paths.add(url[5:])
+            for name in sorted(paths):
+                path = VAULT_DIR / name
+                if path.is_symlink() or path.resolve() != VAULT_DIR.resolve() / name:
+                    raise OSError("Linked file")
+                if not path.resolve().is_relative_to(VAULT_DIR.resolve()):
+                    raise OSError("Outside vault")
+                z.write(path, name)
+        archive.seek(0)
+    except Exception:
+        archive.close()
+        raise
+
+    def chunks():
+        with archive:
+            while chunk := archive.read(128 * 1024):
+                yield chunk
+
+    name = slugify(ch["id"]).encode("ascii", "ignore").decode() or "channel"
+    return StreamingResponse(chunks(), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{name}.zip"', "Cache-Control": "no-store",
+    })
+
+
 async def api_channel_export(request: Request):
     cid = request.path_params["channel_id"]
     doc = load_channels_doc()
     ch = next((c for c in doc["channels"] if c["id"] == cid), None)
     if not ch:
         return JSONResponse({"error": "Channel not found"}, status_code=404)
+    if request.query_params.get("format") == "zip":
+        try:
+            entries = [m for m in list_memos(channel=cid, strict=True) if m["channel"] == cid]
+            return channel_archive(ch, entries)
+        except (OSError, ValueError, TypeError):
+            return JSONResponse({"error": "Missing or inaccessible channel file."}, status_code=409)
     ch_memos = list_memos(channel=cid)
     lines = [
         f"# #{ch['name']}",
@@ -264,7 +340,11 @@ async def api_channel_export(request: Request):
     ]
     for m in ch_memos:
         lines.append(f"### [{m['created']}] (`{m['id']}`)")
-        lines.append(m["body"])
+        if m["body"]:
+            lines.append(m["body"])
+        spoken = (m.get("transcriptCorrection") or m.get("transcript") or "").strip()
+        if spoken:
+            lines.append(f"> **Transcript:** {spoken}")
         lines.append("")
     return JSONResponse({"channel": ch, "filename": f"{ch['id']}.md", "markdown": "\n".join(lines)})
 
@@ -285,6 +365,8 @@ async def api_category_detail(request: Request):
                 return JSONResponse({"category": c, "channelsDoc": doc})
         return JSONResponse({"error": "Category not found"}, status_code=404)
     if request.method == "DELETE":
+        if not any(c["id"] == cat_id for c in doc["categories"]):
+            return JSONResponse({"error": "Category not found"}, status_code=404)
         if len(doc["categories"]) <= 1:
             return JSONResponse({"error": "Keep at least one category"}, status_code=400)
         fallback = next(c["id"] for c in doc["categories"] if c["id"] != cat_id)
@@ -312,8 +394,12 @@ async def api_memos(request: Request):
     try:
         payload = await request.json()
         # Importing an emergency copy and retrying an offline send share the same ID.
-        if re.fullmatch(r"offline-\d+-[a-z0-9]+", str(payload.get("id") or "")):
-            path = _find_memo_file(memo_key(payload["id"]))
+        raw_id = str(payload.get("id") or "")
+        if re.fullmatch(r"offline-\d+-[a-z0-9]+", raw_id):
+            key = memo_key(raw_id)
+            if is_memo_deleted(key):
+                return JSONResponse({"ok": True, "deleted": True, "id": key, "stats": build_heatmap_and_stats()})
+            path = _find_memo_file(key)
             if path:
                 saved = _parse_memo_file(path)
                 matches = (
@@ -326,10 +412,176 @@ async def api_memos(request: Request):
                 if not matches:
                     return JSONResponse({"error": "Offline entry differs from the vault copy."}, status_code=409)
                 return JSONResponse({"memo": saved, "stats": build_heatmap_and_stats()})
+        payload["source"] = "desktop-memo" if _is_loopback(request) else "lan-memo"
         memo = create_memo(payload)
         return JSONResponse({"memo": memo, "stats": build_heatmap_and_stats()}, status_code=201)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+def _parse_json_list_field(raw: object) -> list:
+    if raw is None or raw == "":
+        return []
+    try:
+        val = json.loads(str(raw))
+        return val if isinstance(val, list) else []
+    except (ValueError, TypeError):
+        return []
+
+
+async def api_voice_memo(request: Request):
+    """Durably store an uploaded voice recording + memo and queue local Whisper without waiting for inference."""
+    ctype = request.headers.get("content-type", "")
+    if "multipart/form-data" not in ctype:
+        return JSONResponse({"error": "Send voice memos as multipart/form-data."}, status_code=400)
+    form = await request.form()
+    file = form.get("file") or form.get("audio")
+    raw_id = str(form.get("id") or "").strip()
+    is_offline_id = bool(re.fullmatch(r"offline-\d+-[a-z0-9]+", raw_id))
+    mid = memo_key(raw_id) if raw_id else short_id("m")
+    channel = str(form.get("channel") or "inbox").strip() or "inbox"
+    body = str(form.get("body") or "").strip()
+    created = str(form.get("created") or "").strip() or now_iso()
+    tz = str(form.get("timezone") or "").strip() or None
+    st = load_settings()
+    language = str(form.get("language") or st.get("whisperLanguage") or "auto").strip() or "auto"
+    model_name = str(form.get("model") or st.get("whisperModel") or "").strip() or None
+    mixed_raw = form.get("mixed")
+    mixed = bool(st.get("whisperMixed", True)) if mixed_raw is None else str(mixed_raw) not in ("0", "false", "False")
+    pinned = str(form.get("pinned") or "") in ("1", "true", "True")
+    reply_to = str(form.get("replyTo") or "").strip() or None
+    canvas_ref = str(form.get("canvasRef") or "").strip() or None
+    attachments = _parse_json_list_field(form.get("attachments"))
+    highlights = _parse_json_list_field(form.get("highlights"))
+    tags = [str(x) for x in _parse_json_list_field(form.get("tags"))]
+
+    if is_offline_id and is_memo_deleted(mid):
+        return JSONResponse({"ok": True, "deleted": True, "id": mid, "stats": build_heatmap_and_stats()})
+
+    audio_bytes = b""
+    orig_name = "recording.webm"
+    if file is not None and hasattr(file, "read"):
+        audio_bytes = await file.read(MAX_AUDIO_BYTES + 1)
+        orig_name = Path(getattr(file, "filename", "") or "recording.webm").name
+    if len(audio_bytes) > MAX_AUDIO_BYTES:
+        return JSONResponse({"error": "Audio exceeds 25 MB limit. Recording kept on your device."}, status_code=413)
+    audio_sha = hashlib.sha256(audio_bytes).hexdigest() if audio_bytes else ""
+
+    with VAULT_LOCK:
+        existing_path = _find_memo_file(mid)
+        if existing_path:
+            saved = _parse_memo_file(existing_path)
+            if is_offline_id:
+                same_audio = bool(audio_sha and saved.get("audioSha256") and saved.get("audioSha256") == audio_sha)
+                same_fields = (
+                    saved["channel"] == channel
+                    and saved["body"].strip() == body.replace("\r\n", "\n")
+                )
+                if same_audio or (not saved.get("audioSha256") and saved.get("audio") and same_fields):
+                    return JSONResponse({"memo": saved, "stats": build_heatmap_and_stats(), "duplicate": True})
+            return JSONResponse({"error": "Offline voice entry differs from the vault copy."}, status_code=409)
+
+        if not audio_bytes:
+            return JSONResponse({"error": "Missing or empty audio recording."}, status_code=400)
+
+        ext = Path(orig_name).suffix.lower()
+        if ext not in (".webm", ".wav", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".flac", ".3gp", ".amr", ".mp4"):
+            ctype_guess = mimetypes.guess_extension(getattr(file, "content_type", "") or "") or ".webm"
+            ext = ctype_guess if ctype_guess in (".webm", ".wav", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".flac", ".3gp", ".amr", ".mp4") else ".webm"
+        fname = f"voice_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}{ext}"
+        ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
+        dest = safe_child(ATTACHMENTS_DIR, fname)
+        # Durable fsync before creating memo or returning ack.
+        write_bytes_atomic(dest, audio_bytes)
+
+        ready_error = check_local_transcription_ready(language, model_name)
+        memo = create_memo({
+            "id": mid,
+            "source": "desktop-memo" if _is_loopback(request) else "lan-memo",
+            "channel": channel,
+            "body": body,
+            "created": created,
+            "timezone": tz,
+            "pinned": pinned,
+            "kind": "voice",
+            "audio": f"/api/attachments/{fname}",
+            "audioSha256": audio_sha,
+            "language": None if language == "auto" else language,
+            "transcriptStatus": "failed" if ready_error else "queued",
+            "transcriptError": ready_error,
+            "transcriptModel": model_name,
+            "transcriptLanguage": language,
+            "transcriptMixed": mixed,
+            "canvasRef": canvas_ref,
+            "replyTo": reply_to,
+            "attachments": attachments,
+            "highlights": highlights,
+            "tags": tags,
+        })
+
+    queued = False
+    if not ready_error:
+        transcription_queue.enqueue(memo["id"], language=language, model=model_name, mixed=mixed)
+        queued = True
+    security.bump_revision()
+    return JSONResponse({"memo": memo, "stats": build_heatmap_and_stats(), "jobQueued": queued}, status_code=201)
+
+
+async def api_memo_transcribe(request: Request):
+    """Queue (or retry) local Whisper transcription for an existing voice memo without altering user text."""
+    mid = request.path_params["memo_id"]
+    p = _find_memo_file(mid)
+    if not p:
+        return JSONResponse({"error": "Memo not found"}, status_code=404)
+    memo = _parse_memo_file(p)
+    fname = audio_filename_from_url(memo.get("audio"))
+    if not fname:
+        return JSONResponse({"error": "Memo has no stored recording."}, status_code=400)
+    try:
+        audio_path = safe_child(ATTACHMENTS_DIR, fname)
+    except ValueError:
+        return JSONResponse({"error": "Invalid audio reference."}, status_code=400)
+    if not audio_path.is_file():
+        return JSONResponse({"error": "Recording file not found on PC."}, status_code=404)
+
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            payload = {}
+    except Exception:
+        payload = {}
+
+    st = load_settings()
+    language = str(payload.get("language") or memo.get("transcriptLanguage") or st.get("whisperLanguage") or "auto").strip() or "auto"
+    model_name = str(payload.get("model") or memo.get("transcriptModel") or st.get("whisperModel") or "").strip() or None
+    mixed = bool(payload["mixed"]) if "mixed" in payload else bool(
+        memo["transcriptMixed"] if isinstance(memo.get("transcriptMixed"), bool) else st.get("whisperMixed", True)
+    )
+
+    ready_error = check_local_transcription_ready(language, model_name)
+    if ready_error:
+        updated = update_memo_transcript(mid, {
+            "transcriptStatus": "failed",
+            "transcriptError": ready_error,
+            "transcriptModel": model_name,
+            "transcriptLanguage": language,
+            "transcriptMixed": mixed,
+            "transcriptUpdated": now_iso(),
+        })
+        security.bump_revision()
+        return JSONResponse({"error": ready_error, "memo": updated or memo, "stats": build_heatmap_and_stats()}, status_code=400)
+
+    updated = update_memo_transcript(mid, {
+        "transcriptStatus": "queued",
+        "transcriptError": None,
+        "transcriptModel": model_name,
+        "transcriptLanguage": language,
+        "transcriptMixed": mixed,
+        "transcriptUpdated": now_iso(),
+    })
+    transcription_queue.enqueue(mid, language=language, model=model_name, mixed=mixed)
+    security.bump_revision()
+    return JSONResponse({"memo": updated or memo, "stats": build_heatmap_and_stats(), "jobQueued": True}, status_code=202)
 
 
 async def api_memo_detail(request: Request):
@@ -337,8 +589,11 @@ async def api_memo_detail(request: Request):
     if request.method == "PATCH":
         try:
             patch = await request.json()
-            memo = update_memo(mid, patch)
+            expected = patch.pop("expectedUpdated", None) if isinstance(patch, dict) else None
+            memo = update_memo(mid, patch, expected_updated=str(expected) if expected else None)
             return JSONResponse({"memo": memo, "stats": build_heatmap_and_stats()})
+        except MemoConflictError as exc:
+            return JSONResponse({"error": str(exc), "conflict": True, "current": exc.current}, status_code=409)
         except FileNotFoundError:
             return JSONResponse({"error": "Memo not found"}, status_code=404)
     if request.method == "DELETE":
@@ -353,6 +608,7 @@ async def api_notes(request: Request):
     if request.method == "GET":
         return JSONResponse({"notes": list_notes()})
     payload = await request.json()
+    payload["source"] = "note" if _is_loopback(request) else "lan-note"
     note = save_note(new_id(NOTES_DIR, payload.get("id") or payload.get("title") or "untitled-note"), payload)
     return JSONResponse({"note": note, "stats": build_heatmap_and_stats()}, status_code=201)
 
@@ -434,7 +690,7 @@ async def api_upload(request: Request):
         return JSONResponse({"error": "File empty or larger than 25 MB"}, status_code=400)
     orig = Path(getattr(file, "filename", "upload.bin") or "upload.bin").name
     ext = Path(orig).suffix.lower() or mimetypes.guess_extension(getattr(file, "content_type", "") or "") or ".bin"
-    if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".webm", ".wav", ".mp3", ".m4a", ".ogg", ".mp4", ".pdf", ".txt", ".md"):
+    if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".webm", ".wav", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".flac", ".3gp", ".amr", ".mp4", ".pdf", ".txt", ".md"):
         ext = ".bin"
     safe_stem = slugify(Path(orig).stem, "asset")[:40]
     fname = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}_{safe_stem}{ext}"
@@ -455,7 +711,7 @@ async def api_attachment(request: Request):
     p = safe_child(ATTACHMENTS_DIR, fname)
     if not p.is_file():
         return JSONResponse({"error": "Not found"}, status_code=404)
-    inline = p.suffix.lower() in {".png", ".jpeg", ".jpg", ".gif", ".webp", ".mp3", ".wav", ".m4a", ".webm", ".ogg", ".mp4"}
+    inline = p.suffix.lower() in {".png", ".jpeg", ".jpg", ".gif", ".webp", ".mp3", ".wav", ".m4a", ".webm", ".ogg", ".opus", ".aac", ".flac", ".3gp", ".amr", ".mp4"}
     return FileResponse(p, filename=None if inline else fname, headers={
         "Content-Security-Policy": "default-src 'none'; sandbox",
         "X-Content-Type-Options": "nosniff",
@@ -481,7 +737,9 @@ async def api_llm_bundle(request: Request):
     if recent:
         parts.append("\n---\n# Latest 25 Entries\n")
         for m in recent:
-            parts.append(f"\n### [{m['created']}] #{m['channel']} (`{m['id']}`)\n{m['body']}\n")
+            spoken = (m.get("transcriptCorrection") or m.get("transcript") or "").strip()
+            tr_block = f"\n> **Transcript:** {spoken}" if spoken else ""
+            parts.append(f"\n### [{m['created']}] #{m['channel']} (`{m['id']}`)\n{m['body']}{tr_block}\n")
             if m.get("highlights"):
                 parts.append("**Resonance Highlights:**")
                 for h in m["highlights"]:
@@ -586,6 +844,7 @@ async def api_import_obsidian(request: Request):
                 "channel": channel,
                 "kind": "note",
                 "body": clean_body,
+                "source": "obsidian-import",
             })
             imported.append(title)
         except Exception:

@@ -22,16 +22,25 @@ import type {
 export class ApiError extends Error {
   status: number;
   needsPair?: boolean;
-  constructor(message: string, status: number, needsPair?: boolean) {
+  data?: any;
+  constructor(message: string, status: number, needsPair?: boolean, data?: any) {
     super(message);
     this.status = status;
     this.needsPair = needsPair;
+    this.data = data;
   }
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const timeoutMs =
+    url === '/api/auth/status' ? 5000
+    : url === '/api/bootstrap' ? 10000
+    : url === '/api/memos' ? 15000
+    : url === '/api/upload' || url === '/api/voice/memos' || url.endsWith('/transcribe') ? 180000
+    : undefined;
   const res = await fetch(url, {
     credentials: 'same-origin',
+    signal: timeoutMs ? AbortSignal.timeout?.(timeoutMs) : undefined,
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
@@ -46,7 +55,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     throw new ApiError(text || `HTTP ${res.status}`, res.status);
   }
   if (!res.ok) {
-    throw new ApiError(data.error || `Request failed (${res.status})`, res.status, !!data.needsPair);
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status, !!data.needsPair, data);
   }
   return data as T;
 }
@@ -68,7 +77,7 @@ export const api = {
       patch ? { method: 'PATCH', body: JSON.stringify(patch) } : undefined),
   authStatus: () => req<AuthStatus>('/api/auth/status'),
   pairPin: (pin: string) =>
-    req<{ ok: boolean }>('/api/auth/pair', {
+    req<{ ok: boolean; vaultId?: string; pairingId?: string; scopeId?: string }>('/api/auth/pair', {
       method: 'POST',
       body: JSON.stringify({ pin }),
     }),
@@ -78,6 +87,7 @@ export const api = {
       method: 'POST',
     }),
   bootstrap: () => req<BootstrapData>('/api/bootstrap'),
+  revision: () => req<{ revision: string }>('/api/bootstrap?revision=1', { signal: AbortSignal.timeout?.(8000) }),
   saveSettings: (patch: Partial<Settings>) =>
     req<Settings>('/api/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
 
@@ -134,8 +144,18 @@ export const api = {
     return req<{ memos: Memo[]; stats: StatsData }>(`/api/memos${qs ? `?${qs}` : ''}`);
   },
   createMemo: (payload: Partial<Memo> & { body: string }) =>
-    req<{ memo: Memo; stats: StatsData }>('/api/memos', { method: 'POST', body: JSON.stringify(payload) }),
-  updateMemo: (id: string, patch: Partial<Memo>) =>
+    req<{ memo?: Memo; deleted?: boolean; stats: StatsData }>('/api/memos', { method: 'POST', body: JSON.stringify(payload) }),
+  createVoiceMemo: (formData: FormData) =>
+    req<{ memo?: Memo; deleted?: boolean; duplicate?: boolean; jobQueued?: boolean; stats: StatsData }>('/api/voice/memos', {
+      method: 'POST',
+      body: formData,
+    }),
+  transcribeMemo: (id: string, opts?: { language?: string; model?: string; mixed?: boolean }) =>
+    req<{ memo: Memo; stats: StatsData; jobQueued?: boolean; error?: string }>(
+      `/api/memos/${encodeURIComponent(id)}/transcribe`,
+      { method: 'POST', body: JSON.stringify(opts || {}) }
+    ),
+  updateMemo: (id: string, patch: Partial<Memo> & { expectedUpdated?: string }) =>
     req<{ memo: Memo; stats: StatsData }>(`/api/memos/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),

@@ -8,6 +8,10 @@ Ctrl+K opens search. Alt+P toggles the drawing overlay. Type [[ to link a note a
 
 ## Protect your notes
 
+Open each vault on one PC at a time. Quit Verriera and let OneDrive or Dropbox finish syncing on both PCs before switching. Local locks cannot coordinate different PCs.
+
+Settings → Vault & Integrations shows the backup count and folder. Seven automatic daily ZIPs rotate in verriera-backups beside the vault. Manual backups remain until you delete them.
+
 Quit before upgrading. Keep a private backup of the whole vault folder. Copy that folder into the new installation before launching. Never share your installed folder. Share packs can contain journal entries, files and audio. They have attachment limits of 4 MB per file and 14 MB total and omit settings.
 
 Notes and any saved cloud key are unencrypted on disk. Other users and programs on this computer can access the local service. Phone access is off by default. It uses unencrypted HTTP and allows paired devices to read and edit the vault. Use only a trusted private network and keep the PIN and QR code private.

@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, 
 import type { PhoneInfo, Settings, UILanguage, WhisperStatus } from '../types';
 import { api, type StorageInfo } from '../api';
 import { requestPersistence } from '../lib/sync';
-import { browserSpeechSupported, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
+import { browserSpeechSupported, getBrowserCapabilities, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
 import { t, UI_LANGUAGES } from '../lib/i18n';
 import { sortedLanguages, type DictationLanguage } from '../lib/languages';
 
@@ -43,6 +43,7 @@ function StoragePanel({ lang, host }: { lang: UILanguage; host: boolean }) {
   return (
     <div className="storage-panel">
       {host && <>
+        <div role="note">{t(lang, 'writerWarning')}</div>
         {info && <>
           <div>{t(lang, 'vaultFiles')} · {info.fileCount} · {size(info.vaultBytes)}</div>
           <div>{t(lang, 'backups')} · {info.backups} {info.latest && ' · ' + new Date(info.latest * 1000).toLocaleString(lang)}</div>
@@ -72,6 +73,9 @@ interface SettingsModalProps {
   whisper: WhisperStatus;
   vaultPath: string;
   screenPenAvailable: boolean;
+  canInstallPwa?: boolean;
+  isStandalone?: boolean;
+  onInstallPwa?: () => void;
   onClose: () => void;
   onSave: (patch: Partial<Settings>) => void;
   onWhisperStatusChange: (status: WhisperStatus) => void;
@@ -110,6 +114,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   whisper,
   vaultPath,
   screenPenAvailable,
+  canInstallPwa,
+  isStandalone,
+  onInstallPwa,
   onClose,
   onSave,
   onWhisperStatusChange,
@@ -197,6 +204,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const badge = voiceEngineBadge(resolved, whisper, lang);
   const autoBadge = voiceEngineBadge(resolveVoiceEngine({ ...settings, voiceEngine: 'auto' }, whisper), whisper, lang);
   const hasBrowser = browserSpeechSupported();
+  const caps = getBrowserCapabilities();
   const isCpuLarge = !whisper.cuda && (settings.whisperModel || '').includes('large');
 
   const handleSaveCloud = async () => {
@@ -547,7 +555,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="settings-sec-title">{t(lang, 'phoneAccess')}</span>
                 {phoneInfo && (
                   <span className={`memo-badge ${settings.lanAccess ? 'voice' : ''}`}>
-                    {settings.lanAccess ? 'Wi-Fi ON' : 'PC Only'}
+                    {!settings.lanAccess ? 'PC Only' : phoneInfo.url.startsWith('https://') ? 'HTTPS ON' : 'Wi-Fi HTTP'}
                   </span>
                 )}
               </button>
@@ -573,23 +581,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {openSec.phone && (
               <div className="settings-sec-body">
                 {phoneErr === 'remote' ? (
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                    {t(lang, 'phoneHostOnly')}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12, color: 'var(--text-secondary)' }}>
+                    <div>{t(lang, 'phoneHostOnly')}</div>
+                    {!caps.secureContext && (
+                      <div className="phone-guide-box" style={{ fontSize: 11.8, lineHeight: 1.45 }}>
+                        {t(lang, 'httpMicNotice')}
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{t(lang, 'bgSyncDisclosure')}</div>
+                    {caps.secureContext && !isStandalone && (
+                      canInstallPwa && onInstallPwa ? (
+                        <button type="button" className="btn btn-primary" style={{ alignSelf: 'flex-start', height: 30, fontSize: 12 }} onClick={onInstallPwa}>
+                          <Smartphone size={13} /> {t(lang, 'installApp')}
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{t(lang, 'installAppHint')}</span>
+                      )
+                    )}
                   </div>
                 ) : (
                   <>
-                    <div className="phone-guide-box">
-                      <div className="phone-guide-title">{t(lang, 'phoneGuideTitle')}</div>
-                      <ol className="phone-steps">
-                        <li>{t(lang, 'phoneStep1')}</li>
-                        <li>{t(lang, 'phoneStep2')}</li>
-                        <li>{t(lang, 'phoneStep3')}</li>
-                        <li>{t(lang, 'phoneStep4')}</li>
-                      </ol>
-                      <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--rose)', lineHeight: 1.45 }}>
-                        {t(lang, 'phoneHttpsNote')}
+                    <div className="phone-guide-box" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div className="phone-guide-title">
+                        {phoneInfo?.url.startsWith('https://') ? 'Tailscale · HTTPS active' : t(lang, 'phoneGuideTitle')}
+                      </div>
+                      <div style={{ fontSize: 11.8, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                        <strong>{t(lang, 'modeWifiTitle')}</strong><br />
+                        {t(lang, 'modeWifiDesc')}
+                      </div>
+                      <div style={{ fontSize: 11.8, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                        <strong>{t(lang, 'modeHttpsTitle')}</strong><br />
+                        {t(lang, 'modeHttpsDesc')}
+                      </div>
+                      <div style={{ fontSize: 11.8, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                        <strong>{t(lang, 'modeTailscaleTitle')}</strong><br />
+                        {t(lang, 'modeTailscaleDesc')}
+                      </div>
+                      {phoneInfo?.url.startsWith('https://') && (
+                        <div style={{ fontSize: 11.8, color: 'var(--accent)', lineHeight: 1.45, paddingTop: 4, borderTop: '1px solid rgba(255,255,255,0.07)' }}>
+                          {t(lang, 'privatePhoneGuide')}
+                        </div>
+                      )}
+                      <div style={{ fontSize: 11.3, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                        {t(lang, 'bgSyncDisclosure')}
                       </div>
                     </div>
+                    {caps.secureContext && !isStandalone && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                        {canInstallPwa && onInstallPwa ? (
+                          <button type="button" className="btn btn-primary" style={{ height: 30, fontSize: 12 }} onClick={onInstallPwa}>
+                            <Smartphone size={13} /> {t(lang, 'installApp')}
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{t(lang, 'installAppHint')}</span>
+                        )}
+                      </div>
+                    )}
 
                     {phoneInfo && (
                       <div className="phone-pair-box">
@@ -600,7 +647,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         )}
                         <div className="phone-pair-details">
                           <div className="phone-detail-row">
-                            <span className="phone-detail-lbl">Wi-Fi URL</span>
+                            <span className="phone-detail-lbl">{phoneInfo.url.startsWith('https://') ? 'HTTPS URL' : 'Wi-Fi URL'}</span>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <code className="phone-code">{phoneInfo.url}</code>
                               <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title={t(lang, 'copy')} onClick={handleCopyPhoneUrl}>

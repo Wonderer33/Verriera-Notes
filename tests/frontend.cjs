@@ -100,7 +100,13 @@ async function test() {
   let calls = 0;
   const api = { createMemo: () => { calls++; return new Promise(resolve => { release = resolve; }); } };
   const sync = load('lib/sync.ts', { '../api': { api, ApiError: class extends Error {} } });
-  sync.enqueueOfflineMemo({ body: 'one' });
+  const { item } = sync.enqueueOfflineMemo({ body: 'one' });
+  assert.equal(sync.isNetworkError(new DOMException('Timed out', 'TimeoutError')), true);
+  let firstSend;
+  const post = api.createMemo;
+  api.createMemo = async payload => { firstSend = payload; throw new TypeError('lost response'); };
+  await assert.rejects(sync.sendQueuedMemo(item), /lost response/);
+  api.createMemo = payload => { assert.deepEqual(payload, firstSend); return post(); };
   const a = sync.flushSyncQueue();
   const b = sync.flushSyncQueue();
   sync.enqueueOfflineMemo({ body: 'two' });
@@ -160,5 +166,259 @@ async function test() {
   assert.match(languages.englishOnlyConflictMessage('small.en', 'bg'), /^Моделът small\.en /);
   assert.equal(languages.externalLanguageCode('jw'), 'jv');
   console.log('English-only model guard and language codes passed.');
+
+  // Minimal in-memory IndexedDB stub to test offlineStore.ts and syncEngine.ts end-to-end.
+  function makeMockIndexedDB() {
+    const dbs = new Map();
+    let failQuota = false;
+    const makeReq = (resultFn) => {
+      const req = { result: undefined, error: null, onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null };
+      queueMicrotask(() => {
+        try {
+          req.result = resultFn();
+          req.onsuccess?.({ target: req });
+        } catch (err) {
+          req.error = err;
+          req.onerror?.({ target: req });
+        }
+      });
+      return req;
+    };
+    const keyOf = (storeMeta, val, key) => {
+      if (key !== undefined) return JSON.stringify(key);
+      if (Array.isArray(storeMeta.keyPath)) return JSON.stringify(storeMeta.keyPath.map(k => val[k]));
+      if (typeof storeMeta.keyPath === 'string') return JSON.stringify(val[storeMeta.keyPath]);
+      return JSON.stringify(key);
+    };
+    const idb = {
+      setFailQuota: (v) => { failQuota = v; },
+      IDBKeyRange: { bound: (lower, upper) => ({ lower, upper }) },
+      open: (name) => {
+        const req = { result: undefined, error: null, onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null };
+        queueMicrotask(() => {
+          let meta = dbs.get(name);
+          const isNew = !meta;
+          if (!meta) { meta = new Map(); dbs.set(name, meta); }
+          const db = {
+            objectStoreNames: { contains: (s) => meta.has(s) },
+            createObjectStore: (s, opts = {}) => { meta.set(s, { keyPath: opts.keyPath, rows: new Map() }); },
+            close: () => {},
+            transaction: (names, mode) => {
+              const tx = { error: null, oncomplete: null, onabort: null, onerror: null };
+              let pending = 0;
+              let doneScheduled = false;
+              const finish = () => {
+                if (doneScheduled || pending > 0 || tx.error) return;
+                doneScheduled = true;
+                setImmediate(() => { if (pending === 0 && !tx.error) tx.oncomplete?.(); else doneScheduled = false; });
+              };
+              const track = (fn) => {
+                pending++;
+                const r = makeReq(() => {
+                  try { return fn(); }
+                  catch (e) { tx.error = e; tx.onerror?.(); tx.onabort?.(); throw e; }
+                  finally { pending--; finish(); }
+                });
+                return r;
+              };
+              tx.objectStore = (s) => {
+                const sm = meta.get(s);
+                return {
+                  get: (k) => track(() => sm.rows.get(JSON.stringify(k))),
+                  getAll: (range) => track(() => {
+                    const rows = [...sm.rows.values()];
+                    if (!range) return rows;
+                    return rows.filter(r => r.sessionId === range.lower[0]);
+                  }),
+                  getAllKeys: () => track(() => [...sm.rows.keys()].map(k => JSON.parse(k))),
+                  put: (val, k) => track(() => {
+                    if (failQuota) { const e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; throw e; }
+                    sm.rows.set(keyOf(sm, val, k), val);
+                    return undefined;
+                  }),
+                  delete: (k) => track(() => { sm.rows.delete(JSON.stringify(k)); return undefined; }),
+                  openCursor: (range) => {
+                    const r = { result: null, onsuccess: null };
+                    pending++;
+                    queueMicrotask(() => {
+                      const matches = [...sm.rows.entries()].filter(([, v]) => !range || v.sessionId === range.lower[0]);
+                      let i = 0;
+                      const step = () => {
+                        if (i >= matches.length) { r.result = null; r.onsuccess?.(); pending--; finish(); return; }
+                        const [mk] = matches[i++];
+                        r.result = { delete: () => sm.rows.delete(mk), continue: () => queueMicrotask(step) };
+                        r.onsuccess?.();
+                      };
+                      step();
+                    });
+                    return r;
+                  },
+                };
+              };
+              setImmediate(finish);
+              return tx;
+            },
+          };
+          req.result = db;
+          if (isNew) req.onupgradeneeded?.({ target: req });
+          req.onsuccess?.({ target: req });
+        });
+        return req;
+      },
+    };
+    return idb;
+  }
+
+  const mockIdb = makeMockIndexedDB();
+  global.indexedDB = mockIdb;
+  global.IDBKeyRange = mockIdb.IDBKeyRange;
+  global.localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  };
+
+  const offlineStore = load('lib/offlineStore.ts');
+  assert.match(offlineStore.localIsoNow(), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+  assert.match(offlineStore.newLocalId(), /^offline-\d+-[a-z0-9]+$/);
+  assert.equal(offlineStore.memoKeyLocal('offline-123-abc'), 'offline_123_abc');
+  assert.deepEqual(offlineStore.extractTagsLocal('Idea #bulgaria #test/sub https://x.com/#skip'), ['bulgaria', 'test/sub']);
+  assert.deepEqual(offlineStore.extractWikilinksLocal('See [[Project#Sec|alias]] and [[Idea]]'), ['Project', 'Idea']);
+
+  const scopeA = { scopeId: 'remote:v_1:p_1', vaultId: 'v_1', pairingId: 'p_1', isRemote: true, updatedAt: offlineStore.localIsoNow() };
+  const scopeA2 = { scopeId: 'remote:v_1:p_2', vaultId: 'v_1', pairingId: 'p_2', isRemote: true, updatedAt: offlineStore.localIsoNow() };
+  const scopeB = { scopeId: 'remote:v_2:p_x', vaultId: 'v_2', pairingId: 'p_x', isRemote: true, updatedAt: offlineStore.localIsoNow() };
+
+  // Legacy queue migration into IndexedDB.
+  storage.set('atrium.syncQueue', JSON.stringify([{ localId: 'offline-100-leg', queuedAt: '2026-12-20T10:00:00+02:00', payload: { body: 'Legacy text #old', channel: 'inbox' } }]));
+  assert.equal(await offlineStore.migrateLegacySyncQueue(scopeA), 1);
+  assert.equal(storage.get('atrium.syncQueue'), undefined);
+
+  // Interrupted recording chunk recovery.
+  await offlineStore.startRecordingSession({
+    sessionId: 'rec-1', ...scopeA, channel: 'inbox', created: '2026-12-20T10:05:00+02:00',
+    timezone: 'Europe/Sofia', body: 'With note', attachments: [], mime: 'audio/webm',
+    filename: 'voice_rec1.webm', whisperLanguage: 'auto', whisperModel: 'large-v3', whisperMixed: true, startedAt: '2026-12-20T10:05:00+02:00',
+  });
+  await offlineStore.saveRecordingChunk('rec-1', 0, new Blob(['chunk1'], { type: 'audio/webm' }));
+  await offlineStore.saveRecordingChunk('rec-1', 1, new Blob(['chunk2'], { type: 'audio/webm' }));
+  const recovered = await offlineStore.recoverInterruptedRecordings();
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].body, 'With note');
+  assert.equal(recovered[0].recovered, true);
+  assert.equal((await offlineStore.getOfflineAudioBlob(recovered[0].localId)).size, 12);
+
+  // Storage quota failure must reject cleanly without losing existing entries.
+  mockIdb.setFailQuota(true);
+  await assert.rejects(offlineStore.commitOfflineEntry({ ...recovered[0], localId: 'offline-quota-1' }), /full/i);
+  mockIdb.setFailQuota(false);
+  assert.equal((await offlineStore.listOfflineEntries(scopeA.scopeId)).length, 2);
+
+  // Vault / pairing isolation & syncEngine tests.
+  class TestApiError extends Error {
+    constructor(msg, status, needsPair = false, data = undefined) { super(msg); this.status = status; this.needsPair = needsPair; this.data = data; }
+  }
+  const callsLog = [];
+  let mode = 'ok';
+  const mockApi = {
+    createMemo: async (payload) => {
+      callsLog.push(['memo', payload.id]);
+      if (mode === 'auth') throw new TestApiError('Pair required', 401, true);
+      if (mode === 'net') throw new TypeError('Failed to fetch');
+      return { memo: { id: offlineStore.memoKeyLocal(payload.id), channel: payload.channel, body: payload.body, created: payload.created, updated: payload.created, date: payload.created.slice(0, 10), pinned: false, kind: 'text', attachments: [], tags: [], links: [], tasks: [], urls: [], path: '' }, stats: {} };
+    },
+    createVoiceMemo: async (fd) => {
+      callsLog.push(['voice', fd.get('id')]);
+      if (mode === 'auth') throw new TestApiError('Pair required', 401, true);
+      return { memo: { id: offlineStore.memoKeyLocal(fd.get('id')), channel: fd.get('channel'), body: fd.get('body'), audio: '/api/attachments/v.webm', transcriptStatus: 'queued', created: fd.get('created'), updated: fd.get('created'), date: String(fd.get('created')).slice(0, 10), pinned: false, kind: 'voice', attachments: [], tags: [], links: [], tasks: [], urls: [], path: '' }, stats: {} };
+    },
+    updateMemo: async (id, patch) => {
+      callsLog.push(['patch', id]);
+      if (mode === 'conflict') throw new TestApiError('Changed on PC', 409, false, { conflict: true, current: { id, body: 'PC version' } });
+      return { memo: { id, body: patch.body }, stats: {} };
+    },
+    deleteMemo: async (id) => {
+      callsLog.push(['delete', id]);
+      throw new TestApiError('Missing', 404);
+    },
+  };
+  const syncEngine = load('lib/syncEngine.ts', {
+    '../api': { api: mockApi, ApiError: TestApiError },
+    './offlineStore': offlineStore,
+    './sync': sync,
+  });
+  assert.equal(syncEngine.isScopeTrusted(scopeA, scopeA), true);
+  assert.equal(syncEngine.isScopeTrusted(scopeA, scopeA2), false);
+  assert.equal(syncEngine.isScopeTrusted(scopeA, scopeB), false);
+
+  // Entries under scopeA must NEVER be sent to scopeB or scopeA2.
+  const qRes = await syncEngine.flushOfflineQueue({ scope: scopeB, force: true });
+  assert.equal(qRes.pushed, 0);
+  assert.equal(qRes.quarantined, 2);
+  assert.equal(callsLog.length, 0);
+
+  // 401 stops sync immediately without dropping items.
+  mode = 'auth';
+  const aRes = await syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  assert.equal(aRes.needsPair, true);
+  assert.equal(aRes.remaining, 2);
+
+  // Normal online flush uploads text + voice memo and clears blobs after ack.
+  mode = 'ok';
+  const okRes = await syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  assert.equal(okRes.pushed, 2);
+  assert.equal(okRes.remaining, 0);
+  assert.equal(await offlineStore.getOfflineAudioBlob(recovered[0].localId), null);
+
+  // Tombstone deletion + 404 idempotency + 409 edit conflict preservation.
+  await offlineStore.putPendingEdit({ editId: 'memo:m_gone', ...scopeA, memoId: 'm_gone', op: 'delete', retryCount: 0, nextRetryAt: 0, createdAt: '', updatedAt: '' });
+  await offlineStore.putPendingEdit({ editId: 'memo:m_conf', ...scopeA, memoId: 'm_conf', op: 'patch', patch: { body: 'Phone edit' }, baseUpdated: 't1', retryCount: 0, nextRetryAt: 0, createdAt: '', updatedAt: '' });
+  // Before flush, m_gone is hidden by its local tombstone so pulls cannot resurrect it.
+  const preMerged = syncEngine.mergeServerAndLocalMemos(
+    [{ id: 'm_gone', body: 'Gone', created: '2026-12-20T09:00:00+02:00' }, { id: 'm_conf', body: 'PC version', created: '2026-12-20T09:01:00+02:00' }],
+    [], await offlineStore.listPendingEdits(scopeA.scopeId), scopeA.scopeId, new Map()
+  );
+  assert.equal(preMerged.length, 1);
+  assert.equal(preMerged[0].id, 'm_conf');
+  mode = 'conflict';
+  const edRes = await syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  // 404 delete completed idempotently and cleared the tombstone; 409 edit stayed conflicted.
+  assert.equal(edRes.conflicts, 1);
+  assert.equal(edRes.remaining, 1);
+  const merged = syncEngine.mergeServerAndLocalMemos(
+    [{ id: 'm_conf', body: 'PC version', created: '2026-12-20T09:01:00+02:00' }],
+    [{ ...recovered[0], localId: 'offline-dup-1' }],
+    await offlineStore.listPendingEdits(scopeA.scopeId),
+    scopeA.scopeId,
+    new Map()
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].body, 'Phone edit');
+  assert.equal(merged[0].syncState, 'conflict');
+  assert.equal(merged[0].conflictServer.body, 'PC version');
+  // Deduplicate offline-dup-1 when server copy offline_dup_1 arrives.
+  const deduped = syncEngine.mergeServerAndLocalMemos(
+    [{ id: 'offline_dup_1', body: 'Server copy', created: '2026-12-20T10:05:00+02:00' }],
+    [{ ...recovered[0], localId: 'offline-dup-1' }],
+    [],
+    scopeA.scopeId,
+    new Map()
+  );
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].id, 'offline_dup_1');
+
+  // Safe rebind only allowed for same vaultId.
+  await offlineStore.commitOfflineEntry({ ...recovered[0], localId: 'offline-rebind-1', syncState: 'quarantined' });
+  await assert.rejects(offlineStore.rebindScopeEntries('v_1', scopeB), /different vault/i);
+  assert.equal(await offlineStore.rebindScopeEntries('v_1', scopeA2), 2);
+  console.log('IndexedDB offline store, recovery, isolation, conflicts and sync engine passed.');
+  if (typeof syncEngine.closeSyncTabChannel === 'function') syncEngine.closeSyncTabChannel();
 }
-test().catch(error => { console.error(error); process.exitCode = 1; });
+let frontendTestFinished = false;
+process.on('beforeExit', () => {
+  if (!frontendTestFinished) {
+    console.error('ERROR: tests/frontend.cjs exited before completing all async assertions!');
+    process.exitCode = 1;
+  }
+});
+test().then(() => { frontendTestFinished = true; }).catch(error => { frontendTestFinished = true; console.error(error); process.exitCode = 1; });

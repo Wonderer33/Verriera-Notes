@@ -1,5 +1,7 @@
 # Local user data, credentials and machine-specific settings
 /vault/
+/.vault.writer.lock
+/phone-https.txt
 /verriera-backups/
 /logs/
 /python_path.txt

@@ -19,10 +19,11 @@ interface CommandPaletteProps {
   lang: UILanguage;
   open: boolean;
   channels: Channel[];
+  memos: Memo[];
   notes: Note[];
   canvases: CanvasSummary[];
   onClose: () => void;
-  onOpenChannel: (id: string) => void;
+  onOpenChannel: (id: string, memoId?: string) => void;
   onOpenNote: (id: string) => void;
   onOpenCanvas: (id: string) => void;
   onTogglePen: () => void;
@@ -35,6 +36,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   lang,
   open,
   channels,
+  memos,
   notes,
   canvases,
   onClose,
@@ -60,18 +62,42 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [open]);
 
   React.useEffect(() => {
-    if (!open || q.trim().length < 2) {
+    const needle = q.trim().toLowerCase();
+    if (!open || needle.length < 2) {
       setMemoHits([]);
       return;
     }
+    // Always search the local snapshot + pending offline entries immediately (works offline!).
+    const localMatches = memos
+      .filter((m) => {
+        const hl = (m.highlights || []).map((h) => `${h.quote || ''} ${h.note || ''}`).join(' ');
+        const tr = `${m.transcript || ''} ${m.transcriptCorrection || ''}`;
+        return (
+          m.body.toLowerCase().includes(needle) ||
+          tr.toLowerCase().includes(needle) ||
+          hl.toLowerCase().includes(needle) ||
+          String(m.source || '').toLowerCase().includes(needle) ||
+          m.channel.toLowerCase().includes(needle) ||
+          m.tags.some((tg) => tg.toLowerCase().includes(needle))
+        );
+      })
+      .reverse()
+      .slice(0, 25);
+    setMemoHits(localMatches);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    let active = true;
     const timer = window.setTimeout(() => {
       api
         .search(q)
-        .then((res) => setMemoHits(res.memos.slice(0, 6)))
+        .then((res) => {
+          if (!active) return;
+          const seen = new Set(localMatches.map((m) => m.id));
+          setMemoHits([...localMatches, ...res.memos.filter((m) => !seen.has(m.id))].slice(0, 25));
+        })
         .catch(() => {});
-    }, 140);
-    return () => window.clearTimeout(timer);
-  }, [open, q]);
+    }, 180);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [open, q, memos]);
 
   const items = React.useMemo(() => {
     const low = q.trim().toLowerCase();
@@ -94,7 +120,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }));
 
     const noteItems = notes
-      .filter((n) => !low || n.title.toLowerCase().includes(low))
+      .filter((n) => !low || n.title.toLowerCase().includes(low) || n.body.toLowerCase().includes(low) || String(n.source || "").toLowerCase().includes(low))
       .slice(0, 5)
       .map((n) => ({
         key: `note_${n.id}`,
@@ -120,7 +146,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       label: starterMemo(lang, m).body.replace(/\s+/g, ' ').slice(0, 68),
       hint: `#${channels.find(c => c.id === m.channel)?.name || m.channel}`,
       icon: 'memo',
-      run: () => onOpenChannel(m.channel),
+      run: () => onOpenChannel(m.channel, m.id),
     }));
 
     return [...chItems, ...noteItems, ...cvItems, ...mItems, ...actions];

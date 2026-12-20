@@ -1,10 +1,24 @@
 import { starterTarget } from '../lib/starter';
+import { clipDraft } from '../lib/clipDraft';
+import {
+  MAX_AUDIO_BYTES,
+  discardRecordingSession,
+  localIsoNow,
+  localTimeZone,
+  newLocalId,
+  saveRecordingChunk,
+  startRecordingSession,
+  type ScopeIdentity,
+} from '../lib/offlineStore';
 import React from 'react';
 import {
+  AlertTriangle,
   ArrowDownUp,
+  ArrowUp,
   CalendarDays,
   Check,
   CheckSquare,
+  Download,
   Edit3,
   FilePlus2,
   FileText,
@@ -17,7 +31,7 @@ import {
   Network,
   Paperclip,
   Pin,
-  Send,
+  RefreshCw,
   Share2,
   Sparkles,
   Square,
@@ -31,7 +45,7 @@ import { api } from '../api';
 import { appConfirm } from './AppDialog';
 import { MarkdownView } from './MarkdownView';
 import { formatDateHeading, formatTimeShort, toggleTaskLine, useTTS } from '../lib/tts';
-import { limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
+import { getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
 import { localeOf, t } from '../lib/i18n';
 import {
   englishOnlyConflict,
@@ -43,6 +57,19 @@ import {
 import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from './RichLinkCard';
 import { triggerDownload } from './SharePackModal';
 
+export interface VoiceMemoDraftMeta {
+  channel: string;
+  body: string;
+  created?: string;
+  attachments: Attachment[];
+  filename: string;
+  mime: string;
+  language: string;
+  model?: string;
+  mixed: boolean;
+  sessionId?: string;
+}
+
 interface StreamViewProps {
   channel: Channel | null; // null = All channels
   channels: Channel[];
@@ -50,14 +77,23 @@ interface StreamViewProps {
   notes: Note[];
   canvases: CanvasSummary[];
   selectedDate: string | null;
+  searchTarget: { id: string } | null;
+  onSearchDone: () => void;
   jumpTarget: { date: string } | null;
   onClearDate: () => void;
   onClearTag: () => void;
   selectedTag: string | null;
   settings: Settings;
   whisper: WhisperStatus;
+  activeScope?: ScopeIdentity | null;
+  storageAlert?: string | null;
+  onExportRecovery?: () => void;
   onClearFilters: () => void;
-  onCreateMemo: (payload: Partial<Memo> & { body: string }) => Promise<boolean>;
+  onCreateMemo: (payload: Partial<Memo> & { body: string }, draftKey?: string) => Promise<boolean>;
+  onCreateVoiceMemo: (audio: Blob, meta: VoiceMemoDraftMeta, draftKey?: string) => Promise<boolean>;
+  onRetryEntry?: (localId: string) => Promise<void>;
+  onRetryTranscript?: (memoId: string) => Promise<void>;
+  onResolveConflict?: (memo: Memo, action: 'keep_mine' | 'keep_pc' | 'save_both') => Promise<void>;
   onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
   onDeleteMemo: (id: string) => Promise<void>;
   onWikilink: (target: string) => void;
@@ -77,14 +113,23 @@ export const StreamView: React.FC<StreamViewProps> = ({
   notes,
   canvases,
   selectedDate,
+  searchTarget,
+  onSearchDone,
   jumpTarget,
   onClearDate,
   onClearTag,
   selectedTag,
   settings,
   whisper,
+  activeScope,
+  storageAlert,
+  onExportRecovery,
   onClearFilters,
   onCreateMemo,
+  onCreateVoiceMemo,
+  onRetryEntry,
+  onRetryTranscript,
+  onResolveConflict,
   onUpdateMemo,
   onDeleteMemo,
   onWikilink,
@@ -103,38 +148,94 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const [hlTimestamp, setHlTimestamp] = React.useState('');
   const [hlUrl, setHlUrl] = React.useState<string | undefined>(undefined);
   const [hlIsYoutube, setHlIsYoutube] = React.useState(false);
-  const [draft, setDraft] = React.useState('');
-  const [attachments, setAttachments] = React.useState<Attachment[]>([]);
-  const [pendingAudioUrl, setPendingAudioUrl] = React.useState<string | null>(null);
-  const [pendingLang, setPendingLang] = React.useState<string | null>(null);
-  const [targetChannel, setTargetChannel] = React.useState<string>(channel?.id || channels[0]?.id || 'inbox');
+  const draftKey = 'verriera.draft.' + JSON.stringify([channel?.id, selectedDate]);
+  const [restored] = React.useState(() => {
+    try { return JSON.parse(localStorage.getItem(draftKey) || 'null'); }
+    catch { return null; }
+  });
+  const [draft, setDraft] = React.useState<string>(restored?.draft ?? '');
+  const [attachments, setAttachments] = React.useState<Attachment[]>(restored?.attachments ?? []);
+  const [pendingAudioUrl, setPendingAudioUrl] = React.useState<string | null>(restored?.pendingAudioUrl ?? null);
+  const [pendingLang, setPendingLang] = React.useState<string | null>(restored?.pendingLang ?? null);
+  const [targetChannel, setTargetChannel] = React.useState<string>(restored?.targetChannel || channel?.id || channels[0]?.id || 'inbox');
+  const [retryClip, setRetryClip] = React.useState<File | null>(null);
+  const [stagedClipUrl, setStagedClipUrl] = React.useState<string | null>(null);
+  const clearClipAfterSave = React.useRef(false);
+  const sendOnStopRef = React.useRef(false);
+  const [volatile, setVolatile] = React.useState(false);
+  React.useEffect(() => {
+    if (!retryClip) {
+      setStagedClipUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(retryClip);
+    setStagedClipUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [retryClip]);
+  React.useEffect(() => {
+    let active = true;
+    clipDraft(draftKey).then(file => {
+      if (active && file) setRetryClip(prev => prev || file);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [draftKey]);
+  React.useEffect(() => {
+    try {
+      if (draft || attachments.length || pendingAudioUrl) {
+        localStorage.setItem(draftKey, JSON.stringify({ draft, attachments, pendingAudioUrl, pendingLang, targetChannel }));
+      } else localStorage.removeItem(draftKey);
+      if (clearClipAfterSave.current) {
+        clearClipAfterSave.current = false;
+        void clipDraft(draftKey, null).catch(() => setVolatile(true));
+      }
+    } catch { setVolatile(true); }
+  }, [draftKey, draft, attachments, pendingAudioUrl, pendingLang, targetChannel]);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editBody, setEditBody] = React.useState('');
+  const [editingTrId, setEditingTrId] = React.useState<string | null>(null);
+  const [editTrText, setEditTrText] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
 
-  // Voice recording (auto-selects GPU Whisper / Cloud API / Browser Live / Offline Clip)
+  // Refs keeping latest composer state accessible to MediaRecorder onstop without stale closures.
+  const draftRef = React.useRef(draft);
+  const attachmentsRef = React.useRef(attachments);
+  const targetChannelRef = React.useRef(targetChannel);
+  const selectedDateRef = React.useRef(selectedDate);
+  const settingsRef = React.useRef(settings);
+  const activeScopeRef = React.useRef(activeScope);
+  draftRef.current = draft;
+  attachmentsRef.current = attachments;
+  targetChannelRef.current = targetChannel;
+  selectedDateRef.current = selectedDate;
+  settingsRef.current = settings;
+  activeScopeRef.current = activeScope;
+
+  // Voice recording (single-action durable save on Stop; auto local Whisper on PC)
   const [recording, setRecording] = React.useState(false);
   const [transcribing, setTranscribing] = React.useState(false);
   const [recSeconds, setRecSeconds] = React.useState(0);
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
   const browserRecRef = React.useRef<BrowserDictationController | null>(null);
-  const chunksRef = React.useRef<BlobPart[]>([]);
   const timerRef = React.useRef<number | null>(null);
   const streamRef = React.useRef<MediaStream | null>(null);
   const micSession = React.useRef(0);
+  const activeRecSessionRef = React.useRef<string | null>(null);
+  const isRemoteDevice = Boolean(activeScope?.isRemote);
   React.useEffect(() => () => {
     micSession.current++;
     if (timerRef.current) window.clearInterval(timerRef.current);
     browserRecRef.current?.stop();
     const recorder = mediaRecorderRef.current;
     if (recorder) {
-      recorder.onstop = null;
       if (recorder.state !== 'inactive') recorder.stop();
     }
     streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
 
   const activeVoiceEngine = resolveVoiceEngine(settings, whisper);
+  const browserCaps = React.useMemo(() => getBrowserCapabilities(), []);
+
+  const resultRef = React.useRef<HTMLElement>(null);
 
   // Autocomplete
   const [acQuery, setAcQuery] = React.useState<{ type: 'link' | 'tag'; start: number; q: string } | null>(null);
@@ -145,14 +246,11 @@ export const StreamView: React.FC<StreamViewProps> = ({
 
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const audioInputRef = React.useRef<HTMLInputElement | null>(null);
+  const nativeAudioInputRef = React.useRef<HTMLInputElement | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const endRef = React.useRef<HTMLDivElement | null>(null);
   const { speakingId, speak } = useTTS();
   const lang = settings.uiLanguage || 'en';
-
-  React.useEffect(() => {
-    if (channel) setTargetChannel(channel.id);
-  }, [channel?.id]);
 
   const roomEntries = React.useMemo(
     () => channel ? memos.filter(m => m.channel === channel.id) : memos, [memos, channel]
@@ -195,6 +293,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
   }, [filtered]);
 
   const jumpRef = React.useRef<HTMLDivElement>(null);
+  const scrollContainerRef = React.useRef<HTMLDivElement>(null);
+  const prevFilteredCountRef = React.useRef(filtered.length);
+  const forceScrollBottomRef = React.useRef(false);
   const targetDate = selectedDate || jumpTarget?.date;
   const dayCount = targetDate ? roomEntries.filter(m => m.date === targetDate).length : 0;
   const visibleCount = targetDate ? grouped.find(g => g.date === targetDate)?.items.length ?? 0 : 0;
@@ -212,6 +313,34 @@ export const StreamView: React.FC<StreamViewProps> = ({
       endRef.current?.scrollIntoView({ block: 'end' });
     }
   }, [channel?.id, settings.streamOrder, jumpTarget, hasTarget, selectedDate]);
+
+  React.useEffect(() => {
+    const prevCount = prevFilteredCountRef.current;
+    prevFilteredCountRef.current = filtered.length;
+    if (jumpTarget || settings.streamOrder !== 'chat' || filtered.length <= prevCount) {
+      forceScrollBottomRef.current = false;
+      return;
+    }
+    const scroller = scrollContainerRef.current;
+    const nearBottom = scroller
+      ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 180
+      : true;
+    if (forceScrollBottomRef.current || nearBottom) {
+      forceScrollBottomRef.current = false;
+      requestAnimationFrame(() => {
+        endRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+      });
+    }
+  }, [filtered.length, settings.streamOrder, jumpTarget]);
+
+  React.useLayoutEffect(() => {
+    if (!searchTarget) return;
+    if (filterKind !== 'all') { setFilterKind('all'); return; }
+    const card = resultRef.current;
+    card?.scrollIntoView({ block: 'center' });
+    card?.animate?.([{ outline: '2px solid var(--accent)' }, { outline: '2px solid transparent' }], 2200);
+    onSearchDone();
+  }, [searchTarget, filterKind, onSearchDone]);
 
   const showAllEntries = () => {
     setFilterKind('all');
@@ -271,9 +400,39 @@ export const StreamView: React.FC<StreamViewProps> = ({
   };
 
   const handleSubmit = async () => {
-    if ((!draft.trim() && attachments.length === 0 && !pendingAudioUrl) || submitting) return;
+    if (recording || transcribing || (!draft.trim() && attachments.length === 0 && !pendingAudioUrl && !retryClip) || submitting) return;
     setSubmitting(true);
     try {
+      if (settings.streamOrder === 'chat') forceScrollBottomRef.current = true;
+      if (retryClip && activeVoiceEngine !== 'cloud') {
+        const savedOk = await onCreateVoiceMemo(
+          retryClip,
+          {
+            channel: targetChannel,
+            body: draft.trim(),
+            created: selectedDate || undefined,
+            attachments: [...attachments],
+            filename: retryClip.name || `voice_${Date.now()}.webm`,
+            mime: retryClip.type || 'audio/webm',
+            language: settings.whisperLanguage || 'auto',
+            model: settings.whisperModel || undefined,
+            mixed: settings.whisperMixed !== false,
+          },
+          draftKey
+        );
+        if (savedOk) {
+          setRetryClip(null);
+          void clipDraft(draftKey, null).catch(() => setVolatile(true));
+          setDraft('');
+          setAttachments([]);
+          setPendingAudioUrl(null);
+          setPendingLang(null);
+          setAcQuery(null);
+          if (textareaRef.current) textareaRef.current.style.height = '44px';
+          onToast(isRemoteDevice ? t(lang, 'savedOnPhone') : t(lang, 'savedLocally'));
+        }
+        return;
+      }
       await onCreateMemo({
         channel: targetChannel,
         body: draft.trim(),
@@ -283,17 +442,15 @@ export const StreamView: React.FC<StreamViewProps> = ({
         audio: pendingAudioUrl,
         language: pendingLang,
         kind: pendingAudioUrl ? 'voice' : undefined,
-      });
+      }, draftKey);
       setDraft('');
       setAttachments([]);
       setPendingAudioUrl(null);
       setPendingLang(null);
       setAcQuery(null);
       if (textareaRef.current) textareaRef.current.style.height = '44px';
-      if (settings.streamOrder === 'chat') {
-        setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
-      }
     } catch (err: any) {
+      forceScrollBottomRef.current = false;
       onToast(err.message || 'Could not save memo');
     } finally {
       setSubmitting(false);
@@ -346,13 +503,36 @@ export const StreamView: React.FC<StreamViewProps> = ({
     setRecording(false);
   }, []);
 
+  React.useEffect(() => {
+    const pause = () => {
+      if (document.hidden && recording) {
+        try { mediaRecorderRef.current?.requestData?.(); } catch {}
+        stopRecording();
+      }
+    };
+    const onPageHide = () => {
+      if (recording) {
+        try { mediaRecorderRef.current?.requestData?.(); } catch {}
+        stopRecording();
+      }
+    };
+    document.addEventListener('visibilitychange', pause);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', pause);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [recording, stopRecording]);
+
   const toggleRecording = async () => {
     if (recording) {
+      // Clicking Mic again stops recording and stages the playable clip in the composer (does NOT send).
+      sendOnStopRef.current = false;
       stopRecording();
       return;
     }
 
-    // 1. Live Browser Dictation (zero GPU, zero Python deps)
+    // 1. Live Browser Dictation (only when explicitly chosen in Settings)
     if (activeVoiceEngine === 'browser') {
       setRecording(true);
       setRecSeconds(0);
@@ -376,14 +556,21 @@ export const StreamView: React.FC<StreamViewProps> = ({
       return;
     }
 
-    // 2. MediaRecorder engines: local Whisper, cloud Whisper API, or offline Voice Clip
-    // Refuse up front what local Whisper would reject afterwards, so no recording is lost.
-    if (activeVoiceEngine === 'local' && englishOnlyConflict(settings.whisperModel, settings.whisperLanguage)) {
-      onToast(englishOnlyConflictMessage(settings.whisperModel, lang));
+    if (!browserCaps.directMic) {
+      onToast(t(lang, 'nativeRecorderFallback'));
+      nativeAudioInputRef.current?.click();
       return;
     }
+    // 2. MediaRecorder engines:
+    //    - local / auto / record: save playable voice entry immediately on Stop (offline-first, single action!)
+    //    - explicit cloud: preserve existing synchronous cloud behavior.
+    const useImmediateSave = activeVoiceEngine !== 'cloud';
+    if (useImmediateSave && activeVoiceEngine === 'local' && englishOnlyConflict(settings.whisperModel, settings.whisperLanguage)) {
+      onToast(englishOnlyConflictMessage(settings.whisperModel, lang));
+      // Do not block capture completely: warn clearly, still let user record & fix model/language before retry!
+    }
     try {
-      if (activeVoiceEngine === 'local') {
+      if (useImmediateSave && activeVoiceEngine === 'local' && navigator.onLine) {
         api.whisperWarm(settings.whisperModel).catch(() => {});
       }
       const session = ++micSession.current;
@@ -393,73 +580,160 @@ export const StreamView: React.FC<StreamViewProps> = ({
         return;
       }
       streamRef.current = stream;
-      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : 'audio/webm';
-      const rec = new MediaRecorder(stream, { mimeType: mime });
-      chunksRef.current = [];
+      const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+        .find(type => MediaRecorder.isTypeSupported(type));
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+      const chunks: Blob[] = [];
+      const pendingChunkWrites: Promise<void>[] = [];
+      let totalBytes = 0;
+      let chunkSeq = 0;
+      let hitLimit = false;
+      const captureCreated = selectedDateRef.current || localIsoNow();
+      const recSessionId = useImmediateSave ? newLocalId('rec') : '';
+      const chosenMime = rec.mimeType || mime || 'audio/webm';
+      const guessExt = chosenMime.includes('mp4') ? 'm4a' : chosenMime.includes('ogg') ? 'ogg' : 'webm';
+      const recFilename = `voice_${Date.now()}.${guessExt}`;
+
+      if (useImmediateSave && activeScopeRef.current) {
+        activeRecSessionRef.current = recSessionId;
+        void startRecordingSession({
+          sessionId: recSessionId,
+          scopeId: activeScopeRef.current.scopeId,
+          vaultId: activeScopeRef.current.vaultId,
+          pairingId: activeScopeRef.current.pairingId,
+          channel: targetChannelRef.current,
+          created: captureCreated,
+          timezone: localTimeZone(),
+          body: draftRef.current.trim(),
+          attachments: attachmentsRef.current,
+          mime: chosenMime,
+          filename: recFilename,
+          whisperLanguage: settingsRef.current.whisperLanguage || 'auto',
+          whisperModel: settingsRef.current.whisperModel || '',
+          whisperMixed: settingsRef.current.whisperMixed !== false,
+          startedAt: localIsoNow(),
+        }).catch(() => setVolatile(true));
+      }
+
       rec.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-        const blob = new Blob(chunksRef.current, { type: mime });
-        if (blob.size < 400) return;
-
-        // Offline Voice Clip mode (always works with zero STT/GPU!)
-        if (activeVoiceEngine === 'record') {
-          setTranscribing(true);
-          try {
-            const uploaded = await api.uploadFile(blob, `voice_${Date.now()}.webm`);
-            setPendingAudioUrl(uploaded.url);
-            onToast('Offline voice clip attached (click Drop to save)');
-          } catch (err: any) {
-            onToast(err.message || 'Could not save voice clip');
-          } finally {
-            setTranscribing(false);
-          }
-          return;
+        if (!ev.data || ev.data.size === 0) return;
+        chunks.push(ev.data);
+        totalBytes += ev.data.size;
+        if (useImmediateSave && recSessionId) {
+          const seq = chunkSeq++;
+          const write = saveRecordingChunk(recSessionId, seq, ev.data).catch(() => {
+            setVolatile(true);
+          });
+          pendingChunkWrites.push(write);
         }
-
-        setTranscribing(true);
-        try {
-          const res =
-            activeVoiceEngine === 'cloud'
-              ? await api.cloudTranscribe(blob, {
-                  language: settings.whisperLanguage,
-                  save: settings.saveAudioClips,
-                })
-              : await api.whisperTranscribe(blob, {
-                  language: settings.whisperLanguage,
-                  model: settings.whisperModel,
-                  mixed: settings.whisperMixed,
-                  save: settings.saveAudioClips,
-                });
-          if (res.text) {
-            setDraft((prev) => (prev ? `${prev.trim()} ${res.text}` : res.text));
-            if (res.audioUrl) setPendingAudioUrl(res.audioUrl);
-            if (res.language) setPendingLang(res.language);
-            onToast(
-              `Transcribed (${res.language.toUpperCase()}) in ${res.elapsed}s via ${res.model} [${res.device}]`
-            );
-            requestAnimationFrame(() => textareaRef.current?.focus());
-          } else {
-            onToast('No speech detected.');
-          }
-          if (res.truncated) onToast(t(lang, 'localTruncated'));
-        } catch (err: any) {
-          onToast(err.message || 'Transcription failed');
-        } finally {
-          setTranscribing(false);
-        }
-      };
-      mediaRecorderRef.current = rec;
-      rec.start(250);
-      if (activeVoiceEngine === 'local') {
-        limitLocalRecording(rec, () => {
+        if (useImmediateSave && totalBytes >= MAX_AUDIO_BYTES - 1_000_000 && rec.state === 'recording') {
+          hitLimit = true;
           stopRecording();
-          onToast(t(lang, 'localStopped'));
+          onToast(t(lang, 'audioTooLargeLocal'));
+        }
+      };
+
+      rec.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        streamRef.current = null;
+        if (timerRef.current) {
+          window.clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        setRecording(false);
+        void (async () => {
+          if (pendingChunkWrites.length) {
+            await Promise.allSettled(pendingChunkWrites);
+          }
+          if (!chunks.length) {
+            if (recSessionId) await discardRecordingSession(recSessionId).catch(() => {});
+            activeRecSessionRef.current = null;
+            onToast('No audio captured');
+            return;
+          }
+          const finalType = rec.mimeType || chunks[0].type || chosenMime;
+          const ext = finalType.includes('mp4') ? 'm4a' : finalType.includes('ogg') ? 'ogg' : 'webm';
+          const fileName = `voice_${Date.now()}.${ext}`;
+          const finalBlob = new Blob(chunks, { type: finalType });
+          const finalFile = new File([finalBlob], fileName, { type: finalType });
+          if (!useImmediateSave) {
+            sendOnStopRef.current = false;
+            void handleAudioUpload(finalFile);
+            return;
+          }
+          const shouldSendNow = sendOnStopRef.current;
+          sendOnStopRef.current = false;
+
+          if (!shouldSendNow) {
+            // Stop without sending: persist playable clip durably in composer draft store so it survives reload.
+            try {
+              await clipDraft(draftKey, finalFile);
+              if (recSessionId) await discardRecordingSession(recSessionId).catch(() => {});
+              setRetryClip(finalFile);
+              activeRecSessionRef.current = null;
+              return;
+            } catch {
+              setRetryClip(finalFile);
+              setVolatile(true);
+              if (recSessionId) await discardRecordingSession(recSessionId).catch(() => {});
+              activeRecSessionRef.current = null;
+              return;
+            }
+          }
+
+          // User explicitly tapped Send while recording: stop and save/send immediately!
+          const typedBody = draftRef.current.trim();
+          const curAttachments = [...attachmentsRef.current];
+          const curChannel = targetChannelRef.current;
+          const curSettings = settingsRef.current;
+          const savedOk = await onCreateVoiceMemo(
+            finalBlob,
+            {
+              channel: curChannel,
+              body: typedBody,
+              created: captureCreated,
+              attachments: curAttachments,
+              filename: fileName,
+              mime: finalType,
+              language: curSettings.whisperLanguage || 'auto',
+              model: curSettings.whisperModel || undefined,
+              mixed: curSettings.whisperMixed !== false,
+              sessionId: recSessionId || undefined,
+            },
+            draftKey
+          ).catch((err: any) => {
+            onToast(err?.message || t(lang, 'storageFullAlert'));
+            return false;
+          });
+          activeRecSessionRef.current = null;
+          if (savedOk) {
+            if (curSettings.streamOrder === 'chat') forceScrollBottomRef.current = true;
+            setRetryClip(null);
+            void clipDraft(draftKey, null).catch(() => {});
+            setDraft('');
+            setAttachments([]);
+            setPendingAudioUrl(null);
+            setPendingLang(null);
+            setAcQuery(null);
+            if (textareaRef.current) textareaRef.current.style.height = '44px';
+            if (!hitLimit) {
+              onToast(isRemoteDevice ? t(lang, 'savedOnPhone') : t(lang, 'savedLocally'));
+            }
+          } else {
+            // Keep recoverable clip in memory / legacy draft store if IndexedDB failed.
+            setRetryClip(finalFile);
+            setVolatile(true);
+          }
+        })();
+      };
+
+      mediaRecorderRef.current = rec;
+      rec.start(1000);
+      if (useImmediateSave) {
+        limitLocalRecording(rec, () => {
+          hitLimit = true;
+          stopRecording();
+          onToast(t(lang, 'recordingLimitSaved'));
         });
       }
       setRecording(true);
@@ -472,38 +746,42 @@ export const StreamView: React.FC<StreamViewProps> = ({
   };
 
   const handleAudioUpload = async (file: File) => {
-    if (activeVoiceEngine === 'local' && englishOnlyConflict(settings.whisperModel, settings.whisperLanguage)) {
-      onToast(englishOnlyConflictMessage(settings.whisperModel, lang));
+    // For local/auto/record, stage the audio file cleanly in the composer so the user can review or add text before sending.
+    if (activeVoiceEngine !== 'cloud') {
+      if (file.size > MAX_AUDIO_BYTES) {
+        onToast(t(lang, 'audioTooLargeLocal'));
+      }
+      setRetryClip(file);
+      try {
+        await clipDraft(draftKey, file);
+      } catch {
+        setVolatile(true);
+      }
       return;
     }
+
+    // Explicit cloud Whisper API engine keeps existing behavior.
     setTranscribing(true);
+    setRetryClip(file);
+    try { await clipDraft(draftKey, file); } catch { setVolatile(true); }
+    const finish = () => {
+      clearClipAfterSave.current = true;
+      setRetryClip(null);
+    };
     try {
-      const useCloud = activeVoiceEngine === 'cloud';
-      if (!useCloud && activeVoiceEngine !== 'local') {
-        const uploaded = await api.uploadFile(file);
-        setAttachments((prev) => [...prev, uploaded]);
-        onToast('Attached audio clip offline');
-        return;
-      }
-      const res = useCloud
-        ? await api.cloudTranscribe(file, {
-            language: settings.whisperLanguage,
-            save: settings.saveAudioClips,
-            filename: file.name,
-          })
-        : await api.whisperTranscribe(file, {
-            language: settings.whisperLanguage,
-            model: settings.whisperModel,
-            mixed: settings.whisperMixed,
-            save: settings.saveAudioClips,
-            filename: file.name,
-          });
+      const res = await api.cloudTranscribe(file, {
+        language: settings.whisperLanguage,
+        save: settings.saveAudioClips,
+        filename: file.name,
+      });
       if (res.text) {
         setDraft((prev) => (prev ? `${prev.trim()}\n${res.text}` : res.text));
         if (res.audioUrl) setPendingAudioUrl(res.audioUrl);
         if (res.language) setPendingLang(res.language);
+        finish();
         onToast(`Transcribed ${file.name} (${res.language.toUpperCase()}, ${res.elapsed}s)`);
       }
+      if (!res.text) onToast('No speech detected.');
       if (res.truncated) onToast(t(lang, 'localTruncated'));
     } catch (err: any) {
       onToast(err.message || 'Audio transcription failed');
@@ -528,19 +806,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
   return (
     <div className="stream-wrap">
       {/* Sub-bar with filter pills */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '8px 24px',
-          borderBottom: '1px solid var(--border)',
-          background: 'var(--theme-rail, rgba(17,20,28,0.45))',
-          gap: 10,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+      <div className="stream-filter-bar">
+        <div className="stream-filter-pills">
           {(['all', 'pinned', 'tasks', 'highlights', 'voice', 'sketch'] as const).map((k) => (
             <button
               key={k}
@@ -606,7 +873,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
       )}
 
       {/* Scrollable Timeline */}
-      <div className="stream-scroll">
+      <div className="stream-scroll" ref={scrollContainerRef}>
         <div className="stream-inner">
           {showEmptyState && hasOtherFilters && (
             <div className="empty-state">
@@ -640,6 +907,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                   return (
                     <article
                       key={memo.id}
+                      ref={searchTarget?.id === memo.id ? resultRef : undefined}
                       className={`memo-card ${memo.pinned ? 'pinned' : ''}`}
                     >
                       <div className="memo-meta">
@@ -669,9 +937,41 @@ export const StreamView: React.FC<StreamViewProps> = ({
                             <Network size={10} /> canvas
                           </span>
                         )}
-                        {memo.offline && (
+                        {memo.audioLocalOnly && (
                           <span className="memo-badge offline">
-                            offline · queued
+                            {t(lang, 'audioDeviceOnly')}
+                          </span>
+                        )}
+                        {memo.recovered && (
+                          <span className="memo-badge offline">
+                            {t(lang, 'recoveredRecording')}
+                          </span>
+                        )}
+                        {memo.offline && memo.syncState === 'conflict' && (
+                          <span className="memo-badge conflict-badge">
+                            <AlertTriangle size={10} /> {t(lang, 'conflictLabel')}
+                          </span>
+                        )}
+                        {memo.offline && memo.syncState === 'retry' && onRetryEntry && (
+                          <button
+                            type="button"
+                            className="memo-badge offline retry-btn"
+                            title={memo.syncError || t(lang, 'retryBtn')}
+                            onClick={() => onRetryEntry(memo.id)}
+                          >
+                            <RefreshCw size={10} /> {t(lang, 'retryBtn')}
+                          </button>
+                        )}
+                        {memo.offline && memo.syncState !== 'conflict' && memo.syncState !== 'retry' && (
+                          <span className="memo-badge offline" title={memo.syncError || undefined}>
+                            {memo.syncState === 'saved_local'
+                              ? t(lang, isRemoteDevice ? 'savedOnPhone' : 'savedLocally')
+                              : t(lang, 'waitingForPc')}
+                          </span>
+                        )}
+                        {!memo.offline && (memo.transcriptStatus === 'queued' || memo.transcriptStatus === 'transcribing') && (
+                          <span className="memo-badge voice">
+                            <Loader2 size={10} className="spin" /> {t(lang, 'transcribingLabel')}
                           </span>
                         )}
 
@@ -810,20 +1110,132 @@ export const StreamView: React.FC<StreamViewProps> = ({
                         </div>
                       ) : (
                         <>
-                          <MarkdownView
-                            text={memo.body}
-                            onWikilink={onWikilink}
-                            onTag={onTag}
-                            onChannel={onOpenChannel}
-                            onToggleTask={(lineIdx) => {
-                              const nextBody = toggleTaskLine(memo.body, lineIdx);
-                              onUpdateMemo(memo.id, { body: nextBody });
-                            }}
-                          />
+                          {memo.body && (
+                            <MarkdownView
+                              text={memo.body}
+                              onWikilink={onWikilink}
+                              onTag={onTag}
+                              onChannel={onOpenChannel}
+                              onToggleTask={(lineIdx) => {
+                                const nextBody = toggleTaskLine(memo.body, lineIdx);
+                                onUpdateMemo(memo.id, { body: nextBody });
+                              }}
+                            />
+                          )}
+
+                          {memo.offline && memo.syncState === 'retry' && memo.syncError && (
+                            <div className="sync-inline-note" role="alert">
+                              <span>{memo.syncError}</span>
+                            </div>
+                          )}
+
+                          {memo.offline && memo.syncState === 'conflict' && onResolveConflict && (
+                            <div className="conflict-box" role="alert">
+                              <div className="conflict-box-head">
+                                <AlertTriangle size={13} />
+                                <span>{memo.syncError || t(lang, 'conflictLabel')}</span>
+                              </div>
+                              {memo.conflictServer?.body && (
+                                <div className="conflict-server-preview">
+                                  <strong>PC:</strong> {memo.conflictServer.body.slice(0, 220)}
+                                </div>
+                              )}
+                              <div className="conflict-actions">
+                                <button type="button" className="btn btn-primary" onClick={() => onResolveConflict(memo, 'keep_mine')}>
+                                  {t(lang, 'keepMine')}
+                                </button>
+                                <button type="button" className="btn" onClick={() => onResolveConflict(memo, 'keep_pc')}>
+                                  {t(lang, 'keepPc')}
+                                </button>
+                                <button type="button" className="btn" onClick={() => onResolveConflict(memo, 'save_both')}>
+                                  {t(lang, 'saveBoth')}
+                                </button>
+                              </div>
+                            </div>
+                          )}
 
                           {memo.audio && (
                             <div className="audio-pill">
                               <audio controls src={memo.audio} preload="metadata" />
+                            </div>
+                          )}
+
+                          {!memo.offline && (memo.transcript || memo.transcriptCorrection || memo.transcriptStatus) && (
+                            <div className={`transcript-box ${memo.transcriptStatus || ''}`}>
+                              <div className="transcript-head">
+                                <span className="transcript-title">
+                                  {t(lang, 'transcriptLabel')}
+                                  {memo.transcriptCorrection
+                                    ? ` · ${t(lang, 'correctedLabel')}`
+                                    : memo.transcriptStatus === 'ready'
+                                      ? ` · ${t(lang, 'transcriptReady')}`
+                                      : memo.transcriptStatus === 'queued' || memo.transcriptStatus === 'transcribing'
+                                        ? ` · ${t(lang, 'transcribingLabel')}`
+                                        : memo.transcriptStatus === 'empty'
+                                          ? ` · ${t(lang, 'transcriptEmpty')}`
+                                          : ''}
+                                  {memo.transcriptDevice ? ` · ${memo.transcriptDevice.toUpperCase()}` : ''}
+                                </span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                  {(memo.transcript || memo.transcriptCorrection) && editingTrId !== memo.id && (
+                                    <button
+                                      type="button"
+                                      className="memo-act-btn"
+                                      title={t(lang, 'editTranscript')}
+                                      onClick={() => {
+                                        setEditingTrId(memo.id);
+                                        setEditTrText(memo.transcriptCorrection || memo.transcript || '');
+                                      }}
+                                    >
+                                      <Edit3 size={12} />
+                                    </button>
+                                  )}
+                                  {memo.audio && onRetryTranscript && memo.transcriptStatus !== 'queued' && memo.transcriptStatus !== 'transcribing' && (
+                                    <button
+                                      type="button"
+                                      className="btn transcript-retry-btn"
+                                      onClick={() => onRetryTranscript(memo.id)}
+                                    >
+                                      <RefreshCw size={11} /> {t(lang, 'retryBtn')}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              {editingTrId === memo.id ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                                  <textarea
+                                    className="field-textarea"
+                                    rows={Math.min(6, Math.max(2, editTrText.split('\n').length + 1))}
+                                    value={editTrText}
+                                    onChange={(e) => setEditTrText(e.target.value)}
+                                    autoFocus
+                                  />
+                                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                                    <button type="button" className="btn btn-ghost" style={{ height: 26 }} onClick={() => setEditingTrId(null)}>
+                                      {t(lang, 'cancel')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary"
+                                      style={{ height: 26 }}
+                                      onClick={() =>
+                                        onUpdateMemo(memo.id, { transcriptCorrection: editTrText.trim() || null }).then(() => setEditingTrId(null))
+                                      }
+                                    >
+                                      <Check size={12} /> {t(lang, 'save')}
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (memo.transcriptCorrection || memo.transcript) ? (
+                                <div className="transcript-text">
+                                  {memo.transcriptCorrection || memo.transcript}
+                                </div>
+                              ) : null}
+                              {memo.transcriptError && (
+                                <div className={`transcript-note ${memo.transcriptStatus === 'failed' ? 'error' : ''}`}>
+                                  {memo.transcriptError}
+                                </div>
+                              )}
                             </div>
                           )}
 
@@ -1042,6 +1454,34 @@ export const StreamView: React.FC<StreamViewProps> = ({
             </div>
           )}
 
+          {(volatile || storageAlert) && (
+            <div className="storage-alert-bar" role="alert">
+              <AlertTriangle size={14} />
+              <span>{storageAlert || t(lang, 'volatileDraft')}</span>
+              {onExportRecovery && (
+                <button type="button" className="btn" style={{ height: 26, fontSize: 11.5 }} onClick={onExportRecovery}>
+                  <Download size={12} /> {t(lang, 'queueExport')}
+                </button>
+              )}
+            </div>
+          )}
+          {retryClip && !transcribing && (
+            <div className="staged-clip-bar">
+              {stagedClipUrl && <audio controls src={stagedClipUrl} preload="metadata" className="staged-clip-audio" />}
+              <button
+                type="button"
+                className="icon-btn staged-clip-discard"
+                title={t(lang, 'discardClip')}
+                aria-label={t(lang, 'discardClip')}
+                onClick={() => {
+                  setRetryClip(null);
+                  void clipDraft(draftKey, null).catch(() => setVolatile(true));
+                }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
           {/* Pending attachments / voice chip */}
           {(attachments.length > 0 || pendingAudioUrl) && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
@@ -1080,6 +1520,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 ? `${t(lang, 'listening')} (${recSeconds}s)`
                 : `${t(lang, 'composerPh')} #${channelMap[targetChannel]?.name || targetChannel}… (${t(lang, 'composerHint')})`
             }
+            disabled={submitting}
             value={draft}
             onPaste={handlePaste}
             onChange={(e) => {
@@ -1121,23 +1562,21 @@ export const StreamView: React.FC<StreamViewProps> = ({
             <div className="composer-tools-left">
               <button
                 type="button"
-                className={`comp-btn ${recording ? 'recording' : ''} ${transcribing ? 'busy' : ''}`}
+                className={`comp-btn comp-mic-btn ${recording ? 'recording' : ''} ${transcribing ? 'busy' : ''}`}
                 title={`${t(lang, 'voiceEngine')} · ${voiceEngineBadge(activeVoiceEngine, whisper, lang)} (${t(lang, 'tipSettings')})`}
+                aria-label={recording ? `Stop recording (${recSeconds}s)` : t(lang, 'voiceBtn')}
                 onClick={toggleRecording}
-                disabled={transcribing}
+                disabled={submitting || transcribing || !!pendingAudioUrl}
               >
                 {transcribing ? (
-                  <>
-                    <Loader2 size={13.5} className="spin" /> {t(lang, 'processing')}
-                  </>
+                  <Loader2 size={14} className="spin" />
                 ) : recording ? (
                   <>
-                    <Square size={12} fill="currentColor" /> {recSeconds}s
+                    <Square size={10} fill="currentColor" />
+                    <span>{recSeconds}s</span>
                   </>
                 ) : (
-                  <>
-                    <Mic size={14} /> {activeVoiceEngine === 'record' ? t(lang, 'recordClip') : t(lang, 'voiceBtn')}
-                  </>
+                  <Mic size={14} />
                 )}
               </button>
 
@@ -1147,7 +1586,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 title={`${t(lang, 'tipDictation')}: ${settings.whisperLanguage === 'auto' ? t(lang, 'langAuto') : languageName(settings.whisperLanguage, lang)}`}
                 onClick={cycleLang}
               >
-                <Languages size={11} style={{ marginRight: 3, verticalAlign: -1 }} />
+                <Languages size={11} />
                 {settings.whisperLanguage.toUpperCase()}
               </button>
 
@@ -1190,7 +1629,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 }
               >
                 <ArrowDownUp size={13} />
-                {settings.streamOrder === 'chat' ? t(lang, 'chatOrderDown') : t(lang, 'chatOrderUp')}
+                <span className="comp-order-label">
+                  {settings.streamOrder === 'chat' ? t(lang, 'chatOrderDown') : t(lang, 'chatOrderUp')}
+                </span>
               </button>
 
               {!channel && (
@@ -1209,18 +1650,27 @@ export const StreamView: React.FC<StreamViewProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            <div className="composer-submit-group">
+              <span className="composer-enter-hint">
                 {t(lang, 'enterHint')}
               </span>
               <button
                 type="button"
-                className="btn btn-primary"
-                style={{ height: 30, padding: '0 12px' }}
-                disabled={submitting || (!draft.trim() && attachments.length === 0 && !pendingAudioUrl)}
-                onClick={handleSubmit}
+                className="btn btn-primary composer-send-btn"
+                title={t(lang, 'drop')}
+                aria-label={t(lang, 'drop')}
+                disabled={transcribing || submitting || (!recording && !draft.trim() && attachments.length === 0 && !pendingAudioUrl && !retryClip)}
+                onClick={() => {
+                  if (recording) {
+                    sendOnStopRef.current = true;
+                    stopRecording();
+                    return;
+                  }
+                  void handleSubmit();
+                }}
               >
-                <Send size={13} /> {t(lang, 'drop')}
+                <ArrowUp size={14} strokeWidth={2.5} />
+                <span className="composer-drop-label">{t(lang, 'drop')}</span>
               </button>
             </div>
           </div>
@@ -1239,6 +1689,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
             ref={audioInputRef}
             type="file"
             accept="audio/*,video/*"
+            disabled={transcribing || !!retryClip || !!pendingAudioUrl}
             hidden
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -1246,6 +1697,24 @@ export const StreamView: React.FC<StreamViewProps> = ({
               e.target.value = '';
             }}
           />
+          <input
+            ref={nativeAudioInputRef}
+            type="file"
+            accept="audio/*"
+            capture
+            disabled={transcribing || !!pendingAudioUrl}
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleAudioUpload(f);
+              e.target.value = '';
+            }}
+          />
+          {!browserCaps.secureContext && (
+            <div style={{ marginTop: 5, fontSize: 11, color: 'var(--text-muted)' }}>
+              {t(lang, 'httpMicNotice')}
+            </div>
+          )}
         </div>
       </div>
 

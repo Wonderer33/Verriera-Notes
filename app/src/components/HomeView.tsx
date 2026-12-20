@@ -118,7 +118,7 @@ interface HomeViewProps {
   onSync?: () => void;
   syncing?: boolean;
   pendingSyncCount?: number;
-  onCreateMemo: (payload: Partial<Memo> & { body: string }) => Promise<boolean>;
+  onCreateMemo: (payload: Partial<Memo> & { body: string }, draftKey?: string) => Promise<boolean>;
   onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -291,8 +291,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [now, setNow] = React.useState(() => new Date());
   const [customizing, setCustomizing] = React.useState(false);
   const [quickOpen, setQuickOpen] = React.useState(false);
-  const [quickText, setQuickText] = React.useState('');
-  const [quickCh, setQuickCh] = React.useState(channels[0]?.id || 'inbox');
+  const [quickDraft] = React.useState(() => {
+    try { return JSON.parse(localStorage.getItem('verriera.quickDraft') || 'null'); }
+    catch { return null; }
+  });
+  const [quickText, setQuickText] = React.useState<string>(quickDraft?.text || '');
+  const [quickCh, setQuickCh] = React.useState<string>(quickDraft?.channel || channels[0]?.id || 'inbox');
+  const [quickSaving, setQuickSaving] = React.useState(false);
+  React.useEffect(() => {
+    try {
+      if (quickText) localStorage.setItem('verriera.quickDraft', JSON.stringify({ text: quickText, channel: quickCh }));
+      else localStorage.removeItem('verriera.quickDraft');
+    } catch { if (quickText) onToast(t(lang, 'volatileDraft')); }
+  }, [quickText, quickCh, onToast, lang]);
   const [taskInput, setTaskInput] = React.useState('');
   const [routineInput, setRoutineInput] = React.useState('');
 
@@ -438,13 +449,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   const handleQuickSave = async () => {
-    if (!quickText.trim()) return;
+    if (!quickText.trim() || quickSaving) return;
+    setQuickSaving(true);
     try {
-      const saved = await onCreateMemo({ channel: quickCh, body: quickText.trim() });
+      const saved = await onCreateMemo({ channel: quickCh, body: quickText.trim() }, 'verriera.quickDraft');
       setQuickText('');
       setQuickOpen(false);
       if (saved) onToast(`Saved to #${quickCh}`);
     } catch (err: any) { onToast(err.message); }
+    finally { setQuickSaving(false); }
   };
 
   const handleAddTask = async () => {
@@ -1084,6 +1097,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 rows={2}
                 className="field-textarea"
                 placeholder={t(lang, 'quickEntryPh')}
+                disabled={quickSaving}
                 value={quickText}
                 onChange={(e) => setQuickText(e.target.value)}
                 onKeyDown={(e) => {

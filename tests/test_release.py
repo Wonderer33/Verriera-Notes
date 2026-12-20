@@ -15,6 +15,9 @@ from unittest.mock import patch
 
 class Request:
     def __init__(self, data, method="POST", params=None):
+        self.scope = {"scheme": "http"}
+        self.client = None
+        self.query_params = {}
         self.data = data
         self.method = method
         self.path_params = params or {}
@@ -48,6 +51,88 @@ class ReleaseTests(unittest.TestCase):
         vault = self.app["VAULT_DIR"].resolve()
         if Path(temp.name).resolve() not in vault.parents:
             raise RuntimeError(f"Refusing to test against a vault outside the test folder: {vault}")
+
+        self.app["seed_vault_if_empty"]()
+        self.app["write_agents_and_index"]()
+
+    def test_writer_exclusion(self):
+        writer = self.app["vault_writer"]
+        with writer():
+            with self.assertRaises(RuntimeError), writer():
+                self.fail("second writer")
+        with writer():
+            pass
+
+    def test_channel_portability(self):
+        import io
+        import zipfile
+        channel = self.app["load_channels_doc"]()["channels"][0]["id"]
+        create = self.app["create_memo"]
+        root = self.app["VAULT_DIR"]
+        first = create({"channel": channel, "body": "Original"})
+        (root / "attachments" / "clip.webm").write_bytes(b"sample")
+        m = create({"channel": channel, "body": "[[Project#Section|alias]]", "replyTo": first["id"],
+                    "audio": "/api/attachments/clip.webm", "highlights": [{"quote": "quote"}]})
+        note = self.app["save_note"](None, {"channel": channel, "title": "Project"})
+        path = root / m["path"]
+        custom = b"custom:\r\n  channel: nested\r\n  list: [1, 2] # keep\r\n"
+        raw = path.read_bytes().replace(b"---\r\n", b"---\r\n" + custom, 1)
+        if custom not in raw:
+            raw = raw.replace(b"---\n", b"---\n" + custom, 1)
+        path.write_bytes(raw)
+        params = {"channel_id": channel}
+        fork = self.api("channel_fork", {}, 201, params=params)
+        copy = next(x for x in fork["memos"] if x["body"].strip() == m["body"].strip())
+        parent = next(x for x in fork["memos"] if x["body"].strip() == "Original")
+        self.assertEqual(copy["replyTo"], parent["id"])
+        self.assertNotEqual(copy["id"], m["id"])
+        self.assertEqual(copy["highlights"], m["highlights"])
+        self.assertIn(custom, (root / copy["path"]).read_bytes())
+        self.assertEqual(path.read_bytes(), raw)
+        self.assertIn("[[Project#Section|alias]]", self.api("channel_export", {}, params=params)["markdown"])
+        async def download():
+            req = Request({}, params=params)
+            req.query_params["format"] = "zip"
+            response = await self.app["api_channel_export"](req)
+            return b"".join([part async for part in response.body_iterator])
+        with zipfile.ZipFile(io.BytesIO(asyncio.run(download()))) as z:
+            self.assertEqual(z.read(m["path"]), raw)
+            self.assertEqual(z.read(note["path"]), (root / note["path"]).read_bytes())
+            self.assertEqual(z.read("attachments/clip.webm"), b"sample")
+            self.assertNotIn(copy["path"], z.namelist())
+            self.assertNotIn("settings.json", z.namelist())
+
+        (root / "attachments/clip.webm").unlink()
+        req = Request({}, params=params)
+        req.query_params["format"] = "zip"
+        self.assertEqual(asyncio.run(self.app["api_channel_export"](req)).status_code, 409)
+        self.app["update_memo"](copy["id"], {"body": "edited [[Project]]"})
+        self.assertIn("  list: [1, 2] # keep", (root / copy["path"]).read_text(encoding="utf-8"))
+
+    def test_import_source_and_note_edit(self):
+        root = self.app["VAULT_DIR"]
+        folder = root.parent / "import-test"
+        folder.mkdir()
+        (folder / "legacy.md").write_text("See [[Topic]]", encoding="utf-8")
+        self.assertEqual(self.api("import_obsidian", {"path": str(folder)})["imported"], 1)
+        n = self.app["search_all"]("obsidian-import")["notes"][0]
+        self.assertEqual(n["source"], "obsidian-import")
+        path = root / n["path"]
+        raw = path.read_text(encoding="utf-8")
+        path.write_text(raw.replace("---", "---\nextra:\n  owner: admin", 1), encoding="utf-8")
+        updated = self.app["save_note"](n["id"], {"title": n["title"], "body": "updated"})
+        self.assertEqual(updated["source"], n["source"])
+        self.assertIn("extra:\n  owner: admin", path.read_text(encoding="utf-8"))
+
+    def test_capture_retry_and_source(self):
+        payload = {"id": "offline-123-abc", "body": "test retry", "channel": "ideas"}
+        saved = self.api("memos", payload, 201)["memo"]
+        self.assertEqual(saved["source"], "lan-memo")
+        self.assertEqual(self.api("memos", payload)["memo"]["id"], saved["id"])
+        self.api("memos", {**payload, "body": "different"}, 409)
+        self.assertIn(saved, self.app["search_all"]("lan-memo")["memos"])
+        self.app["save_daily_note"]("2026-03-01", {"body": "test"})
+        self.assertIn("source: daily-entry", (self.app["VAULT_DIR"] / "daily/2026-03-01.md").read_text())
 
     @staticmethod
     def _forget_package():
@@ -222,6 +307,41 @@ class ReleaseTests(unittest.TestCase):
         self.app["_rotate_lan_auth"]()
         self.assertEqual(status("/api/memos", remote, cookie=cookie), 401)
 
+    def test_private_phone_listener(self):
+        from starlette.requests import Request as HTTPRequest
+        from starlette.responses import Response
+        from verriera_notes import security
+        middleware = security._LanAuthMiddleware(self.app["app"])
+        authority = "pc.example.ts.net:8443"
+        self.app["save_settings"]({"lanAccess": True})
+        token = security._load_lan_auth()["token"]
+
+        async def ok(req):
+            self.assertFalse(security._is_loopback(req))
+            self.assertEqual(req.url.scheme, "https")
+            return Response(status_code=204)
+
+        def status(path, host=authority, origin="https://" + authority, paired=True):
+            req = HTTPRequest({
+                "type": "http", "method": "POST", "scheme": "http", "path": path,
+                "server": ("127.0.0.1", 4188), "client": ("127.0.0.1", 8000), "query_string": b"",
+                "headers": [(b"host", host.encode()), (b"origin", origin.encode()),
+                            (b"cookie", ("verriera_notes_lan=" + token).encode() if paired else b"")],
+            })
+            return asyncio.run(middleware.dispatch(req, ok)).status_code
+
+        with patch.object(security, "PHONE_AUTHORITY", authority):
+            self.assertEqual(status("/api/bootstrap", paired=False), 401)
+            self.assertEqual(status("/api/memos", host="localhost:4188"), 403)
+            self.assertEqual(status("/api/memos", origin="http://" + authority), 403)
+            self.assertEqual(status("/api/shutdown"), 403)
+            self.assertEqual(status("/api/settings"), 403)
+            previous = security.REVISION
+            self.assertEqual(status("/api/memos"), 204)
+            self.assertNotEqual(security.REVISION, previous)
+            self.app["save_settings"]({"lanAccess": False})
+            self.assertEqual(status("/api/bootstrap"), 403)
+
     def test_security_hardening(self):
         import os
         from starlette.requests import Request as HTTPRequest
@@ -258,6 +378,7 @@ class ReleaseTests(unittest.TestCase):
 
         # 3. Graceful shutdown requires loopback + matching ephemeral token
         class DummyReq:
+            scope = {"scheme": "http"}
             def __init__(self, host, token):
                 self.client = type("C", (), {"host": host})()
                 self.headers = {"x-shutdown-token": token}
@@ -523,3 +644,572 @@ class ReleaseTests(unittest.TestCase):
         pin = self.app["_load_lan_auth"]()["pin"]
         self.assertEqual(pair(json.dumps({"pin": pin}).encode()), 200)
         self.assertNotIn("192.0.2.7", failed)
+
+    def _voice_form_request(self, fields, file_bytes=b"fake-webm-audio", filename="voice_1.webm", content_type="audio/webm"):
+        from starlette.datastructures import UploadFile
+        from starlette.requests import Request as HTTPRequest
+        import io
+
+        class FakeFormRequest:
+            def __init__(self):
+                self.scope = {"scheme": "http"}
+                self.client = type("C", (), {"host": "127.0.0.1"})()
+                self.headers = {"content-type": "multipart/form-data; boundary=test"}
+                self.query_params = {}
+                self.path_params = {}
+
+            async def form(self):
+                data = dict(fields)
+                if file_bytes is not None:
+                    data["file"] = UploadFile(file=io.BytesIO(file_bytes), filename=filename, headers={"content-type": content_type})
+                return data
+
+        return FakeFormRequest()
+
+    def test_voice_memo_durable_ingest_idempotency_and_correction(self):
+        fields = {
+            "id": "offline-555-v1",
+            "channel": "inbox",
+            "body": "Typed alongside voice",
+            "created": "2026-12-20T15:30:00+02:00",
+            "timezone": "Europe/Sofia",
+            "language": "auto",
+            "mixed": "1",
+        }
+        with patch.object(type(self.app["whisper_service"]), "available", return_value=True):
+            res1 = asyncio.run(self.app["api_voice_memo"](self._voice_form_request(fields)))
+            self.assertEqual(res1.status_code, 201, res1.body)
+            data1 = json.loads(res1.body)
+            memo1 = data1["memo"]
+            self.assertTrue(data1["jobQueued"])
+            self.assertEqual(memo1["body"], "Typed alongside voice")
+            self.assertEqual(memo1["timezone"], "Europe/Sofia")
+            self.assertEqual(memo1["created"], "2026-12-20T15:30:00+02:00")
+            self.assertEqual(memo1["transcriptStatus"], "queued")
+            self.assertTrue(memo1["audio"].startswith("/api/attachments/"))
+            audio_files_before = list(self.app["ATTACHMENTS_DIR"].iterdir())
+            self.assertEqual(len(audio_files_before), 1)
+
+            # Duplicate retry after lost acknowledgement returns 200 without duplicating audio or memo.
+            res2 = asyncio.run(self.app["api_voice_memo"](self._voice_form_request(fields)))
+            self.assertEqual(res2.status_code, 200, res2.body)
+            self.assertTrue(json.loads(res2.body)["duplicate"])
+            self.assertEqual(len(list(self.app["ATTACHMENTS_DIR"].iterdir())), 1)
+
+            # Same offline ID with different audio is rejected with 409.
+            res3 = asyncio.run(self.app["api_voice_memo"](self._voice_form_request(fields, file_bytes=b"different-audio")))
+            self.assertEqual(res3.status_code, 409)
+
+            # Background worker transcribes without modifying user body.
+            def fake_transcribe(data, language="auto", model_name=None, mixed=False):
+                return {
+                    "text": "Здравей world test transcript",
+                    "language": "bg",
+                    "confidence": 0.91,
+                    "auto": True,
+                    "audioSeconds": 2.4,
+                    "originalSeconds": 2.4,
+                    "truncated": False,
+                    "elapsed": 0.3,
+                    "model": "large-v3",
+                    "device": "cuda",
+                }
+
+            queue = self.app["transcription_queue"]
+            self.addCleanup(queue.stop)
+            with patch.object(self.app["whisper_service"], "transcribe", side_effect=fake_transcribe):
+                queue.start()
+                self.assertTrue(queue.wait_idle(5.0))
+            queue.stop()
+
+            updated = self.app["list_memos"](query="здравей")[0]
+            self.assertEqual(updated["id"], memo1["id"])
+            self.assertEqual(updated["body"], "Typed alongside voice")
+            self.assertEqual(updated["transcript"], "Здравей world test transcript")
+            self.assertEqual(updated["transcriptStatus"], "ready")
+            self.assertEqual(updated["transcriptDevice"], "cuda")
+
+            # Export includes transcript separately.
+            exported = self.api("channel_export", {}, params={"channel_id": "inbox"})["markdown"]
+            self.assertIn("> **Transcript:** Здравей world test transcript", exported)
+
+            # User correction stays separate and survives a transcription retry.
+            patched = self.api("memo_detail", {"transcriptCorrection": "Здравей Verriera!"}, method="PATCH", params={"memo_id": memo1["id"]})["memo"]
+            self.assertEqual(patched["transcriptCorrection"], "Здравей Verriera!")
+            self.assertEqual(patched["transcript"], "Здравей world test transcript")
+            retry_res = asyncio.run(self.app["api_memo_transcribe"](Request({}, params={"memo_id": memo1["id"]})))
+            self.assertEqual(retry_res.status_code, 202)
+            with patch.object(self.app["whisper_service"], "transcribe", side_effect=fake_transcribe):
+                queue.start()
+                self.assertTrue(queue.wait_idle(5.0))
+            after_retry = self.app["list_memos"](query="verriera!")[0]
+            self.assertEqual(after_retry["transcriptCorrection"], "Здравей Verriera!")
+            self.assertEqual(after_retry["body"], "Typed alongside voice")
+
+    def test_voice_edit_during_transcription_and_conflict_detection(self):
+        import threading
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_transcribe(data, language="auto", model_name=None, mixed=False):
+            started.set()
+            release.wait(5.0)
+            return {
+                "text": "Spoken words", "language": "en", "confidence": 1.0, "auto": True,
+                "audioSeconds": 1.5, "originalSeconds": 1.5, "truncated": False,
+                "elapsed": 0.2, "model": "base", "device": "cpu",
+            }
+
+        queue = self.app["transcription_queue"]
+        self.addCleanup(queue.stop)
+        with patch.object(type(self.app["whisper_service"]), "available", return_value=True), \
+                patch.object(self.app["whisper_service"], "transcribe", side_effect=slow_transcribe):
+            res = asyncio.run(self.app["api_voice_memo"](self._voice_form_request({
+                "id": "offline-777-edit", "channel": "inbox", "body": "Initial note", "language": "en",
+            })))
+            memo = json.loads(res.body)["memo"]
+            queue.start()
+            self.assertTrue(started.wait(3.0))
+
+            # User edits body while transcription is actively running — must succeed with no conflict!
+            edit1 = self.api("memo_detail", {"body": "Edited while transcribing", "expectedUpdated": memo["contentUpdated"]},
+                             method="PATCH", params={"memo_id": memo["id"]})["memo"]
+            release.set()
+            self.assertTrue(queue.wait_idle(5.0))
+
+            # Both edited body and completed transcript exist; contentUpdated did NOT change from transcript finish!
+            final = self.app["list_memos"](query="spoken words")[0]
+            self.assertEqual(final["body"], "Edited while transcribing")
+            self.assertEqual(final["transcript"], "Spoken words")
+            self.assertEqual(final["contentUpdated"], edit1["contentUpdated"])
+
+            # Stale expectedUpdated returns 409 Conflict with current memo.
+            conflict = self.api("memo_detail", {"body": "Stale edit", "expectedUpdated": memo["contentUpdated"]},
+                                409, method="PATCH", params={"memo_id": memo["id"]})
+            self.assertTrue(conflict["conflict"])
+            self.assertEqual(conflict["current"]["body"], "Edited while transcribing")
+
+    def test_transcription_resume_and_tombstone_prevent_resurrection(self):
+        queue = self.app["transcription_queue"]
+        self.addCleanup(queue.stop)
+        with patch.object(type(self.app["whisper_service"]), "available", return_value=True):
+            res1 = asyncio.run(self.app["api_voice_memo"](self._voice_form_request({
+                "id": "offline-888-res", "channel": "inbox", "body": "", "language": "en",
+            })))
+            memo1 = json.loads(res1.body)["memo"]
+            res2 = asyncio.run(self.app["api_voice_memo"](self._voice_form_request({
+                "id": "offline-889-del", "channel": "inbox", "body": "Delete me", "language": "en",
+            })))
+            memo2 = json.loads(res2.body)["memo"]
+
+            # Delete memo2 before transcription runs and ensure retrying its offline ID never resurrects it.
+            self.api("memo_detail", {}, method="DELETE", params={"memo_id": memo2["id"]})
+            retry_text = self.api("memos", {"id": "offline-889-del", "body": "Delete me", "channel": "inbox"})
+            self.assertTrue(retry_text["deleted"])
+            retry_voice = asyncio.run(self.app["api_voice_memo"](self._voice_form_request({
+                "id": "offline-889-del", "channel": "inbox", "body": "Delete me", "language": "en",
+            })))
+            self.assertEqual(retry_voice.status_code, 200)
+            self.assertTrue(json.loads(retry_voice.body)["deleted"])
+
+            # Simulate server restart by resetting in-memory queue and starting fresh from disk.
+            queue.stop()
+            queue._jobs = []
+            def ok_transcribe(*a, **k):
+                return {
+                    "text": "Recovered after restart", "language": "en", "confidence": 1.0, "auto": False,
+                    "audioSeconds": 1.0, "originalSeconds": 1.0, "truncated": False,
+                    "elapsed": 0.1, "model": "base", "device": "cpu",
+                }
+            with patch.object(self.app["whisper_service"], "transcribe", side_effect=ok_transcribe):
+                queue.start()
+                self.assertTrue(queue.wait_idle(5.0))
+            self.assertEqual(self.app["list_memos"](query="recovered after restart")[0]["id"], memo1["id"])
+            self.assertIsNone(self.app["_find_memo_file"](memo2["id"]))
+
+    def test_voice_failures_silence_truncation_and_size_limit(self):
+        queue = self.app["transcription_queue"]
+        self.addCleanup(queue.stop)
+        # 1. Missing Whisper still saves audio durably with failed status for later retry.
+        with patch.object(type(self.app["whisper_service"]), "available", return_value=False):
+            res = asyncio.run(self.app["api_voice_memo"](self._voice_form_request({
+                "id": "offline-901-nowhisper", "channel": "inbox", "body": "",
+            })))
+            self.assertEqual(res.status_code, 201)
+            m = json.loads(res.body)["memo"]
+            self.assertEqual(m["transcriptStatus"], "failed")
+            self.assertIn("not installed", m["transcriptError"])
+            self.assertTrue((self.app["ATTACHMENTS_DIR"] / Path(m["audio"]).name).is_file())
+
+        # 2. Oversized audio rejected cleanly with 413 and no partial attachment.
+        with patch.dict(self.app["api_voice_memo"].__globals__, {"MAX_AUDIO_BYTES": 10}):
+            over = asyncio.run(self.app["api_voice_memo"](self._voice_form_request(
+                {"id": "offline-902-big", "channel": "inbox", "body": ""}, file_bytes=b"x" * 20
+            )))
+            self.assertEqual(over.status_code, 413)
+
+        # 3. Silence -> empty status, audio kept. 4. Truncation -> notice with full duration.
+        with patch.object(type(self.app["whisper_service"]), "available", return_value=True):
+            silence_res = asyncio.run(self.app["api_voice_memo"](self._voice_form_request({
+                "id": "offline-903-silent", "channel": "inbox", "body": "", "language": "en",
+            })))
+            trunc_res = asyncio.run(self.app["api_voice_memo"](self._voice_form_request({
+                "id": "offline-904-long", "channel": "inbox", "body": "", "language": "en",
+            })))
+            sil_id = json.loads(silence_res.body)["memo"]["id"]
+            lng_id = json.loads(trunc_res.body)["memo"]["id"]
+            calls = [0]
+            def fake(data, *a, **k):
+                calls[0] += 1
+                if calls[0] == 1:
+                    return {"text": "", "language": "en", "audioSeconds": 1.0, "originalSeconds": 1.0, "truncated": False, "elapsed": 0.1, "model": "base", "device": "cpu"}
+                return {"text": "First five mins", "language": "en", "audioSeconds": 300.0, "originalSeconds": 372.0, "truncated": True, "elapsed": 0.4, "model": "base", "device": "cpu"}
+            with patch.object(self.app["whisper_service"], "transcribe", side_effect=fake):
+                queue.start()
+                self.assertTrue(queue.wait_idle(5.0))
+            sil = self.app["_parse_memo_file"](self.app["_find_memo_file"](sil_id))
+            lng = self.app["_parse_memo_file"](self.app["_find_memo_file"](lng_id))
+            self.assertEqual(sil["transcriptStatus"], "empty")
+            self.assertTrue(lng["transcriptTruncated"])
+            self.assertIn("6:12", lng["transcriptError"])
+            self.assertTrue((self.app["ATTACHMENTS_DIR"] / Path(lng["audio"]).name).is_file())
+
+    def test_scope_isolation_and_no_unauth_leak(self):
+        from starlette.requests import Request as HTTPRequest
+        local_req = HTTPRequest({"type": "http", "method": "GET", "scheme": "http", "path": "/api/auth/status",
+                                 "client": ("127.0.0.1", 5000), "headers": []})
+        local_status = json.loads(asyncio.run(self.app["api_auth_status"](local_req)).body)
+        self.assertTrue(local_status["scopeId"].startswith("local:v_"))
+
+        # Unauthenticated remote must NOT leak vaultId or pairingId.
+        unauth_req = HTTPRequest({"type": "http", "method": "GET", "scheme": "https", "path": "/api/auth/status",
+                                  "client": ("192.0.2.5", 5000), "headers": []})
+        unauth = json.loads(asyncio.run(self.app["api_auth_status"](unauth_req)).body)
+        self.assertTrue(unauth["needsPair"])
+        self.assertNotIn("vaultId", unauth)
+        self.assertNotIn("pairingId", unauth)
+
+        # Authenticated remote gets stable vaultId + pairingId; PIN rotation changes pairingId only.
+        tok1 = self.app["_load_lan_auth"]()["token"]
+        auth_req1 = HTTPRequest({"type": "http", "method": "GET", "scheme": "https", "path": "/api/auth/status",
+                                 "client": ("192.0.2.5", 5000), "headers": [(b"cookie", f"verriera_notes_lan={tok1}".encode())]})
+        s1 = json.loads(asyncio.run(self.app["api_auth_status"](auth_req1)).body)
+        self.assertEqual(s1["vaultId"], local_status["vaultId"])
+        tok2 = self.app["_rotate_lan_auth"]()["token"]
+        auth_req2 = HTTPRequest({"type": "http", "method": "GET", "scheme": "https", "path": "/api/auth/status",
+                                 "client": ("192.0.2.5", 5000), "headers": [(b"cookie", f"verriera_notes_lan={tok2}".encode())]})
+        s2 = json.loads(asyncio.run(self.app["api_auth_status"](auth_req2)).body)
+        self.assertEqual(s2["vaultId"], s1["vaultId"])
+        self.assertNotEqual(s2["pairingId"], s1["pairingId"])
+
+    def test_gpu_runtime_failure_resets_model_safely(self):
+        service = self.app["whisper_service"]
+        class FailingModel:
+            def transcribe(self, *a, **k):
+                raise RuntimeError("CUDA out of memory")
+        service._model = FailingModel()
+        service._model_name = "large-v3"
+        service._device = "cuda"
+        one_sec = [0.0] * self.app["SAMPLE_RATE"]
+        with patch.object(type(service), "available", return_value=True), \
+                patch.dict(type(service).transcribe.__globals__, {"decode_audio": lambda d: one_sec}):
+            with self.assertRaisesRegex(RuntimeError, "GPU transcription failed"):
+                service.transcribe(b"audio", "en", model_name="large-v3")
+        self.assertIsNone(service._model)
+        self.assertEqual(service._device, "")
+
+    def test_spa_fallback_cache_headers(self):
+        from starlette.requests import Request as HTTPRequest
+        dist = self.app["APP_ROOT"] / "app" / "dist"
+        (dist / "assets").mkdir(parents=True, exist_ok=True)
+        (dist / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+        (dist / "sw.js").write_text("// sw", encoding="utf-8")
+        (dist / "assets" / "index-abc.js").write_text("// js", encoding="utf-8")
+        def get(path):
+            req = HTTPRequest({"type": "http", "method": "GET", "scheme": "http", "path": path, "headers": []})
+            return asyncio.run(self.app["spa_fallback"](req))
+        self.assertEqual(get("/sw.js").headers["cache-control"], "no-cache")
+        self.assertEqual(get("/index.html").headers["cache-control"], "no-cache")
+        self.assertIn("immutable", get("/assets/index-abc.js").headers["cache-control"])
+
+    def test_http_lan_mode_without_tailscale(self):
+        from starlette.requests import Request as HTTPRequest
+        from starlette.responses import Response
+        from verriera_notes import security
+
+        # No phone-https.txt -> ordinary HTTP LAN mode
+        self.assertEqual(security.phone_authority(), "")
+        self.app["save_settings"]({"lanAccess": True})
+        lan_ip = self.app["_detect_lan_ip"]()
+
+        # phone_info advertises plain http://<lan-ip>:4177 (no Tailscale URL)
+        local_req = HTTPRequest({
+            "type": "http", "method": "GET", "scheme": "http", "path": "/api/phone/info",
+            "client": ("127.0.0.1", 5000), "headers": [],
+        })
+        info = json.loads(asyncio.run(self.app["api_phone_info"](local_req)).body)
+        self.assertEqual(info["url"], f"http://{lan_ip}:4177")
+        self.assertNotIn("ts.net", info["url"])
+
+        # Pairing over plain HTTP sets cookie without Secure flag (so HTTP LAN browsers actually send it)
+        pin = info["pin"]
+        sent = False
+        async def receive():
+            nonlocal sent
+            if sent: return {"type": "http.disconnect"}
+            sent = True
+            return {"type": "http.request", "body": json.dumps({"pin": pin}).encode(), "more_body": False}
+        pair_req = HTTPRequest({
+            "type": "http", "method": "POST", "scheme": "http", "path": "/api/auth/pair",
+            "client": ("192.168.1.42", 5000), "headers": [],
+        }, receive)
+        pair_res = asyncio.run(self.app["api_auth_pair"](pair_req))
+        self.assertEqual(pair_res.status_code, 200)
+        cookie_hdr = pair_res.headers["set-cookie"]
+        self.assertIn("HttpOnly", cookie_hdr)
+        self.assertNotIn("Secure", cookie_hdr)
+        token = self.app["_load_lan_auth"]()["token"]
+
+        # Host-only routes stay blocked from phone IP over HTTP LAN
+        mw = security._LanAuthMiddleware(self.app["app"])
+        async def ok(_): return Response(status_code=204)
+        for p in ("/api/settings", "/api/shutdown", "/api/vault/open", "/api/vault/import"):
+            r = HTTPRequest({
+                "type": "http", "method": "POST", "scheme": "http", "path": p,
+                "server": ("0.0.0.0", 4177), "client": ("192.168.1.42", 5000), "query_string": b"",
+                "headers": [(b"host", f"{lan_ip}:4177".encode()),
+                            (b"origin", f"http://{lan_ip}:4177".encode()),
+                            (b"cookie", f"verriera_notes_lan={token}".encode())],
+            })
+            self.assertEqual(asyncio.run(mw.dispatch(r, ok)).status_code, 403, p)
+
+        # Native mobile recorder extensions (.m4a, .aac, .3gp, .amr, .opus) save durably & queue Whisper
+        queue = self.app["transcription_queue"]
+        self.addCleanup(queue.stop)
+        with patch.object(type(self.app["whisper_service"]), "available", return_value=True):
+            for idx, ext in enumerate((".m4a", ".aac", ".3gp", ".amr", ".opus")):
+                res = asyncio.run(self.app["api_voice_memo"](self._voice_form_request({
+                    "id": f"offline-950{idx}-lan{ext[1:]}",
+                    "channel": "inbox",
+                    "body": f"Native {ext} note",
+                    "language": "en",
+                }, file_bytes=b"native-audio-" + ext.encode(), filename=f"clip{ext}", content_type="audio/mp4")))
+                self.assertEqual(res.status_code, 201, res.body)
+                memo = json.loads(res.body)["memo"]
+                self.assertTrue(memo["audio"].endswith(ext), memo["audio"])
+                self.assertEqual(memo["transcriptStatus"], "queued")
+
+        def fake_transcribe(*a, **k):
+            return {"text": "LAN native audio ok", "language": "en", "audioSeconds": 1.0,
+                    "originalSeconds": 1.0, "truncated": False, "elapsed": 0.1, "model": "base", "device": "cpu"}
+        with patch.object(self.app["whisper_service"], "transcribe", side_effect=fake_transcribe):
+            queue.start()
+            self.assertTrue(queue.wait_idle(5.0))
+        hits = self.app["list_memos"](query="lan native audio ok")
+        self.assertEqual(len(hits), 5)
+
+    def test_v130_migration_preserves_data(self):
+        # Simulate an existing v1.3.0 vault (no vault-id.json, no contentUpdated, no transcript fields, no timezone).
+        vault = self.app["VAULT_DIR"]
+        for fname in ("vault-id.json", "deleted-memos.json", "transcription-jobs.json"):
+            (vault / fname).unlink(missing_ok=True)
+        legacy_memo_dir = vault / "memos" / "2026-11"
+        legacy_memo_dir.mkdir(parents=True, exist_ok=True)
+        legacy_md = legacy_memo_dir / "m_legacy_130.md"
+        legacy_md.write_text(
+            "---\n"
+            "id: m_legacy_130\n"
+            "channel: inbox\n"
+            "created: \"2026-11-15T09:12:00+02:00\"\n"
+            "updated: \"2026-11-15T09:12:00+02:00\"\n"
+            "pinned: true\n"
+            "kind: text\n"
+            "tags: [\"legacy\"]\n"
+            "---\n\n"
+            "Pre-upgrade v1.3.0 note with #legacy tag.\n",
+            encoding="utf-8",
+        )
+        old_settings = json.loads(self.app["SETTINGS_FILE"].read_text(encoding="utf-8"))
+        old_settings["userName"] = "LegacyUser"
+        old_settings["whisperLanguage"] = "bg"
+        self.app["SETTINGS_FILE"].write_text(json.dumps(old_settings), encoding="utf-8")
+
+        # Boot fresh lifecycle pieces cleanly.
+        vid = self.app["get_vault_id"]()
+        self.assertTrue(vid.startswith("v_"))
+        queue = self.app["transcription_queue"]
+        self.addCleanup(queue.stop)
+        queue.start()
+        self.assertEqual(queue.pending_count(), 0)
+        self.assertEqual(self.app["load_settings"]()["userName"], "LegacyUser")
+        self.assertEqual(self.app["load_settings"]()["whisperLanguage"], "bg")
+
+        found = [m for m in self.app["list_memos"]() if m["id"] == "m_legacy_130"][0]
+        self.assertEqual(found["contentUpdated"], "2026-11-15T09:12:00+02:00")
+        self.assertTrue(found["pinned"])
+        self.assertIn("Pre-upgrade v1.3.0 note", found["body"])
+        # Editing legacy memo preserves created/pinned and generates monotonic contentUpdated.
+        updated = self.app["update_memo"]("m_legacy_130", {"body": "Updated after upgrade"}, expected_updated=found["contentUpdated"])
+        self.assertNotEqual(updated["contentUpdated"], found["contentUpdated"])
+        self.assertTrue(updated["pinned"])
+
+    def test_sw_precache_consistency(self):
+        project = Path(__file__).resolve().parents[1]
+        dist = project / "app" / "dist"
+        if not (dist / "sw.js").is_file() or not (dist / "index.html").is_file():
+            self.skipTest("app/dist not built")
+        sw = (dist / "sw.js").read_text(encoding="utf-8")
+        html = (dist / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("__VERRIERA_CACHE_VERSION__", sw)
+        self.assertNotIn("__VERRIERA_PRECACHE_URLS__", sw)
+        match = re.search(r"const PRECACHE_URLS = (\[.*?\]);", sw)
+        self.assertIsNotNone(match)
+        urls = json.loads(match.group(1))
+        html_assets = sorted(set(re.findall(r'(?:src|href)="(/assets/[^"]+)"', html)))
+        self.assertGreaterEqual(len(html_assets), 2)
+        for asset in html_assets:
+            self.assertIn(asset, urls)
+        # Ensure precache references only files that exist in dist and no stale assets.
+        sw_assets = sorted(u for u in urls if u.startswith("/assets/"))
+        self.assertEqual(sw_assets, html_assets)
+        for u in urls:
+            if u != "/":
+                self.assertTrue((dist / u.lstrip("/")).is_file(), f"Missing {u}")
+
+    def test_short_clip_auto_language_and_vad_guards(self):
+        from types import SimpleNamespace
+        service = self.app["whisper_service"]
+        calls = []
+        state = {"probs": [("ro", 0.38), ("it", 0.10), ("es", 0.07), ("pt", 0.06)]}
+
+        class FakeModel:
+            def transcribe(self, audio, **kwargs):
+                calls.append(kwargs)
+                if kwargs.get("language") is None:
+                    return [], SimpleNamespace(all_language_probs=state["probs"])
+                return [SimpleNamespace(text="hello")], SimpleNamespace(language=kwargs["language"])
+
+        service._model = FakeModel()
+        service._model_name = "large-v3"
+        service._device = "cuda"
+
+        def run_clip(seconds, ui_lang="en", probs=None, mixed=False):
+            calls.clear()
+            if probs is not None:
+                state["probs"] = probs
+            self.app["save_settings"]({"uiLanguage": ui_lang})
+            samples = [0.0] * int(self.app["SAMPLE_RATE"] * seconds)
+            with patch.object(type(service), "available", return_value=True), \
+                    patch.dict(type(service).transcribe.__globals__, {"decode_audio": lambda d: samples}):
+                return service.transcribe(b"audio", "auto", model_name="large-v3", mixed=mixed)
+
+        # 1. Very short clip (< 4.5s) on English UI with weak ro=0.38 guess falls back to "en",
+        #    disables initial_prompt (<= 4s), and disables vad_filter (<= 6s).
+        res = run_clip(2.6, ui_lang="en")
+        self.assertEqual(res["language"], "en")
+        final_call = calls[-1]
+        self.assertEqual(final_call["language"], "en")
+        self.assertFalse(final_call["vad_filter"])
+        self.assertNotIn("initial_prompt", final_call)
+
+        # 2. High-confidence short clip (>= 0.65) keeps the detected language.
+        res_hi = run_clip(2.6, ui_lang="en", probs=[("bg", 0.90), ("en", 0.05)])
+        self.assertEqual(res_hi["language"], "bg")
+        self.assertEqual(calls[-1]["language"], "bg")
+
+        # 3. Medium clip (5.0s) enables initial_prompt (> 4s) but keeps vad_filter off (<= 6s).
+        run_clip(5.0, ui_lang="en", probs=[("en", 0.85), ("de", 0.05)])
+        self.assertIn("initial_prompt", calls[-1])
+        self.assertFalse(calls[-1]["vad_filter"])
+
+        # 4. Longer clip (7.0s) enables both initial_prompt and vad_filter.
+        run_clip(7.0, ui_lang="en", probs=[("en", 0.85), ("de", 0.05)])
+        self.assertIn("initial_prompt", calls[-1])
+        self.assertTrue(calls[-1]["vad_filter"])
+
+        # 5. Bulgarian UI restricts auto-detect candidates to ("en", "bg") even on weak guesses.
+        res_bg = run_clip(2.6, ui_lang="bg", probs=[("ro", 0.40), ("bg", 0.25), ("en", 0.15)])
+        self.assertEqual(res_bg["language"], "bg")
+        self.assertEqual(calls[-1]["language"], "bg")
+
+        # 6. Mixed mode on very short clip (<= 4s) avoids _phrases splitting and keeps prompt/VAD off.
+        res_mix = run_clip(2.6, ui_lang="en", probs=[("cs", 0.41), ("sk", 0.11), ("en", 0.04)], mixed=True)
+        self.assertEqual(res_mix["language"], "en")
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(calls[-1]["vad_filter"])
+        self.assertNotIn("initial_prompt", calls[-1])
+
+    def test_category_create_rename_delete_and_revision(self):
+        from starlette.requests import Request as HTTPRequest
+        from starlette.responses import Response
+        from verriera_notes import security
+
+        # Ensure at least two categories exist after starting fresh.
+        before_doc = self.app["load_channels_doc"]()
+        self.assertGreaterEqual(len(before_doc["categories"]), 1)
+
+        mw = security._LanAuthMiddleware(self.app["app"])
+        rev0 = security.REVISION
+
+        def call_mw(path, method, payload=None):
+            sent = False
+            raw = json.dumps(payload).encode() if payload is not None else b""
+            async def receive():
+                nonlocal sent
+                if sent:
+                    return {"type": "http.disconnect"}
+                sent = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            req = HTTPRequest({
+                "type": "http", "method": method, "scheme": "http", "path": path,
+                "server": ("127.0.0.1", 4177), "client": ("127.0.0.1", 5000), "query_string": b"",
+                "headers": [(b"host", b"127.0.0.1:4177"), (b"content-type", b"application/json")],
+                "path_params": {"category_id": path.rsplit("/", 1)[-1]} if path.startswith("/api/categories/") else {},
+            }, receive)
+            async def dispatch(r):
+                if r.url.path == "/api/categories":
+                    return await self.app["api_category_create"](r)
+                if r.url.path.startswith("/api/categories/"):
+                    return await self.app["api_category_detail"](r)
+                return Response(status_code=404)
+            return asyncio.run(mw.dispatch(req, dispatch))
+
+        # Create category (bumps revision)
+        created_res = call_mw("/api/categories", "POST", {"name": "Temp Cat"})
+        self.assertEqual(created_res.status_code, 201)
+        cat_id = json.loads(created_res.body)["category"]["id"]
+        rev1 = security.REVISION
+        self.assertNotEqual(rev1, rev0)
+
+        # Put a channel inside Temp Cat
+        ch_res = self.api("channels", {"name": "temp-room", "category": cat_id}, method="POST", status=201)
+        ch_id = ch_res["channel"]["id"]
+
+        # Rename category (bumps revision)
+        ren_res = call_mw(f"/api/categories/{cat_id}", "PATCH", {"name": "Renamed Cat"})
+        self.assertEqual(ren_res.status_code, 200)
+        self.assertEqual(json.loads(ren_res.body)["category"]["name"], "Renamed Cat")
+        rev2 = security.REVISION
+        self.assertNotEqual(rev2, rev1)
+
+        # Delete missing category returns 404
+        miss_res = call_mw("/api/categories/does-not-exist", "DELETE")
+        self.assertEqual(miss_res.status_code, 404)
+
+        # Delete Temp Cat moves its channel to another category and bumps revision
+        del_res = call_mw(f"/api/categories/{cat_id}", "DELETE")
+        self.assertEqual(del_res.status_code, 200)
+        rev3 = security.REVISION
+        self.assertNotEqual(rev3, rev2)
+        after_doc = json.loads(del_res.body)["channelsDoc"]
+        self.assertFalse(any(c["id"] == cat_id for c in after_doc["categories"]))
+        moved_ch = next(c for c in after_doc["channels"] if c["id"] == ch_id)
+        self.assertNotEqual(moved_ch["category"], cat_id)
+
+        # Cannot delete the last remaining category
+        for cat in list(after_doc["categories"])[:-1]:
+            r = call_mw(f"/api/categories/{cat['id']}", "DELETE")
+            self.assertEqual(r.status_code, 200)
+        last_cat = self.app["load_channels_doc"]()["categories"][0]["id"]
+        blocked = call_mw(f"/api/categories/{last_cat}", "DELETE")
+        self.assertEqual(blocked.status_code, 400)

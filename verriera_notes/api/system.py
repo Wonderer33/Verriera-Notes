@@ -11,11 +11,13 @@ from starlette.responses import JSONResponse
 
 from ..security import (
     _detect_lan_ip,
+    PHONE_AUTHORITY,
     _failed_pairs,
     _is_loopback,
     _lan_cookie_valid,
     _load_lan_auth,
     _rotate_lan_auth,
+    get_scope_info,
 )
 from ..settings import load_settings
 
@@ -24,7 +26,10 @@ from ..settings import load_settings
 async def api_auth_status(request: Request):
     remote = not _is_loopback(request)
     needs_pair = remote and not _lan_cookie_valid(request)
-    return JSONResponse({"remote": remote, "needsPair": needs_pair})
+    payload = {"remote": remote, "needsPair": needs_pair}
+    if not needs_pair:
+        payload.update(get_scope_info(request))
+    return JSONResponse(payload)
 
 
 async def api_auth_pair(request: Request):
@@ -49,12 +54,13 @@ async def api_auth_pair(request: Request):
         _failed_pairs[host] = [*recent, now]
         return JSONResponse({"error": "Incorrect PIN. Check Settings → Phone Access on your PC."}, status_code=403)
     _failed_pairs.pop(host, None)
-    resp = JSONResponse({"ok": True})
+    resp = JSONResponse({"ok": True, **get_scope_info(request)})
     resp.set_cookie(
         "verriera_notes_lan",
         auth["token"],
         max_age=60 * 60 * 24 * 30,
         httponly=True,
+        secure=request.scope.get("scheme") == "https",
         samesite="lax",
         path="/",
     )
@@ -68,7 +74,7 @@ async def api_phone_info(request: Request):
     auth = _load_lan_auth()
     ip = _detect_lan_ip()
     port = int(os.environ.get("VERRIERA_NOTES_PORT", "4177"))
-    url = f"http://{ip}:{port}"
+    url = f"https://{PHONE_AUTHORITY}" if PHONE_AUTHORITY else f"http://{ip}:{port}"
     return JSONResponse({
         "lanAccess": bool(st.get("lanAccess", False)),
         "ip": ip,
@@ -85,7 +91,7 @@ async def api_phone_regenerate_pin(request: Request):
     auth = _rotate_lan_auth()
     ip = _detect_lan_ip()
     port = int(os.environ.get("VERRIERA_NOTES_PORT", "4177"))
-    url = f"http://{ip}:{port}"
+    url = f"https://{PHONE_AUTHORITY}" if PHONE_AUTHORITY else f"http://{ip}:{port}"
     return JSONResponse({"pin": auth["pin"], "pairUrl": f"{url}/#pair={auth['pin']}"})
 
 _UVICORN_SERVER: Optional[Any] = None

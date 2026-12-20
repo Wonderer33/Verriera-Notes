@@ -18,6 +18,12 @@ Optional local speech recognition requires internet for installation and the fir
 2. Extract the whole Windows share ZIP into a writable folder. Run `Setup.cmd` to create a local Python environment. Installation requires internet access. Local speech recognition is optional.
 3. Start `Verriera Notes.exe`. The tray menu opens the app or stops the server. The default address is http://127.0.0.1:4177. Run one copy at a time.
 
+Use **Room menu → More → Original files (.zip)** for a file-preserving export. It contains the room definition, original memo and room note Markdown files, and locally attached memo files and audio. The single Markdown export combines entries for reading. Fork copies stream entries with new IDs and a new room, remaps replies within the room and keeps wikilinks and custom metadata. Links keep their original targets, so a link outside the room still needs its destination.
+
+New entries record their source in frontmatter. Search for values such as `lan-memo` or `obsidian-import`. Daily files use `daily-entry`. The browser stores unsent drafts and queued entries locally. Return to the same address, room and browser to recover them. Failed voice clips can be retried or discarded there. If the browser restricts microphone access on HTTP, use an audio file. Keep the app open until recording stops.
+
+**One writer per vault.** A local file lock prevents a second server on this computer. When using OneDrive or Dropbox, quit Verriera and let both PCs finish syncing before opening the other copy. A local lock cannot coordinate separate PCs.
+
 Press **Ctrl+K** to search and **Alt+P** to draw over the app. Type **[[** to link notes or **#** to add tags. The first launch creates a short tour in an empty vault.
 
 ## macOS and Linux (run from source)
@@ -82,8 +88,8 @@ To create the original setup-based Windows ZIP after building both parts, run `p
 - `server.py` starts the server. The backend lives in the `verriera_notes/` package:
   - `config.py` holds paths and limits, `helpers.py` small text and file helpers, and `settings.py` user settings.
   - `vault.py` reads and writes rooms, memos, notes, daily notes and canvases. `graph.py` builds the graph, stats and search. `seed.py` creates the first-run tour.
-  - `voice.py` (local Whisper), `cloud_voice.py` (Groq and OpenAI) and `hardware.py` handle speech. `web_fetch.py` fetches link previews and YouTube captions.
-  - `security.py` holds phone pairing and the request checks. `api/` contains the HTTP handlers by feature, and `app.py` wires up the routes.
+  - `voice.py` (local Whisper), `transcription.py` (durable background local transcription queue), `cloud_voice.py` (Groq and OpenAI) and `hardware.py` handle speech. `web_fetch.py` fetches link previews and YouTube captions.
+  - `security.py` holds phone pairing, vault/pairing scoping and the request checks. `api/` contains the HTTP handlers by feature, and `app.py` wires up the routes.
 - `launcher/` contains the tray launcher. The in-app pen works without a separate desktop drawing program.
 - `tests/` uses temporary vaults and simulated browser storage. Importing the server itself initializes the vault beside the script. Use an isolated copy for experiments.
 
@@ -91,7 +97,7 @@ If you use an AI coding assistant, give it a fresh checkout with sample data. Th
 
 ## Data and privacy
 
-**Storage and recovery.** Saved notes live in the PC vault. Unsynced Stream entries live only in the current browser until Sync succeeds. When entries are pending, use **Download copy** before clearing site data or changing browsers. The recovery file can be imported through Share after a loss. It contains entry text and attachment references, not the attachment files. A damaged queue is downloaded as raw JSON for manual recovery. Browser persistence is requested where available and does not prevent deliberate deletion. Home checkmarks are merged into `vault/home-checks.json` when you open Home online. Existing vault values take priority over older browser data.
+**Storage and recovery.** Saved notes live in the PC vault. After the first online setup (and pairing on a phone), the browser keeps a versioned app shell and a searchable snapshot in IndexedDB so the app can cold-open offline and show your rooms and notes right away. Pressing **Drop** or stopping a voice recording commits the entry (and audio blob, including recoverable chunks during capture) into IndexedDB immediately — even when the PC is unreachable. Once the PC receives a voice recording, it saves the audio durably in the vault and queues local Whisper transcription in the background; unfinished jobs resume automatically after a server restart, and transcripts stay separate from your typed text and manual transcript corrections. Browser storage is isolated by vault and pairing ID so entries are never sent silently to a different vault or revoked pairing. When entries are pending, use **Download copy** before clearing site data or changing browsers. Browsers cannot guarantee sending after the app is closed on mobile; unsynced items resume automatically on next launch. Clearing browser storage removes local-only entries and audio. Browser persistence is requested where available and does not prevent deliberate deletion. Home checkmarks are merged into `vault/home-checks.json` when you open Home online. Existing vault values take priority over older browser data.
 
 **Settings → Vault & Integrations** shows the browser storage estimate and persistence status. On the host PC it also shows the vault size and backup location. While the server runs, it checks at startup and hourly for a missing daily backup. It keeps seven daily ZIPs in `verriera-backups/` beside the vault. **Back up now** makes an additional copy that stays until you delete it. Backups contain private data in unencrypted ZIPs. They exclude the cloud key and pairing credentials. Keep a separate copy on another drive.
 
@@ -99,7 +105,37 @@ If you use an AI coding assistant, give it a fresh checkout with sample data. Th
 
 Back up the entire `vault/` folder privately while the app is stopped. For the setup-based edition only, copy it beside the launcher before starting an upgrade. Never publish your working folder. Share packs can include private entries, audio and files. They omit settings and some large files, so use a separate backup.
 
-New installations bind to localhost. Local users and programs on the PC can access the running service. Phone access is optional and uses unencrypted HTTP. Use a trusted private network only. A paired device can read and change the vault. Keep the PIN and QR code private and regenerate the PIN to revoke access.
+New installations bind to localhost and work fully as a desktop app without Tailscale, a cloud account, an NVIDIA GPU, or any paid service. Optional local Whisper falls back to CPU when CUDA is unavailable (slower on large models; `base` or `small` is recommended on CPU).
+
+### Phone connectivity modes (Tailscale is optional)
+
+Local users and programs on the PC can access the running desktop service. A paired phone can read and change the vault, so keep the PIN and QR code private and regenerate the PIN to revoke access.
+
+| Mode | Setup | Text capture & sync | Offline queue (tab open) | Native recorder / audio file + PC Whisper | Direct browser mic | Offline cold launch & installable PWA | Away from home |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **1. Standard local Wi-Fi (HTTP)** | Enable Phone Access, scan QR + PIN on same Wi-Fi | Yes | Yes | Yes (`<input capture>` / file picker) | No (browser security) | No (requires HTTPS) | No |
+| **2. Optional trusted HTTPS** | Your own trusted local TLS proxy → port `4188` only | Yes | Yes | Yes | Yes | Yes | LAN only (unless routed privately) |
+| **3. Optional Tailscale HTTPS** | Tailscale + `phone-https.txt` + `tailscale serve` → `4188` | Yes | Yes | Yes | Yes | Yes | Yes (private tailnet) |
+
+On Android Chrome/Brave and iOS Safari over ordinary HTTP LAN addresses:
+- Direct `getUserMedia` microphone capture, Service Workers, offline cold launches from the home-screen icon, and full installable PWAs are blocked by browser security rules (not a Verriera limitation). Do **not** disable TLS validation or rely on unsafe browser flags.
+- Tapping **Voice** on plain HTTP opens the device's native recorder or audio picker (`<input type="file" accept="audio/*" capture>`), and the separate **Audio file** button lets you select any existing recording (`.m4a`, `.mp4`, `.aac`, `.3gp`, `.amr`, `.ogg`, `.opus`, `.wav`, `.flac`, `.mp3`, `.webm`). Uploaded recordings still save durably with any typed text and trigger local Whisper background transcription on the PC.
+- Never forward an external proxy to the privileged desktop port (`4177` / `4187`). Forward only to the dedicated phone listener (`4188`).
+
+### Private HTTPS for phone recording (optional Tailscale mode)
+
+This optional setup requires Tailscale on both devices, HTTPS enabled for the tailnet, and a PC running Verriera with local Whisper installed. The PC must be awake and reachable for transcription and sync. Finish syncing pending entries on the old address first. Browser drafts and offline queues stay with the address where you created them.
+
+1. Quit Verriera. Put a plain UTF-8 file named `phone-https.txt` next to `server.py` (inside `Files` for the portable build). Its only line should be your PC's full Tailscale DNS name and port, for example `my-pc.example.ts.net:8443`. Keep this file private. Use only a host whose other HTTPS services you trust, because browsers share cookies across ports.
+2. Enable Phone Access in desktop Settings and restart Verriera. In this mode the desktop and phone listeners bind to loopback only. Keep the desktop port separate from the dedicated phone listener on 4188.
+3. Check `tailscale serve status` for conflicts. For an unused port, run `tailscale serve --bg --https=8443 http://127.0.0.1:4188`. Only forward to the phone listener. Forwarding to the desktop port would give the proxy host privileges. Restrict tailnet policy to the intended phone and PC on TCP 8443. See [Tailscale Serve](https://tailscale.com/kb/1312/serve) and [access grants](https://tailscale.com/docs/reference/syntax/grants).
+4. Scan the new QR code from Settings → Phone Access (or tap **Install app** from the browser menu to add it to your home screen). In Stream, tap Voice, allow the microphone, speak, then tap Stop to save the playable entry immediately alongside any typed text. When connected, the PC durably stores the recording and runs local Whisper transcription in the background so you can close the phone or keep capturing. Reopening, foregrounding, or reconnecting triggers sync with exponential backoff; visible idle Home and Stream views check for changes every five seconds.
+
+### Optional Windows sign-in launch
+
+To start Verriera automatically when you sign into Windows, create or update a Task Scheduler task for your current user with **Run only when user is logged on** (interactive, limited privilege), trigger **At log on**, **Program/script** pointing to your chosen `Verriera Notes.exe`, and **Start in** set to the folder containing that executable. Always back up an existing task definition before changing it, and avoid running two launchers against the same vault.
+
+To remove this route, run `tailscale serve --https=8443 off`, disable Phone Access, quit Verriera and remove `phone-https.txt` before restarting. Remove any access grant you added solely for this port.
 
 Local and Auto voice modes use local Whisper or record a clip. Model downloads may be required. Browser dictation and some system voices may use online services. Cloud transcription sends audio to the selected provider. On Windows its key is encrypted for your user account with DPAPI in `vault/cloud_key.json`; on macOS and Linux it is saved there in plain text. Rich previews are off on new installs. Enabling them contacts external websites and can disclose URLs. Requesting captions may contact YouTube. Previously saved settings are retained.
 

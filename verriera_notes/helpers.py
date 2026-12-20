@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import tempfile
@@ -19,15 +20,26 @@ def slugify(text: str, fallback: str = "item") -> str:
     return f"item-{slug}" if re.fullmatch(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", slug, re.I) else slug
 
 
-def write_text_atomic(path: Path, text: str) -> None:
+def write_bytes_atomic(path: Path, data: bytes) -> None:
     # Preserve the last complete file if writing or replacement fails.
+    path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         pending = Path(tmp.name)
+        try:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        except Exception:
+            pending.unlink(missing_ok=True)
+            raise
     try:
-        pending.write_text(text, encoding="utf-8")
         pending.replace(path)
     finally:
         pending.unlink(missing_ok=True)
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    write_bytes_atomic(path, text.encode("utf-8"))
 
 
 def memo_key(value: str) -> str:
@@ -73,14 +85,14 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
         return {}, text
     end = None
     for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
+        if lines[idx].rstrip() == "---":
             end = idx
             break
     if end is None:
         return {}, text
     meta: Dict[str, Any] = {}
     for line in lines[1:end]:
-        if ":" not in line:
+        if not line or line[0].isspace() or line.startswith("#") or ":" not in line:
             continue
         key, val = line.split(":", 1)
         key = key.strip()
@@ -127,6 +139,31 @@ def dump_frontmatter(meta: Dict[str, Any], body: str) -> str:
     if body:
         return "\n".join(lines) + "\n\n" + body.rstrip() + "\n"
     return "\n".join(lines) + "\n"
+
+
+def patch_header(raw: str, changes: Dict[str, Any], body: str | None = None) -> str:
+    """Replace only managed top-level fields. Leave arbitrary YAML and body untouched."""
+    lines = raw.splitlines(keepends=True)
+    nl = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    if not lines or lines[0].rstrip() != "---":
+        return dump_frontmatter(changes, raw if body is None else body)
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        raise ValueError("Unclosed frontmatter")
+    kept = []
+    skipping = False
+    for line in lines[1:end]:
+        if skipping and (line.startswith((" ", "\t", "- ")) and not line.lstrip().startswith("#")):
+            continue
+        skipping = False
+        key, sep, _ = line.partition(":")
+        if sep and key.rstrip().strip("\"'") in changes:
+            skipping = True
+            continue
+        kept.append(line)
+    fields = dump_frontmatter(changes, "").splitlines()[1:-1]
+    tail = "".join(lines[end:]) if body is None else "---" + nl + nl + body.rstrip() + nl
+    return lines[0] + "".join(kept) + "".join(f + nl for f in fields) + tail
 
 
 def extract_wikilinks(text: str) -> List[str]:

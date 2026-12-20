@@ -27,6 +27,7 @@ from .api.vault import (
     api_launch_screenpen,
     api_llm_bundle,
     api_memo_detail,
+    api_memo_transcribe,
     api_memos,
     api_note_detail,
     api_notes,
@@ -35,6 +36,7 @@ from .api.vault import (
     api_search,
     api_settings,
     api_upload,
+    api_voice_memo,
 )
 from .api.voice import (
     api_cloud_whisper_config,
@@ -48,8 +50,6 @@ from .api.web import api_link_preview, api_youtube_transcript, api_youtube_trans
 from .config import DIST_DIR
 from .helpers import safe_child
 from .security import _BodyLimitMiddleware, _LanAuthMiddleware
-from .seed import seed_vault_if_empty
-from .vault import write_agents_and_index
 
 
 
@@ -58,15 +58,17 @@ async def spa_fallback(request: Request):
     if req_path and DIST_DIR.is_dir():
         candidate = safe_child(DIST_DIR, req_path)
         if candidate.is_file():
-            return FileResponse(candidate)
+            headers = {}
+            if req_path in ("sw.js", "index.html"):
+                headers["Cache-Control"] = "no-cache"
+            elif req_path.startswith("assets/"):
+                headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return FileResponse(candidate, headers=headers)
     index = DIST_DIR / "index.html"
     if index.is_file():
-        return FileResponse(index)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
     return Response("Verriera Notes frontend not built yet. Run `npm run build` in ./app.", status_code=503)
 
-seed_vault_if_empty()
-
-write_agents_and_index()
 
 routes = [
     Route("/api/storage", api_storage, methods=["GET", "POST"]),
@@ -82,6 +84,8 @@ routes = [
     Route("/api/channels/{channel_id}/export", api_channel_export, methods=["GET"]),
     Route("/api/memos", api_memos, methods=["GET", "POST"]),
     Route("/api/memos/{memo_id}", api_memo_detail, methods=["PATCH", "DELETE"]),
+    Route("/api/memos/{memo_id}/transcribe", api_memo_transcribe, methods=["POST"]),
+    Route("/api/voice/memos", api_voice_memo, methods=["POST"]),
     Route("/api/notes", api_notes, methods=["GET", "POST"]),
     Route("/api/notes/{note_id}", api_note_detail, methods=["GET", "PUT", "PATCH", "DELETE"]),
     Route("/api/daily/{day}", api_daily, methods=["GET", "PUT"]),

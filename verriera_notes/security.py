@@ -2,18 +2,71 @@
 from __future__ import annotations
 
 from collections import deque
+import hashlib
 import json
 import secrets
+import re
+from pathlib import Path
 from typing import Dict, List
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .config import LAN_AUTH_FILE, MAX_IMPORT_BODY_BYTES, MAX_PAIR_BODY_BYTES, MAX_REQUEST_BODY_BYTES
+from .config import LAN_AUTH_FILE, MAX_IMPORT_BODY_BYTES, MAX_PAIR_BODY_BYTES, MAX_REQUEST_BODY_BYTES, VAULT_ID_FILE
 from .helpers import write_text_atomic
 from .settings import load_settings
 
+
+
+def phone_authority() -> str:
+    path = Path(__file__).resolve().parents[1] / "phone-https.txt"
+    if not path.is_file():
+        return ""
+    authority = path.read_text(encoding="utf-8-sig").strip().lower()
+    if not re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net:8443", authority):
+        raise ValueError("Invalid Tailscale phone authority")
+    return authority
+
+
+PHONE_AUTHORITY = phone_authority()
+PHONE_PORT = 4188
+REVISION = secrets.token_hex(12)
+
+
+def bump_revision() -> str:
+    global REVISION
+    REVISION = secrets.token_hex(12)
+    return REVISION
+
+
+def get_vault_id() -> str:
+    if VAULT_ID_FILE.is_file():
+        try:
+            data = json.loads(VAULT_ID_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("vaultId"), str) and re.fullmatch(r"v_[a-f0-9]{24}", data["vaultId"]):
+                return data["vaultId"]
+        except (OSError, ValueError):
+            pass
+    vid = f"v_{secrets.token_hex(12)}"
+    VAULT_ID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(VAULT_ID_FILE, json.dumps({"vaultId": vid}, indent=2))
+    return vid
+
+
+def get_pairing_id() -> str:
+    auth = _load_lan_auth()
+    vid = get_vault_id()
+    digest = hashlib.sha256(f"verriera-pairing-v1:{vid}:{auth['token']}".encode("utf-8")).hexdigest()
+    return digest[:20]
+
+
+def get_scope_info(request: Request) -> Dict[str, str]:
+    vid = get_vault_id()
+    if _is_loopback(request):
+        return {"vaultId": vid, "pairingId": "", "scopeId": f"local:{vid}"}
+    pid = get_pairing_id()
+    return {"vaultId": vid, "pairingId": pid, "scopeId": f"remote:{vid}:{pid}"}
 
 
 def _detect_lan_ip() -> str:
@@ -50,6 +103,8 @@ def _rotate_lan_auth() -> Dict[str, str]:
 
 
 def _is_loopback(request: Request) -> bool:
+    if request.scope.get("verriera_phone"):
+        return False
     host = (request.client.host if request.client else "") or ""
     return host in ("127.0.0.1", "::1", "localhost") or host == "::ffff:127.0.0.1"
 
@@ -67,12 +122,22 @@ _failed_pairs: Dict[str, List[float]] = {}
 
 class _LanAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        global REVISION
+        server = request.scope.get("server")
+        phone = bool(PHONE_AUTHORITY and server and server[1] == PHONE_PORT)
+        if phone:
+            # Trust only the dedicated listener. Never grant desktop access via forwarded headers.
+            if request.headers.getlist("host") != [PHONE_AUTHORITY]:
+                return JSONResponse({"error": "Invalid phone host"}, status_code=403)
+            request.scope["verriera_phone"] = True
+            request.scope["scheme"] = "https"
         path = request.url.path
         local = _is_loopback(request)
-        server = request.scope.get("server")
         lan_on = bool(load_settings().get("lanAccess", False))
         hosts = {"localhost", "127.0.0.1", "::1"}
-        if server and server[0] not in ("0.0.0.0", "::"):
+        if phone:
+            hosts = {PHONE_AUTHORITY.split(":")[0]}
+        elif server and server[0] not in ("0.0.0.0", "::"):
             hosts.add(server[0])
         elif lan_on:
             hosts.add(_detect_lan_ip())
@@ -97,6 +162,11 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
                 ):
                     return JSONResponse({"error": "Available only on the host PC"}, status_code=403)
         response = await call_next(request)
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and response.status_code < 300 and (
+            path.startswith(("/api/memos", "/api/voice/memos", "/api/channels", "/api/categories", "/api/notes", "/api/daily", "/api/canvases"))
+            or path in {"/api/share/import", "/api/vault/import"}
+        ):
+            bump_revision()
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
         if path.startswith("/api/"):

@@ -12,6 +12,30 @@ export function limitLocalRecording(recorder: MediaRecorder, stop: () => void): 
   recorder.addEventListener('stop', () => window.clearTimeout(timeout), { once: true });
 }
 
+export interface BrowserCapabilities {
+  secureContext: boolean;
+  directMic: boolean;
+  serviceWorker: boolean;
+  browserSpeech: boolean;
+  nativeAudioCapture: boolean;
+}
+
+export function getBrowserCapabilities(): BrowserCapabilities {
+  if (typeof window === 'undefined') {
+    return { secureContext: false, directMic: false, serviceWorker: false, browserSpeech: false, nativeAudioCapture: false };
+  }
+  const secureContext = Boolean(window.isSecureContext);
+  const directMic = Boolean(
+    secureContext &&
+    typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+    typeof MediaRecorder !== 'undefined'
+  );
+  const serviceWorker = Boolean(secureContext && 'serviceWorker' in navigator);
+  const browserSpeech = Boolean(secureContext && browserSpeechSupported());
+  const nativeAudioCapture = typeof document !== 'undefined' && 'capture' in document.createElement('input');
+  return { secureContext, directMic, serviceWorker, browserSpeech, nativeAudioCapture };
+}
+
 export function browserSpeechSupported(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as any;

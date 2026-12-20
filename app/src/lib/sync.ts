@@ -12,6 +12,7 @@ export interface QueuedMemo {
 export function isNetworkError(err: unknown): boolean {
   if (err instanceof ApiError) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (err instanceof Error && ['TimeoutError', 'AbortError'].includes(err.name)) return true;
   if (err instanceof TypeError) return true;
   const msg = err instanceof Error ? err.message : String(err || '');
   return /failed to fetch|network|load failed|fetch/i.test(msg);
@@ -101,6 +102,14 @@ export function enqueueOfflineMemo(payload: Partial<Memo> & { body: string }): {
   return { item, optimistic };
 }
 
+export function removeQueuedMemo(id: string) {
+  writeSyncQueue(readSyncQueue().filter(q => q.localId !== id));
+}
+
+export function sendQueuedMemo(item: QueuedMemo) {
+  return api.createMemo({ ...item.payload, id: item.localId, created: item.payload.created || item.queuedAt });
+}
+
 let pendingFlush: Promise<{ pushed: number; remaining: number; needsPair?: boolean }> | null = null;
 
 export function flushSyncQueue() {
@@ -114,14 +123,14 @@ async function flushOnce() {
   for (const item of readSyncQueue()) {
     try {
       // Match the recovery pack's ID, including retries after a lost response.
-      await api.createMemo({ ...item.payload, id: item.localId, created: item.payload.created || item.queuedAt });
+      await sendQueuedMemo(item);
     } catch (err) {
       needsPair = err instanceof ApiError && Boolean(err.needsPair);
       if (needsPair || isNetworkError(err)) break;
       continue;
     }
     // Preserve entries added during the request.
-    writeSyncQueue(readSyncQueue().filter((q) => q.localId !== item.localId));
+    removeQueuedMemo(item.localId);
     pushed++;
   }
   return { pushed, remaining: getPendingSyncCount(), needsPair };

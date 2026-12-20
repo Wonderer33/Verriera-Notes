@@ -212,6 +212,6 @@ def search_all(q: str) -> Dict[str, Any]:
     doc = load_channels_doc()
     channels = [c for c in doc.get("channels", []) if needle in c["name"].lower() or needle in (c.get("description") or "").lower()]
     memos = [m for m in list_memos(query=needle)][::-1][:25]
-    notes = [n for n in list_notes() if needle in n["title"].lower() or needle in n["body"].lower()][:15]
+    notes = [n for n in list_notes() if needle in str(n.get("source") or "").lower() or needle in n["title"].lower() or needle in n["body"].lower()][:15]
     canvases = [c for c in list_canvases() if needle in c["title"].lower() or needle in (c.get("description") or "").lower()][:10]
     return {"channels": channels, "memos": memos, "notes": notes, "canvases": canvases}

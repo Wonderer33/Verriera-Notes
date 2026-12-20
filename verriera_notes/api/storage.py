@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import date, datetime
 import json
 import logging
@@ -19,7 +19,11 @@ from starlette.responses import JSONResponse
 
 from ..config import VAULT_DIR, CLOUD_KEY_FILE, LAN_AUTH_FILE
 from ..helpers import write_text_atomic
-from ..security import _is_loopback
+from ..seed import seed_vault_if_empty
+from ..vault import write_agents_and_index
+from ..security import _is_loopback, _load_lan_auth
+from ..settings import load_settings
+from ..transcription import transcription_queue
 
 BACKUPS = VAULT_DIR.parent / "verriera-backups"
 CHECKS = VAULT_DIR / "home-checks.json"
@@ -123,14 +127,40 @@ async def _daily():
         await asyncio.sleep(3600)
 
 
+@contextmanager
+def vault_writer():
+    # Keep the file in place. The OS releases the lock even after a crash.
+    folder = VAULT_DIR.resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder.parent / f".{folder.name}.writer.lock").open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("Cannot lock this vault. Close the other Verriera server first.") from exc
+        yield
+
+
 @asynccontextmanager
 async def lifespan(app):
-    task = asyncio.create_task(_daily())
-    try:
-        yield
-    finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+    with vault_writer():
+        seed_vault_if_empty()
+        if load_settings().get("lanAccess"):
+            _load_lan_auth()
+        write_agents_and_index()
+        transcription_queue.start()
+        task = asyncio.create_task(_daily())
+        try:
+            yield
+        finally:
+            transcription_queue.stop()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 def _status():

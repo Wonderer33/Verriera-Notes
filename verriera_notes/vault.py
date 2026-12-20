@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+import threading
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .config import CANVASES_DIR, CHANNELS_DIR, CHANNELS_FILE, DAILY_DIR, MEMOS_DIR, NOTES_DIR, VAULT_DIR
+from .config import CANVASES_DIR, CHANNELS_DIR, CHANNELS_FILE, DAILY_DIR, DELETED_MEMOS_FILE, MEMOS_DIR, NOTES_DIR, VAULT_DIR
 from .helpers import (
     dump_frontmatter,
+    patch_header,
     extract_tags,
     extract_tasks,
     extract_urls,
@@ -23,6 +25,55 @@ from .helpers import (
     today_str,
     write_text_atomic,
 )
+
+VAULT_LOCK = threading.RLock()
+_MAX_TOMBSTONES = 5000
+
+
+class MemoConflictError(RuntimeError):
+    """Raised when a memo edit's expectedUpdated timestamp is stale."""
+
+    def __init__(self, current: Dict[str, Any]) -> None:
+        super().__init__("This entry changed on another device.")
+        self.current = current
+
+
+def _load_tombstones() -> List[Dict[str, str]]:
+    if not DELETED_MEMOS_FILE.is_file():
+        return []
+    try:
+        data = json.loads(DELETED_MEMOS_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict) and isinstance(x.get("id"), str)]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def is_memo_deleted(memo_id: str) -> bool:
+    key = memo_key(str(memo_id))
+    with VAULT_LOCK:
+        return any(entry["id"] == key or entry["id"] == memo_id for entry in _load_tombstones())
+
+
+def record_deleted_memo(memo_id: str) -> None:
+    key = memo_key(str(memo_id))
+    with VAULT_LOCK:
+        items = [entry for entry in _load_tombstones() if entry["id"] != key]
+        items.append({"id": key, "deletedAt": now_iso()})
+        if len(items) > _MAX_TOMBSTONES:
+            items = items[-_MAX_TOMBSTONES:]
+        DELETED_MEMOS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(DELETED_MEMOS_FILE, json.dumps(items, ensure_ascii=False))
+
+
+def clear_deleted_memo(memo_id: str) -> None:
+    key = memo_key(str(memo_id))
+    with VAULT_LOCK:
+        items = _load_tombstones()
+        kept = [entry for entry in items if entry["id"] != key]
+        if len(kept) != len(items):
+            write_text_atomic(DELETED_MEMOS_FILE, json.dumps(kept, ensure_ascii=False))
 
 
 
@@ -64,7 +115,8 @@ def sync_channel_hubs(doc: Optional[Dict[str, Any]] = None) -> None:
             "",
         ]
         for m in ch_memos[:40]:
-            preview = re.sub(r"\s+", " ", (m["body"] or "").strip())[:110]
+            spoken = (m.get("transcriptCorrection") or m.get("transcript") or "").strip()
+            preview = re.sub(r"\s+", " ", (m["body"] or spoken).strip())[:110]
             lines.append(f"- `{m['created'][:10]}` [[{m['id']}]] — {preview}")
         meta = {
             "type": "channel-hub",
@@ -243,12 +295,36 @@ def _find_memo_file(memo_id: str) -> Optional[Path]:
     return None
 
 
+def _new_content_updated(previous: str = "") -> str:
+    now_dt = datetime.now().astimezone()
+    candidate = now_dt.isoformat(timespec="microseconds")
+    if previous and candidate <= previous:
+        try:
+            prev_dt = datetime.fromisoformat(previous)
+            if prev_dt.tzinfo is None:
+                prev_dt = prev_dt.replace(tzinfo=now_dt.tzinfo)
+            candidate = (max(now_dt, prev_dt) + timedelta(microseconds=1)).isoformat(timespec="microseconds")
+        except ValueError:
+            candidate = (now_dt + timedelta(microseconds=1)).isoformat(timespec="microseconds")
+    return candidate
+
+
+def _to_float_or_none(value: Any) -> Optional[float]:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _parse_memo_file(p: Path) -> Dict[str, Any]:
     raw = p.read_text(encoding="utf-8")
     meta, body = parse_frontmatter(raw)
     mid = str(meta.get("id") or p.stem)
     created = str(meta.get("created") or datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds"))
     updated = str(meta.get("updated") or created)
+    content_updated = str(meta.get("contentUpdated") or updated)
     tags = meta.get("tags") if isinstance(meta.get("tags"), list) else []
     merged_tags = list(dict.fromkeys([*tags, *extract_tags(body)]))
     links = extract_wikilinks(body)
@@ -258,14 +334,31 @@ def _parse_memo_file(p: Path) -> Dict[str, Any]:
     highlights = meta.get("highlights") if isinstance(meta.get("highlights"), list) else []
     return {
         "id": mid,
+        "source": meta.get("source"),
         "channel": str(meta.get("channel") or "daily-dump"),
         "created": created,
         "updated": updated,
+        "contentUpdated": content_updated,
+        "timezone": meta.get("timezone"),
         "date": created[:10],
         "pinned": bool(meta.get("pinned", False)),
         "kind": str(meta.get("kind") or ("task" if tasks and len(tasks) >= 1 and not attachments else "text")),
         "language": meta.get("language"),
         "audio": meta.get("audio"),
+        "audioSha256": meta.get("audioSha256"),
+        "transcript": meta.get("transcript"),
+        "transcriptCorrection": meta.get("transcriptCorrection"),
+        "transcriptStatus": meta.get("transcriptStatus"),
+        "transcriptError": meta.get("transcriptError"),
+        "transcriptModel": meta.get("transcriptModel"),
+        "transcriptLanguage": meta.get("transcriptLanguage"),
+        "transcriptMixed": meta.get("transcriptMixed"),
+        "transcriptDevice": meta.get("transcriptDevice"),
+        "transcriptDuration": _to_float_or_none(meta.get("transcriptDuration")),
+        "transcriptOriginalDuration": _to_float_or_none(meta.get("transcriptOriginalDuration")),
+        "transcriptTruncated": bool(meta.get("transcriptTruncated", False)),
+        "transcriptElapsed": _to_float_or_none(meta.get("transcriptElapsed")),
+        "transcriptUpdated": meta.get("transcriptUpdated"),
         "canvasRef": meta.get("canvasRef"),
         "replyTo": meta.get("replyTo"),
         "attachments": attachments,
@@ -281,18 +374,18 @@ def _parse_memo_file(p: Path) -> Dict[str, Any]:
 
 def list_memos(channel: Optional[str] = None, date_filter: Optional[str] = None,
                tag: Optional[str] = None, query: Optional[str] = None,
-               pinned_only: bool = False) -> List[Dict[str, Any]]:
+               pinned_only: bool = False, *, strict: bool = False) -> List[Dict[str, Any]]:
     if not MEMOS_DIR.is_dir():
         return []
     out = []
     q = (query or "").strip().lower()
     t = (tag or "").strip().lstrip("#").lower()
-    if q:
-        pass
     for p in MEMOS_DIR.rglob("*.md"):
         try:
             m = _parse_memo_file(p)
         except Exception:
+            if strict:
+                raise
             continue
         if channel and channel != "all" and m["channel"] != channel:
             continue
@@ -303,7 +396,8 @@ def list_memos(channel: Optional[str] = None, date_filter: Optional[str] = None,
         if t and not any(x.lower() == t or x.lower().startswith(t + "/") for x in m["tags"]):
             continue
         hl_text = " ".join(f"{h.get('quote', '')} {h.get('note', '')}" for h in m.get("highlights", []))
-        if q and q not in m["body"].lower() and q not in hl_text.lower() and q not in m["channel"].lower() and not any(q in x.lower() for x in m["tags"]):
+        tr_text = f"{m.get('transcript') or ''} {m.get('transcriptCorrection') or ''}".lower()
+        if q and q not in str(m["source"] or "").lower() and q not in m["body"].lower() and q not in tr_text and q not in hl_text.lower() and q not in m["channel"].lower() and not any(q in x.lower() for x in m["tags"]):
             continue
         out.append(m)
     out.sort(key=lambda x: x["created"])
@@ -311,77 +405,132 @@ def list_memos(channel: Optional[str] = None, date_filter: Optional[str] = None,
 
 
 def create_memo(payload: Dict[str, Any]) -> Dict[str, Any]:
-    body = str(payload.get("body") or "").strip()
-    attachments = payload.get("attachments") if isinstance(payload.get("attachments"), list) else []
-    audio = payload.get("audio")
-    if not body and not attachments and not audio:
-        raise ValueError("Memo cannot be empty.")
-    mid = payload.get("id") or short_id("m")
-    mid = memo_key(str(mid))
-    if _find_memo_file(mid):
-        raise ValueError("This memo already exists.")
-    created = payload.get("created") or now_iso()
-    if len(created) == 10 and re.match(r"^\d{4}-\d{2}-\d{2}$", created):
-        created = f"{created}T{datetime.now().strftime('%H:%M:%S')}{datetime.now().astimezone().strftime('%z')[:3]}:{datetime.now().astimezone().strftime('%z')[3:]}"
-    tags = list(dict.fromkeys([*(payload.get("tags") or []), *extract_tags(body)]))
-    links = extract_wikilinks(body)
-    tasks = extract_tasks(body)
-    kind = payload.get("kind") or ("voice" if audio else ("sketch" if payload.get("canvasRef") else ("task" if tasks else ("link" if extract_urls(body) and len(body.splitlines()) <= 2 else "text"))))
-    meta = {
-        "id": mid,
-        "channel": str(payload.get("channel") or "inbox"),
-        "created": created,
-        "updated": now_iso(),
-        "pinned": bool(payload.get("pinned", False)),
-        "kind": kind,
-        "language": payload.get("language"),
-        "audio": audio,
-        "canvasRef": payload.get("canvasRef"),
-        "replyTo": payload.get("replyTo"),
-        "attachments": attachments,
-        "highlights": payload.get("highlights") if isinstance(payload.get("highlights"), list) else [],
-        "tags": tags,
-        "links": links,
+    with VAULT_LOCK:
+        body = str(payload.get("body") or "").strip()
+        attachments = payload.get("attachments") if isinstance(payload.get("attachments"), list) else []
+        audio = payload.get("audio")
+        if not body and not attachments and not audio:
+            raise ValueError("Memo cannot be empty.")
+        mid = payload.get("id") or short_id("m")
+        mid = memo_key(str(mid))
+        if _find_memo_file(mid):
+            raise ValueError("This memo already exists.")
+        created = payload.get("created") or now_iso()
+        if len(created) == 10 and re.match(r"^\d{4}-\d{2}-\d{2}$", created):
+            created = f"{created}T{datetime.now().strftime('%H:%M:%S')}{datetime.now().astimezone().strftime('%z')[:3]}:{datetime.now().astimezone().strftime('%z')[3:]}"
+        ts_now = now_iso()
+        content_ts = _new_content_updated()
+        tags = list(dict.fromkeys([*(payload.get("tags") or []), *extract_tags(body)]))
+        links = extract_wikilinks(body)
+        tasks = extract_tasks(body)
+        kind = payload.get("kind") or ("voice" if audio else ("sketch" if payload.get("canvasRef") else ("task" if tasks else ("link" if extract_urls(body) and len(body.splitlines()) <= 2 else "text"))))
+        meta = {
+            "id": mid,
+            "source": payload.get("source") or "memo",
+            "channel": str(payload.get("channel") or "inbox"),
+            "created": created,
+            "updated": ts_now,
+            "contentUpdated": content_ts,
+            "timezone": payload.get("timezone"),
+            "pinned": bool(payload.get("pinned", False)),
+            "kind": kind,
+            "language": payload.get("language"),
+            "audio": audio,
+            "audioSha256": payload.get("audioSha256"),
+            "transcript": payload.get("transcript"),
+            "transcriptCorrection": payload.get("transcriptCorrection"),
+            "transcriptStatus": payload.get("transcriptStatus"),
+            "transcriptError": payload.get("transcriptError"),
+            "transcriptModel": payload.get("transcriptModel"),
+            "transcriptLanguage": payload.get("transcriptLanguage"),
+            "transcriptMixed": payload.get("transcriptMixed"),
+            "transcriptDevice": payload.get("transcriptDevice"),
+            "transcriptDuration": payload.get("transcriptDuration"),
+            "transcriptOriginalDuration": payload.get("transcriptOriginalDuration"),
+            "transcriptTruncated": True if payload.get("transcriptTruncated") else None,
+            "transcriptElapsed": payload.get("transcriptElapsed"),
+            "transcriptUpdated": payload.get("transcriptUpdated"),
+            "canvasRef": payload.get("canvasRef"),
+            "replyTo": payload.get("replyTo"),
+            "attachments": attachments,
+            "highlights": payload.get("highlights") if isinstance(payload.get("highlights"), list) else [],
+            "tags": tags,
+            "links": links,
+        }
+        p = _memo_path(mid, created)
+        write_text_atomic(p, dump_frontmatter(meta, body))
+        clear_deleted_memo(mid)
+        write_agents_and_index()
+        sync_channel_hubs()
+        return _parse_memo_file(p)
+
+
+def update_memo(memo_id: str, patch: Dict[str, Any], *, expected_updated: Optional[str] = None) -> Dict[str, Any]:
+    with VAULT_LOCK:
+        p = _find_memo_file(memo_id)
+        if not p:
+            raise FileNotFoundError(memo_id)
+        raw = p.read_text(encoding="utf-8")
+        meta, body = parse_frontmatter(raw)
+        before = meta.copy()
+        current_content_updated = str(meta.get("contentUpdated") or meta.get("updated") or "")
+        if expected_updated and current_content_updated and expected_updated != current_content_updated:
+            raise MemoConflictError(_parse_memo_file(p))
+        if "body" in patch and patch["body"] is not None:
+            body = str(patch["body"])
+        content_keys = ("channel", "pinned", "kind", "canvasRef", "replyTo", "attachments", "highlights", "transcriptCorrection", "timezone")
+        for key in (*content_keys, "language", "audio"):
+            if key in patch:
+                meta[key] = patch[key]
+        meta["id"] = meta.get("id") or memo_id
+        ts_now = now_iso()
+        meta["updated"] = ts_now
+        if "body" in patch or any(k in patch for k in (*content_keys, "tags")):
+            meta["contentUpdated"] = _new_content_updated(current_content_updated)
+        explicit_tags = patch["tags"] if isinstance(patch.get("tags"), list) else (meta.get("tags") if isinstance(meta.get("tags"), list) else [])
+        meta["tags"] = list(dict.fromkeys([*explicit_tags, *extract_tags(body)])) if "body" in patch else explicit_tags
+        # If body removed a tag, keep only body tags + any explicit tags passed in patch
+        if "body" in patch and "tags" not in patch:
+            meta["tags"] = extract_tags(body)
+        meta["links"] = extract_wikilinks(body)
+        changed = {k: v for k, v in meta.items() if v != before.get(k)}
+        write_text_atomic(p, patch_header(raw, changed, body if "body" in patch else None))
+        write_agents_and_index()
+        sync_channel_hubs()
+        return _parse_memo_file(p)
+
+
+def update_memo_transcript(memo_id: str, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Atomically patch only transcript metadata fields without touching user body or corrections."""
+    allowed = {
+        "language", "transcript", "transcriptStatus", "transcriptError",
+        "transcriptModel", "transcriptLanguage", "transcriptMixed", "transcriptDevice",
+        "transcriptDuration", "transcriptOriginalDuration", "transcriptTruncated",
+        "transcriptElapsed", "transcriptUpdated",
     }
-    p = _memo_path(mid, created)
-    write_text_atomic(p, dump_frontmatter(meta, body))
-    write_agents_and_index()
-    sync_channel_hubs()
-    return _parse_memo_file(p)
-
-
-def update_memo(memo_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
-    p = _find_memo_file(memo_id)
-    if not p:
-        raise FileNotFoundError(memo_id)
-    meta, body = parse_frontmatter(p.read_text(encoding="utf-8"))
-    if "body" in patch and patch["body"] is not None:
-        body = str(patch["body"])
-    for key in ("channel", "pinned", "kind", "language", "audio", "canvasRef", "replyTo", "attachments", "highlights"):
-        if key in patch:
-            meta[key] = patch[key]
-    meta["id"] = meta.get("id") or memo_id
-    meta["updated"] = now_iso()
-    explicit_tags = patch["tags"] if isinstance(patch.get("tags"), list) else (meta.get("tags") if isinstance(meta.get("tags"), list) else [])
-    meta["tags"] = list(dict.fromkeys([*explicit_tags, *extract_tags(body)])) if "body" in patch else explicit_tags
-    # If body removed a tag, keep only body tags + any explicit tags passed in patch
-    if "body" in patch and "tags" not in patch:
-        meta["tags"] = extract_tags(body)
-    meta["links"] = extract_wikilinks(body)
-    write_text_atomic(p, dump_frontmatter(meta, body))
-    write_agents_and_index()
-    sync_channel_hubs()
-    return _parse_memo_file(p)
+    with VAULT_LOCK:
+        p = _find_memo_file(memo_id)
+        if not p:
+            return None
+        raw = p.read_text(encoding="utf-8")
+        changes = {k: v for k, v in fields.items() if k in allowed}
+        changes["updated"] = now_iso()
+        write_text_atomic(p, patch_header(raw, changes, body=None))
+        write_agents_and_index()
+        sync_channel_hubs()
+        return _parse_memo_file(p)
 
 
 def delete_memo(memo_id: str) -> bool:
-    p = _find_memo_file(memo_id)
-    if not p:
-        return False
-    p.unlink()
-    write_agents_and_index()
-    sync_channel_hubs()
-    return True
+    with VAULT_LOCK:
+        p = _find_memo_file(memo_id)
+        if not p:
+            return False
+        p.unlink()
+        record_deleted_memo(memo_id)
+        write_agents_and_index()
+        sync_channel_hubs()
+        return True
 
 
 def _parse_note_file(p: Path) -> Dict[str, Any]:
@@ -396,6 +545,7 @@ def _parse_note_file(p: Path) -> Dict[str, Any]:
     title = title or p.stem.replace("-", " ").title()
     return {
         "id": p.stem,
+        "source": meta.get("source"),
         "title": title,
         "channel": str(meta.get("channel") or "ideas"),
         "kind": str(meta.get("kind") or "note"),
@@ -409,7 +559,7 @@ def _parse_note_file(p: Path) -> Dict[str, Any]:
     }
 
 
-def list_notes() -> List[Dict[str, Any]]:
+def list_notes(*, strict: bool = False) -> List[Dict[str, Any]]:
     if not NOTES_DIR.is_dir():
         return []
     out = []
@@ -417,6 +567,8 @@ def list_notes() -> List[Dict[str, Any]]:
         try:
             out.append(_parse_note_file(p))
         except Exception:
+            if strict:
+                raise
             continue
     out.sort(key=lambda x: x["updated"], reverse=True)
     return out
@@ -428,11 +580,13 @@ def save_note(note_id: Optional[str], payload: Dict[str, Any]) -> Dict[str, Any]
     nid = slugify(note_id or title, short_id("note"))
     p = safe_child(NOTES_DIR, f"{nid}.md")
     created = now_iso()
-    if p.is_file():
-        old_meta, _ = parse_frontmatter(p.read_text(encoding="utf-8"))
+    raw = p.read_text(encoding="utf-8") if p.is_file() else ""
+    if raw:
+        old_meta, _ = parse_frontmatter(raw)
         created = str(old_meta.get("created") or created)
     body = str(payload.get("body") if payload.get("body") is not None else f"# {title}\n\n")
     meta = {
+        **({} if raw else {"source": payload.get("source", "note")}),
         "id": nid,
         "title": title,
         "channel": str(payload.get("channel") or "ideas"),
@@ -442,7 +596,7 @@ def save_note(note_id: Optional[str], payload: Dict[str, Any]) -> Dict[str, Any]
         "tags": extract_tags(body),
         "links": extract_wikilinks(body),
     }
-    write_text_atomic(p, dump_frontmatter(meta, body))
+    write_text_atomic(p, patch_header(raw, meta, body))
     write_agents_and_index()
     return _parse_note_file(p)
 
@@ -485,7 +639,9 @@ def save_daily_note(day: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     DAILY_DIR.mkdir(parents=True, exist_ok=True)
     p = DAILY_DIR / f"{day}.md"
     body = str(payload.get("body") or "")
+    raw = p.read_text(encoding="utf-8") if p.is_file() else ""
     meta = {
+        **({} if raw else {"source": "daily-entry"}),
         "type": "daily",
         "date": day,
         "focus": str(payload.get("focus") or ""),
@@ -494,7 +650,7 @@ def save_daily_note(day: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         "tags": extract_tags(body),
         "links": extract_wikilinks(body),
     }
-    write_text_atomic(p, dump_frontmatter(meta, body))
+    write_text_atomic(p, patch_header(raw, meta, body))
     return get_daily_note(day)
 
 

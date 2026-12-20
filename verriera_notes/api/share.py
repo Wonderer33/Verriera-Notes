@@ -191,7 +191,7 @@ async def api_share_import(request: Request):
         if safe_name != raw_name or ":" in safe_name or Path(safe_name).is_reserved():
             continue
         ext = Path(safe_name).suffix.lower()
-        if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".webm", ".wav", ".mp3", ".m4a", ".ogg", ".mp4", ".pdf", ".txt", ".md"):
+        if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".webm", ".wav", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".flac", ".3gp", ".amr", ".mp4", ".pdf", ".txt", ".md"):
             continue
         try:
             dest = safe_child(ATTACHMENTS_DIR, safe_name)
@@ -274,12 +274,22 @@ async def api_share_import(request: Request):
         try:
             create_memo({
                 "id": mid or None,
+                "source": m.get("source") or "share-import",
                 "channel": target_ch,
                 "created": m.get("created") or now_iso(),
+                "timezone": m.get("timezone"),
                 "pinned": bool(m.get("pinned", False)),
                 "kind": m.get("kind") or "text",
                 "language": m.get("language"),
                 "audio": m.get("audio"),
+                "audioSha256": m.get("audioSha256"),
+                "transcript": m.get("transcript"),
+                "transcriptCorrection": m.get("transcriptCorrection"),
+                "transcriptStatus": m.get("transcriptStatus"),
+                "transcriptError": m.get("transcriptError"),
+                "transcriptModel": m.get("transcriptModel"),
+                "transcriptLanguage": m.get("transcriptLanguage"),
+                "transcriptMixed": m.get("transcriptMixed"),
                 "canvasRef": m.get("canvasRef"),
                 "replyTo": m.get("replyTo"),
                 "attachments": m.get("attachments") or [],
@@ -309,7 +319,8 @@ async def api_share_import(request: Request):
         target_ch = str(n.get("channel") or fallback_ch)
         if target_ch not in existing_chs:
             target_ch = fallback_ch
-        saved = save_note(new_id(NOTES_DIR, nid), {"title": title, "channel": target_ch, "body": body_txt})
+        saved = save_note(new_id(NOTES_DIR, nid), {"title": title, "channel": target_ch, "body": body_txt,
+                                                     "source": n.get("source") or "share-import"})
         existing_notes[saved["id"]] = saved
         counts["notes"] += 1
 

@@ -86,3 +86,9 @@ WHISPER_LANGUAGES = (
 DEFAULT_VOCAB = "Verriera Notes, Markdown, canvas, YouTube."
 
 LAN_AUTH_FILE = VAULT_DIR / "lan_auth.json"
+
+VAULT_ID_FILE = VAULT_DIR / "vault-id.json"
+
+DELETED_MEMOS_FILE = VAULT_DIR / "deleted-memos.json"
+
+TRANSCRIPTION_JOBS_FILE = VAULT_DIR / "transcription-jobs.json"

@@ -67,6 +67,20 @@ def pick_language(probabilities, allowed: Optional[Sequence[str]] = None) -> Tup
     return best, (scores[best] / total if total > 0 else 0.0)
 
 
+def _probe_audio_duration(data: bytes) -> Optional[float]:
+    try:
+        import av
+        with av.open(io.BytesIO(data), mode="r") as container:
+            if container.duration is not None:
+                return max(0.0, float(container.duration) / float(av.time_base))
+            stream = next((s for s in container.streams if s.type == "audio"), None)
+            if stream is not None and stream.duration is not None and stream.time_base is not None:
+                return max(0.0, float(stream.duration * stream.time_base))
+    except Exception:
+        pass
+    return None
+
+
 def decode_audio(data: bytes):
     import av
     import numpy as np
@@ -252,7 +266,8 @@ class WhisperService:
 
         st = load_settings()
         candidates = auto_languages(str(st.get("uiLanguage") or "en"))
-        target_model = model_name or st.get("whisperModel") or self.installed_models()[0]
+        installed = self.installed_models()
+        target_model = model_name or st.get("whisperModel") or (installed[0] if installed else detect_hardware()["recommendedModel"])
         english_only = is_english_only(target_model)
         if english_only and lang_arg not in (None, "en"):
             raise VoiceSettingsError(
@@ -260,15 +275,21 @@ class WhisperService:
                 "(for example base or small) under Settings → Local Model, or set the language to English or Auto."
             )
         started = time.monotonic()
+        probed_seconds = _probe_audio_duration(data)
         audio = decode_audio(data)
-        truncated = len(audio) > MAX_SECONDS * SAMPLE_RATE
-        if truncated:
+        truncated = len(audio) > MAX_SECONDS * SAMPLE_RATE or (
+            probed_seconds is not None and probed_seconds > MAX_SECONDS + 0.5
+        )
+        raw_seconds = len(audio) / SAMPLE_RATE
+        original_seconds = round(max(raw_seconds, probed_seconds or 0.0), 2)
+        if len(audio) > MAX_SECONDS * SAMPLE_RATE:
             audio = audio[:MAX_SECONDS * SAMPLE_RATE]
         audio_seconds = len(audio) / SAMPLE_RATE
         if audio_seconds < 0.25:
             return {
                 "text": "", "language": lang_arg or "", "confidence": 0.0,
-                "audioSeconds": round(audio_seconds, 2), "elapsed": 0.0,
+                "audioSeconds": round(audio_seconds, 2), "originalSeconds": original_seconds,
+                "truncated": truncated, "elapsed": 0.0,
                 "model": target_model, "device": self._device, "auto": lang_arg is None,
             }
 
@@ -277,50 +298,68 @@ class WhisperService:
             auto = lang_arg is None
             share = 1.0
             detected = "en" if english_only else lang_arg
-            if auto and not english_only:
-                _, info = model.transcribe(audio, language=None)
-                detected, share = pick_language(getattr(info, "all_language_probs", None), candidates)
-            if auto and mixed and not english_only:
-                parts = list(_phrases(audio))
-                texts = []
-                for part in parts:
-                    part_lang = detected
-                    if len(parts) > 1:
-                        _, info = model.transcribe(part, language=None)
-                        best, pshare = pick_language(getattr(info, "all_language_probs", None), candidates)
-                        if pshare >= 0.72:
-                            part_lang = best
-                    segments, _ = model.transcribe(
-                        part,
-                        language=part_lang,
-                        vad_filter=len(parts) == 1,
+            try:
+                use_prompt = audio_seconds > 4.0
+                use_vad = audio_seconds > 6.0
+                if auto and not english_only:
+                    _, info = model.transcribe(audio, language=None)
+                    probs = getattr(info, "all_language_probs", None)
+                    detected, share = pick_language(probs, candidates)
+                    raw_prob = dict((str(k), float(v)) for k, v in (probs or [])).get(detected, share)
+                    # On very short clips (< 4.5s) with unrestricted auto-detect, a weak guess
+                    # (e.g. ro=0.38 or cs=0.41) often hijacks English/accented speech; fall back to English UI.
+                    if candidates is None and audio_seconds < 4.5 and (share < 0.65 or raw_prob < 0.65):
+                        detected = "en"
+                if auto and mixed and not english_only:
+                    parts = list(_phrases(audio)) if audio_seconds > 4.0 else [audio]
+                    texts = []
+                    for part in parts:
+                        part_lang = detected
+                        if len(parts) > 1:
+                            _, info = model.transcribe(part, language=None)
+                            best, pshare = pick_language(getattr(info, "all_language_probs", None), candidates)
+                            if pshare >= 0.72:
+                                part_lang = best
+                        kwargs = dict(
+                            language=part_lang,
+                            vad_filter=use_vad if len(parts) == 1 else False,
+                            beam_size=5,
+                            condition_on_previous_text=False,
+                        )
+                        if use_prompt:
+                            kwargs["initial_prompt"] = DEFAULT_VOCAB
+                        segments, _ = model.transcribe(part, **kwargs)
+                        heard = " ".join(s.text.strip() for s in segments).strip()
+                        if use_prompt and re.fullmatch(r"Verriera Notes[,\s]+Markdown[,\s]+canvas[,\s]+YouTube[.!?]?", heard, re.I):
+                            kwargs.pop("initial_prompt", None)
+                            segments, _ = model.transcribe(part, **kwargs)
+                            heard = " ".join(s.text.strip() for s in segments).strip()
+                        if heard:
+                            texts.append(heard)
+                    text = " ".join(texts).strip()
+                else:
+                    kwargs = dict(
+                        language=detected,
+                        vad_filter=use_vad,
                         beam_size=5,
                         condition_on_previous_text=False,
-                        initial_prompt=DEFAULT_VOCAB,
                     )
-                    heard = " ".join(s.text.strip() for s in segments).strip()
-                    if re.fullmatch(r"Verriera Notes[,\s]+Markdown[,\s]+canvas[,\s]+YouTube[.!?]?", heard, re.I):
-                        segments, _ = model.transcribe(
-                            part, language=part_lang, vad_filter=len(parts) == 1,
-                            beam_size=5, condition_on_previous_text=False,
-                        )
-                        heard = " ".join(s.text.strip() for s in segments).strip()
-                    if heard:
-                        texts.append(heard)
-                text = " ".join(texts).strip()
-            else:
-                segments, info = model.transcribe(
-                    audio,
-                    language=detected,
-                    vad_filter=True,
-                    beam_size=5,
-                    condition_on_previous_text=False,
-                    initial_prompt=DEFAULT_VOCAB,
-                )
-                text = " ".join(s.text.strip() for s in segments).strip()
-                # Report the language the engine actually used, not just the one requested.
-                detected = getattr(info, "language", None) or detected
-            self._last_used = time.monotonic()
+                    if use_prompt:
+                        kwargs["initial_prompt"] = DEFAULT_VOCAB
+                    segments, info = model.transcribe(audio, **kwargs)
+                    text = " ".join(s.text.strip() for s in segments).strip()
+                    # Report the language the engine actually used, not just the one requested.
+                    detected = getattr(info, "language", None) or detected
+                self._last_used = time.monotonic()
+            except Exception as exc:
+                failed_device = self._device
+                self._error = f"{type(exc).__name__}: {exc}"[:260]
+                if failed_device == "cuda":
+                    self._model = None
+                    self._model_name = ""
+                    self._device = ""
+                    raise RuntimeError(f"GPU transcription failed ({self._error}). Retry to try again.")
+                raise RuntimeError(f"Local transcription failed ({self._error}).")
 
         return {
             "text": text,
@@ -328,6 +367,7 @@ class WhisperService:
             "confidence": round(share, 2),
             "auto": auto,
             "audioSeconds": round(audio_seconds, 2),
+            "originalSeconds": original_seconds,
             "truncated": truncated,
             "elapsed": round(time.monotonic() - started, 2),
             "model": self._model_name,

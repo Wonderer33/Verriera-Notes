@@ -31,6 +31,7 @@ import {
 import type {
   ActiveView,
   CanvasSummary,
+  Category,
   Channel,
   ChannelsDoc,
   Memo,
@@ -47,15 +48,47 @@ import { t } from './lib/i18n';
 import { useAppearance } from './lib/appearance';
 import { WHISPER_LANGUAGES } from './lib/languages';
 import {
-  enqueueOfflineMemo,
-  flushSyncQueue,
   recoveryDownload,
   requestPersistence,
-  getPendingSyncCount,
   isNetworkError,
-  queuedMemosAsOptimistic,
 } from './lib/sync';
-import { StreamView } from './components/StreamView';
+import {
+  commitOfflineEntry,
+  exportPendingRecovery,
+  extractTagsLocal,
+  extractWikilinksLocal,
+  getActiveScope,
+  getOfflineAudioBlob,
+  listOfflineEntries,
+  listPendingEdits,
+  loadLastRoom,
+  loadSnapshot,
+  localIsoNow,
+  localTimeZone,
+  migrateLegacySyncQueue,
+  newLocalId,
+  putPendingEdit,
+  rebindScopeEntries,
+  recoverInterruptedRecordings,
+  removeOfflineEntry,
+  removePendingEdit,
+  saveLastRoom,
+  saveSnapshot,
+  setActiveScope as persistActiveScope,
+  updateOfflineEntry,
+  type OfflineEntry,
+  type PendingEdit,
+  type ScopeIdentity,
+  type StoredSnapshot,
+} from './lib/offlineStore';
+import {
+  flushOfflineQueue,
+  isScopeTrusted,
+  mergeServerAndLocalMemos,
+  notifySyncTabs,
+  subscribeSyncTabs,
+} from './lib/syncEngine';
+import { StreamView, type VoiceMemoDraftMeta } from './components/StreamView';
 import { BrainView } from './components/BrainView';
 import { CanvasView } from './components/CanvasView';
 import { CalendarView } from './components/CalendarView';
@@ -64,6 +97,7 @@ import { ScreenPenOverlay } from './components/ScreenPenOverlay';
 import { CommandPalette } from './components/CommandPalette';
 import { SettingsModal } from './components/SettingsModal';
 import { ChannelContextMenu } from './components/ChannelContextMenu';
+import { CategoryContextMenu } from './components/CategoryContextMenu';
 import { SharePackModal, triggerDownload } from './components/SharePackModal';
 import { DEFAULT_HOME_CONFIG, HomeView } from './components/HomeView';
 import { PairScreen } from './components/PairScreen';
@@ -108,13 +142,37 @@ const DEFAULT_WHISPER: WhisperStatus = {
   error: '',
 };
 
+function pickInitialRoom(channels: Channel[], lastRoom: string | null): string {
+  if (lastRoom && (lastRoom === 'all' || channels.some((c) => c.id === lastRoom && !c.archived))) return lastRoom;
+  if (channels.some((c) => c.id === 'inbox' && !c.archived)) return 'inbox';
+  return channels.find((c) => !c.archived)?.id || channels[0]?.id || 'all';
+}
+
 export function App() {
+  const revision = React.useRef<string>();
+  const rawServerMemosRef = React.useRef<Memo[]>([]);
+  const activeScopeRef = React.useRef<ScopeIdentity | null>(null);
+  const audioUrlMapRef = React.useRef<Map<string, string>>(new Map());
+  const syncingRef = React.useRef(false);
+
   const [loaded, setLoaded] = React.useState(false);
   const [needsPair, setNeedsPair] = React.useState(false);
   const [pairInitialPin, setPairInitialPin] = React.useState<string>('');
+  const [activeScope, setActiveScopeState] = React.useState<ScopeIdentity | null>(null);
+  const [isOffline, setIsOffline] = React.useState(false);
+  const [snapshotAt, setSnapshotAt] = React.useState<string | null>(null);
+  const [storageAlert, setStorageAlert] = React.useState<string | null>(null);
+  const [localEntries, setLocalEntries] = React.useState<OfflineEntry[]>([]);
+  const [pendingEdits, setPendingEdits] = React.useState<PendingEdit[]>([]);
+  const [installPrompt, setInstallPrompt] = React.useState<any>(null);
+  const [waitingSw, setWaitingSw] = React.useState<ServiceWorker | null>(null);
+  const [isStandalone, setIsStandalone] = React.useState(() =>
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(display-mode: standalone)').matches || Boolean((window.navigator as any).standalone))
+  );
   const [syncing, setSyncing] = React.useState(false);
   const [syncVersion, setSyncVersion] = React.useState(0);
-  const [pendingSyncCount, setPendingSyncCount] = React.useState<number>(() => getPendingSyncCount());
+  const [pendingSyncCount, setPendingSyncCount] = React.useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [view, setView] = React.useState<ActiveView>('home');
   const [rawChannelsDoc, setChannelsDoc] = React.useState<ChannelsDoc>({ categories: [], channels: [] });
@@ -139,6 +197,7 @@ export function App() {
     try { return localStorage.getItem('atrium.streamCalendar') === 'filter'; }
     catch { return false; }
   });
+  const [searchTarget, setSearchTarget] = React.useState<{ id: string } | null>(null);
   const [streamDay, setStreamDay] = React.useState<{ date: string } | null>(null);
   React.useEffect(() => { setStreamDay(null); }, [activeChannelId, view]);
   const [calendarKind, setCalendarKind] = React.useState<'task' | 'event'>();
@@ -200,6 +259,7 @@ export function App() {
 
   const appearance = useAppearance();
   const [ctxMenu, setCtxMenu] = React.useState<{ topBar?: boolean; channelId: string | null; x: number; y: number } | null>(null);
+  const [catCtxMenu, setCatCtxMenu] = React.useState<{ categoryId: string | null; x: number; y: number } | null>(null);
   const [renameCh, setRenameCh] = React.useState<{ id: string; name: string; description: string; color: string } | null>(null);
   const [deleteCh, setDeleteCh] = React.useState<Channel | null>(null);
   const [archivedOpen, setArchivedOpen] = React.useState(false);
@@ -214,30 +274,223 @@ export function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  const applyBootstrapData = React.useCallback((data: any, isInitial: boolean) => {
+  const updateScope = React.useCallback((scope: ScopeIdentity | null) => {
+    activeScopeRef.current = scope;
+    setActiveScopeState(scope);
+  }, []);
+
+  const refreshLocalState = React.useCallback(async (scopeOverride?: ScopeIdentity | null) => {
+    const scope = scopeOverride !== undefined ? scopeOverride : activeScopeRef.current;
+    try {
+      const [entries, edits] = await Promise.all([listOfflineEntries(), listPendingEdits()]);
+      const activeAudioIds = new Set(entries.filter((e) => e.hasAudio && !e.audioUploaded).map((e) => e.localId));
+      // Revoke object URLs for entries that finished syncing or were removed.
+      for (const [id, url] of Array.from(audioUrlMapRef.current.entries())) {
+        if (!activeAudioIds.has(id)) {
+          URL.revokeObjectURL(url);
+          audioUrlMapRef.current.delete(id);
+        }
+      }
+      // Ensure local audio blobs have playable object URLs.
+      for (const entry of entries) {
+        if (entry.hasAudio && !entry.audioUploaded && !audioUrlMapRef.current.has(entry.localId)) {
+          const blob = await getOfflineAudioBlob(entry.localId).catch(() => null);
+          if (blob) audioUrlMapRef.current.set(entry.localId, URL.createObjectURL(blob));
+        }
+      }
+      setLocalEntries(entries);
+      setPendingEdits(edits);
+      const activeCount = scope
+        ? entries.filter((e) => e.scopeId === scope.scopeId).length + edits.filter((e) => e.scopeId === scope.scopeId).length
+        : entries.length + edits.length;
+      setPendingSyncCount(activeCount);
+      setMemos(mergeServerAndLocalMemos(
+        rawServerMemosRef.current,
+        entries,
+        edits,
+        scope?.scopeId || null,
+        audioUrlMapRef.current
+      ));
+      setStorageAlert(null);
+      return { entries, edits, activeCount };
+    } catch (err: any) {
+      setStorageAlert(err?.message || 'Browser offline storage is unavailable.');
+      return { entries: [] as OfflineEntry[], edits: [] as PendingEdit[], activeCount: -1 };
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      for (const url of audioUrlMapRef.current.values()) URL.revokeObjectURL(url);
+      audioUrlMapRef.current.clear();
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      setIsStandalone(true);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const onSwReady = (e: Event) => {
+      const worker = (e as CustomEvent<{ worker?: ServiceWorker }>).detail?.worker;
+      if (worker) setWaitingSw(worker);
+    };
+    window.addEventListener('verriera:sw-update-ready', onSwReady);
+    return () => window.removeEventListener('verriera:sw-update-ready', onSwReady);
+  }, []);
+
+  // Track visualViewport height so Android 10 Brave's bottom bar + soft keyboard never clip the composer.
+  React.useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncHeight = () => {
+      document.documentElement.style.setProperty('--mobile-vh', `${Math.round(vv.height)}px`);
+    };
+    syncHeight();
+    vv.addEventListener('resize', syncHeight);
+    vv.addEventListener('scroll', syncHeight);
+    return () => {
+      vv.removeEventListener('resize', syncHeight);
+      vv.removeEventListener('scroll', syncHeight);
+      document.documentElement.style.removeProperty('--mobile-vh');
+    };
+  }, []);
+
+  const handleApplySwUpdate = React.useCallback(() => {
+    if (!waitingSw) return;
+    (window as any).__verrieraApplyUpdate = true;
+    waitingSw.postMessage({ type: 'VERRIERA_SKIP_WAITING' });
+    setWaitingSw(null);
+  }, [waitingSw]);
+
+  const handleInstallPwa = React.useCallback(async () => {
+    if (!installPrompt) return;
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        setInstallPrompt(null);
+        setIsStandalone(true);
+      }
+    } catch { /* ignore */ }
+  }, [installPrompt]);
+
+  const handleExportRecovery = React.useCallback(async () => {
+    try {
+      const { filename, data } = await exportPendingRecovery();
+      triggerDownload(filename, data);
+      return;
+    } catch {
+      try {
+        const { filename, data } = recoveryDownload();
+        triggerDownload(filename, data);
+      } catch {
+        window.alert(t(lang, 'queueError'));
+      }
+    }
+  }, [lang]);
+
+  const applySnapshotToUi = React.useCallback(
+    async (snap: StoredSnapshot, isInitial: boolean, scope: ScopeIdentity) => {
+      revision.current = snap.revision;
+      setSnapshotAt(snap.syncedAt);
+      setSettings(snap.settings);
+      setChannelsDoc(snap.channelsDoc);
+      rawServerMemosRef.current = snap.memos || [];
+      setNotes(snap.notes || []);
+      setCanvases(snap.canvases || []);
+      setStats(snap.stats || DEFAULT_STATS);
+      setWhisper(snap.whisper || DEFAULT_WHISPER);
+      setScreenPenAvailable(Boolean(snap.screenPenAvailable));
+      await refreshLocalState(scope);
+      if (isInitial) {
+        const qp = new URLSearchParams(window.location.search);
+        const wantedCh = qp.get('channel');
+        const savedRoom = await loadLastRoom(scope.scopeId);
+        if (wantedCh && (wantedCh === 'all' || snap.channelsDoc.channels.some((c: Channel) => c.id === wantedCh))) {
+          setActiveChannelId(wantedCh);
+          setView('stream');
+        } else {
+          setActiveChannelId(pickInitialRoom(snap.channelsDoc.channels, savedRoom));
+          const mobileApp = window.matchMedia('(display-mode: standalone) and (max-width: 760px)').matches;
+          setView(mobileApp || snap.settings.startupScreen === 'stream' ? 'stream' : 'home');
+        }
+        if (snap.notes?.length) setActiveNoteId(snap.notes[0].id);
+        if (snap.canvases?.length) setActiveCanvasId(snap.canvases[0].id);
+      }
+    },
+    [refreshLocalState]
+  );
+
+  const applyBootstrapData = React.useCallback(async (data: any, isInitial: boolean) => {
+    const scope: ScopeIdentity = {
+      scopeId: data.scopeId || (data.vaultPath ? `local:${data.vaultId || 'default'}` : `remote:${data.vaultId || 'default'}:${data.pairingId || ''}`),
+      vaultId: data.vaultId || 'default',
+      pairingId: data.pairingId || '',
+      isRemote: !data.vaultPath,
+      updatedAt: localIsoNow(),
+    };
+    const prevScope = activeScopeRef.current;
+    updateScope(scope);
+    await persistActiveScope(scope).catch(() => {});
+    if (!prevScope || prevScope.vaultId === scope.vaultId) {
+      await migrateLegacySyncQueue(scope).catch(() => {});
+    }
+    const syncedAt = localIsoNow();
+    revision.current = data.revision;
+    setSnapshotAt(syncedAt);
+    setIsOffline(false);
     setSettings(data.settings);
     setChannelsDoc(data.channelsDoc);
-    const count = getPendingSyncCount();
-    const queued = count > 0 ? queuedMemosAsOptimistic() : [];
-    setMemos(queued.length ? [...data.memos, ...queued] : data.memos);
-    setPendingSyncCount(count);
+    rawServerMemosRef.current = data.memos;
     setNotes(data.notes);
     setCanvases(data.canvases);
     setStats(data.stats);
     setWhisper(data.whisper);
     setVaultPath(data.vaultPath);
     setScreenPenAvailable(data.screenPenAvailable);
+    await saveSnapshot({
+      scopeId: scope.scopeId,
+      vaultId: scope.vaultId,
+      pairingId: scope.pairingId,
+      revision: data.revision,
+      syncedAt,
+      settings: data.settings,
+      channelsDoc: data.channelsDoc,
+      memos: data.memos,
+      notes: data.notes,
+      canvases: data.canvases,
+      stats: data.stats,
+      whisper: data.whisper,
+      screenPenAvailable: Boolean(data.screenPenAvailable),
+    }).catch(() => {});
+    await refreshLocalState(scope);
+    notifySyncTabs('SNAPSHOT_UPDATED');
+
     if (isInitial) {
       const qp = new URLSearchParams(window.location.search);
       const wantedCh = qp.get('channel');
+      const savedRoom = await loadLastRoom(scope.scopeId);
       if (wantedCh && (wantedCh === 'all' || data.channelsDoc.channels.some((c: Channel) => c.id === wantedCh))) {
         setActiveChannelId(wantedCh);
         setView('stream');
       } else {
-        if (data.channelsDoc.channels.length) {
-          setActiveChannelId(data.channelsDoc.channels[0].id);
-        }
-        setView(data.settings.startupScreen === 'stream' ? 'stream' : 'home');
+        setActiveChannelId(pickInitialRoom(data.channelsDoc.channels, savedRoom));
+        const mobileApp = window.matchMedia('(display-mode: standalone) and (max-width: 760px)').matches;
+        setView(mobileApp || data.settings.startupScreen === 'stream' ? 'stream' : 'home');
       }
       if (data.notes.length) setActiveNoteId(data.notes[0].id);
       if (data.canvases.length) setActiveCanvasId(data.canvases[0].id);
@@ -245,7 +498,7 @@ export function App() {
       setActiveChannelId((cur) =>
         cur === 'all' || data.channelsDoc.channels.some((c: Channel) => c.id === cur)
           ? cur
-          : data.channelsDoc.channels[0]?.id || 'all'
+          : pickInitialRoom(data.channelsDoc.channels, null)
       );
       setActiveNoteId((cur) =>
         cur && data.notes.some((n: Note) => n.id === cur) ? cur : data.notes[0]?.id || null
@@ -254,31 +507,85 @@ export function App() {
         cur && data.canvases.some((c: CanvasSummary) => c.id === cur) ? cur : data.canvases[0]?.id || null
       );
     }
-  }, []);
+  }, [refreshLocalState, updateScope]);
 
-  const loadApp = React.useCallback(async (isInitial: boolean) => {
+  const loadApp = React.useCallback(async (isInitial: boolean, hasExplicitPair = false) => {
+    let showedSnapshot = false;
+    let cachedScope: ScopeIdentity | null = null;
+    if (isInitial && !hasExplicitPair) {
+      try {
+        cachedScope = await getActiveScope();
+        if (cachedScope) {
+          updateScope(cachedScope);
+          await migrateLegacySyncQueue(cachedScope).catch(() => {});
+          const recovered = await recoverInterruptedRecordings().catch(() => []);
+          if (recovered.length) {
+            showToast(t(settings.uiLanguage || 'en', 'recoveredRecording'));
+          }
+          const snap = await loadSnapshot(cachedScope.scopeId);
+          if (snap) {
+            await applySnapshotToUi(snap, true, cachedScope);
+            setLoaded(true);
+            showedSnapshot = true;
+          }
+        }
+      } catch (err: any) {
+        setStorageAlert(err?.message || 'Browser offline storage is unavailable.');
+      }
+    }
+
     try {
       const auth = await api.authStatus();
       if (auth.needsPair) {
         setNeedsPair(true);
+        await refreshLocalState(cachedScope);
         setLoaded(true);
         return;
       }
       setNeedsPair(false);
-      // Push any queued offline entries from this device before pulling fresh PC state
-      await flushSyncQueue().catch(() => {});
+      setIsOffline(false);
+      const serverScope: ScopeIdentity | null = auth.scopeId && auth.vaultId ? {
+        scopeId: auth.scopeId,
+        vaultId: auth.vaultId,
+        pairingId: auth.pairingId || '',
+        isRemote: auth.remote,
+        updatedAt: localIsoNow(),
+      } : null;
+
+      if (serverScope) {
+        // Never auto-send entries saved under a different vault or revoked pairing.
+        if (!cachedScope || (cachedScope.vaultId === serverScope.vaultId && cachedScope.pairingId === serverScope.pairingId)) {
+          updateScope(serverScope);
+          await persistActiveScope(serverScope).catch(() => {});
+          await migrateLegacySyncQueue(serverScope).catch(() => {});
+          await flushOfflineQueue({
+            scope: serverScope,
+            force: false,
+            onEntryChange: () => { void refreshLocalState(serverScope); },
+          }).catch(() => {});
+        } else {
+          // Vault changed or pairing rotated: keep old entries strictly isolated/quarantined.
+          updateScope(serverScope);
+          await persistActiveScope(serverScope).catch(() => {});
+        }
+      }
+
       const data = await api.bootstrap();
-      applyBootstrapData(data, isInitial);
+      await applyBootstrapData(data, isInitial && !showedSnapshot);
     } catch (err: any) {
       if (err instanceof ApiError && err.needsPair) {
         setNeedsPair(true);
-      } else {
+        await refreshLocalState(cachedScope);
+      } else if (isNetworkError(err)) {
+        setIsOffline(true);
+        if (!showedSnapshot) showToast(t(settings.uiLanguage || 'en', 'noSnapshotYet'));
+      } else if (!showedSnapshot) {
         showToast(`Backend error: ${err.message}`);
       }
     } finally {
       setLoaded(true);
     }
-  }, [applyBootstrapData, showToast]);
+  }, [applyBootstrapData, applySnapshotToUi, refreshLocalState, settings.uiLanguage, showToast, updateScope]);
 
   // Initial auth check + bootstrap (supports ?pair=123456 from QR code)
   React.useEffect(() => {
@@ -290,29 +597,60 @@ export function App() {
       const nextUrl = `${window.location.pathname}${qp.toString() ? `?${qp.toString()}` : ''}${location.hash.startsWith('#pair=') ? '' : location.hash}`;
       window.history.replaceState({}, '', nextUrl);
     }
-    loadApp(true);
+    void loadApp(true, Boolean(pairParam));
   }, [loadApp]);
 
   const handleSync = React.useCallback(
-    async (opts?: { silent?: boolean }) => {
-      if (syncing || needsPair) return;
+    async (opts?: { silent?: boolean; force?: boolean }) => {
+      if (syncingRef.current || needsPair) return;
+      syncingRef.current = true;
       setSyncing(true);
       try {
-        const flushed = await flushSyncQueue();
-        if (flushed.needsPair) {
+        const auth = await api.authStatus();
+        if (auth.needsPair) {
           setNeedsPair(true);
+          await refreshLocalState();
           return;
         }
+        const scope: ScopeIdentity | null = auth.scopeId && auth.vaultId ? {
+          scopeId: auth.scopeId,
+          vaultId: auth.vaultId,
+          pairingId: auth.pairingId || '',
+          isRemote: auth.remote,
+          updatedAt: localIsoNow(),
+        } : activeScopeRef.current;
+
+        let pushed = 0;
+        let remaining = 0;
+        if (scope) {
+          const prev = activeScopeRef.current;
+          updateScope(scope);
+          await persistActiveScope(scope).catch(() => {});
+          if (!prev || prev.vaultId === scope.vaultId) {
+            await migrateLegacySyncQueue(scope).catch(() => {});
+          }
+          const flushed = await flushOfflineQueue({
+            scope,
+            force: Boolean(opts?.force),
+            onEntryChange: () => { void refreshLocalState(scope); },
+          });
+          if (flushed.needsPair) {
+            setNeedsPair(true);
+            return;
+          }
+          pushed = flushed.pushed;
+          remaining = flushed.remaining;
+        }
         const data = await api.bootstrap();
-        applyBootstrapData(data, false);
+        await applyBootstrapData(data, false);
         setSyncVersion((v) => v + 1);
-        const remaining = getPendingSyncCount();
-        if (remaining !== 0) {
-          if (!opts?.silent) showToast(t(lang, remaining < 0 ? 'queueError' : 'queueWarning'));
-        } else if (!opts?.silent || flushed.pushed > 0) {
+        setIsOffline(false);
+        if (remaining > 0) {
+          if (!opts?.silent) showToast(t(lang, 'queueWarning'));
+        } else if (!opts?.silent || pushed > 0) {
           showToast(
-            flushed.pushed > 0
-              ? `${t(settings.uiLanguage || 'en', 'syncedPushed')} ${flushed.pushed}`
+            pushed > 0
+              ? `${t(settings.uiLanguage || 'en', 'syncedPushed')} ${pushed}`
               : t(settings.uiLanguage || 'en', 'syncedNow')
           );
         }
@@ -320,37 +658,88 @@ export function App() {
         if (err instanceof ApiError && err.needsPair) {
           setNeedsPair(true);
         } else if (isNetworkError(err)) {
+          setIsOffline(true);
           if (!opts?.silent) showToast(t(settings.uiLanguage || 'en', 'offlineNow'));
         } else if (!opts?.silent) {
           showToast(`Sync failed: ${err.message}`);
         }
       } finally {
-        setPendingSyncCount(getPendingSyncCount());
+        await refreshLocalState().catch(() => {});
+        syncingRef.current = false;
         setSyncing(false);
       }
     },
-    [syncing, needsPair, applyBootstrapData, showToast, settings.uiLanguage]
+    [needsPair, applyBootstrapData, refreshLocalState, showToast, settings.uiLanguage, lang, updateScope]
   );
 
   React.useEffect(() => {
-    if (getPendingSyncCount() > 0) void requestPersistence();
-    const refresh = () => setPendingSyncCount(getPendingSyncCount());
-    window.addEventListener('storage', refresh);
-    return () => window.removeEventListener('storage', refresh);
-  }, []);
+    const unsub = subscribeSyncTabs((type) => {
+      if (type === 'QUEUE_CHANGED' || type === 'SYNC_DONE') {
+        void refreshLocalState();
+      } else if (type === 'SNAPSHOT_UPDATED' && activeScopeRef.current) {
+        void loadSnapshot(activeScopeRef.current.scopeId).then((snap) => {
+          if (snap && activeScopeRef.current) void applySnapshotToUi(snap, false, activeScopeRef.current);
+        }).catch(() => {});
+      }
+    });
+    return unsub;
+  }, [refreshLocalState, applySnapshotToUi]);
+
+  const hasPendingTranscripts = React.useMemo(
+    () => rawMemos.some((m) => !m.offline && (m.transcriptStatus === 'queued' || m.transcriptStatus === 'transcribing')),
+    [rawMemos]
+  );
+
+  // Check a small change token while reading (also live-updates when Whisper finishes on desktop or phone).
+  React.useEffect(() => {
+    if (!loaded || needsPair || syncing || (!settings.lanAccess && !hasPendingTranscripts) || (view !== 'home' && view !== 'stream')) return;
+    let active = true;
+    let checking = false;
+    const idle = () => document.visibilityState === 'visible' &&
+      !document.querySelector('.modal-backdrop, article textarea, .comp-btn.recording, .comp-btn.busy') &&
+      !document.activeElement?.matches('input, textarea, [contenteditable=true]');
+    const timer = window.setInterval(async () => {
+      if (!idle() || checking || !navigator.onLine) return;
+      checking = true;
+      try {
+        const latest = await api.revision();
+        if (active && idle() && latest.revision && revision.current !== latest.revision) {
+          await handleSync({ silent: true });
+        }
+      } catch (err) {
+        if (active && err instanceof ApiError && err.needsPair) setNeedsPair(true);
+        else if (active && isNetworkError(err)) setIsOffline(true);
+      } finally { checking = false; }
+    }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [loaded, needsPair, syncing, settings.lanAccess, hasPendingTranscripts, view, handleSync]);
+
+  // Periodically retry due queued entries while open (backoff respected inside flushOfflineQueue).
+  React.useEffect(() => {
+    if (!loaded || needsPair || pendingSyncCount <= 0 || syncing) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) void handleSync({ silent: true });
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [loaded, needsPair, pendingSyncCount, syncing, handleSync]);
 
   // Auto-sync gently when returning to the app or regaining connectivity
   React.useEffect(() => {
     if (!loaded || needsPair) return;
     const onVisible = () => {
-      if (document.visibilityState === 'visible') handleSync({ silent: true });
+      if (document.visibilityState === 'visible') void handleSync({ silent: true, force: true });
     };
-    const onOnline = () => handleSync({ silent: false });
+    const onOnline = () => void handleSync({ silent: false, force: true });
+    const onOffline = () => setIsOffline(true);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('pageshow', onVisible);
     return () => {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('pageshow', onVisible);
     };
   }, [loaded, needsPair, handleSync]);
 
@@ -397,44 +786,363 @@ export function App() {
     } catch (err: any) { showToast(err.message); }
   };
 
-  const handleCreateMemo = async (payload: Partial<Memo> & { body: string }) => {
+  const handleCreateMemo = async (payload: Partial<Memo> & { body: string }, draftKey?: string) => {
+    const scope = activeScopeRef.current;
+    if (!scope) {
+      throw new Error(t(lang, 'noSnapshotYet'));
+    }
+    const created = payload.created || localIsoNow();
+    const localId = newLocalId('offline');
+    const entry: OfflineEntry = {
+      localId,
+      scopeId: scope.scopeId,
+      vaultId: scope.vaultId,
+      pairingId: scope.pairingId,
+      channel: payload.channel || 'inbox',
+      created,
+      timezone: localTimeZone(),
+      body: payload.body,
+      tags: Array.isArray(payload.tags) ? payload.tags : extractTagsLocal(payload.body),
+      links: extractWikilinksLocal(payload.body),
+      attachments: payload.attachments || [],
+      highlights: payload.highlights || [],
+      kind: payload.kind || (payload.audio ? 'voice' : 'text'),
+      language: payload.language || null,
+      canvasRef: payload.canvasRef || null,
+      replyTo: payload.replyTo || null,
+      pinned: Boolean(payload.pinned),
+      audioUrl: payload.audio || null,
+      hasAudio: Boolean(payload.audio),
+      audioMime: '',
+      audioFilename: '',
+      audioSize: 0,
+      audioDurationSec: null,
+      audioUploaded: Boolean(payload.audio),
+      whisperLanguage: payload.language || 'auto',
+      whisperModel: '',
+      whisperMixed: true,
+      syncState: 'saved_local',
+      retryCount: 0,
+      nextRetryAt: 0,
+      lastError: null,
+      serverMemoId: null,
+      queuedAt: localIsoNow(),
+      updatedAt: localIsoNow(),
+    };
+    // Strictly commit to IndexedDB BEFORE clearing draft or showing as saved!
     try {
-      const res = await api.createMemo(payload);
-      setMemos((prev) => [...prev, res.memo]);
-      setStats(res.stats);
-      return true;
+      await commitOfflineEntry(entry);
     } catch (err: any) {
-      const pairRequired = err instanceof ApiError && err.needsPair;
-      if (pairRequired || isNetworkError(err)) {
-        let queued;
-        try { queued = enqueueOfflineMemo(payload); }
-        catch {
-          setPendingSyncCount(getPendingSyncCount());
-          throw new Error(t(lang, 'queueError'));
-        }
-        const { optimistic } = queued;
-        if (pairRequired) setNeedsPair(true);
-        setMemos((prev) => [...prev, optimistic]);
-        setPendingSyncCount(getPendingSyncCount());
-        showToast(t(settings.uiLanguage || 'en', 'offlineQueued'));
+      setStorageAlert(err?.message || t(lang, 'storageFullAlert'));
+      throw new Error(err?.message || t(lang, 'storageFullAlert'));
+    }
+    if (draftKey) {
+      try { localStorage.removeItem(draftKey); } catch {}
+    }
+    void requestPersistence();
+    await refreshLocalState(scope);
+    notifySyncTabs('QUEUE_CHANGED');
+
+    if (typeof navigator !== 'undefined' && navigator.onLine && !needsPair) {
+      const flushed = await flushOfflineQueue({
+        scope,
+        force: true,
+        onEntryChange: () => { void refreshLocalState(scope); },
+      });
+      if (flushed.needsPair) {
+        setNeedsPair(true);
         return false;
       }
-      throw err;
+      if (flushed.syncedMemos.length) {
+        const byId = new Map(rawServerMemosRef.current.map((m) => [m.id, m]));
+        for (const m of flushed.syncedMemos) byId.set(m.id, m);
+        rawServerMemosRef.current = Array.from(byId.values());
+        if (flushed.latestStats) setStats(flushed.latestStats);
+        await refreshLocalState(scope);
+        setIsOffline(false);
+        return true;
+      }
+      await refreshLocalState(scope);
+      return false;
     }
+    setIsOffline(true);
+    showToast(scope.isRemote ? t(lang, 'savedOnPhone') : t(lang, 'savedLocally'));
+    return false;
+  };
+
+  const handleCreateVoiceMemo = async (audioBlob: Blob, meta: VoiceMemoDraftMeta, draftKey?: string) => {
+    const scope = activeScopeRef.current;
+    if (!scope) {
+      throw new Error(t(lang, 'noSnapshotYet'));
+    }
+    const now = localIsoNow();
+    const localId = newLocalId('offline');
+    const entry: OfflineEntry = {
+      localId,
+      scopeId: scope.scopeId,
+      vaultId: scope.vaultId,
+      pairingId: scope.pairingId,
+      channel: meta.channel || 'inbox',
+      created: meta.created || now,
+      timezone: localTimeZone(),
+      body: meta.body.trim(),
+      tags: extractTagsLocal(meta.body),
+      links: extractWikilinksLocal(meta.body),
+      attachments: meta.attachments || [],
+      highlights: [],
+      kind: 'voice',
+      language: meta.language === 'auto' ? null : meta.language,
+      canvasRef: null,
+      replyTo: null,
+      pinned: false,
+      audioUrl: null,
+      hasAudio: true,
+      audioMime: meta.mime || audioBlob.type || 'audio/webm',
+      audioFilename: meta.filename || `voice_${Date.now()}.webm`,
+      audioSize: audioBlob.size,
+      audioDurationSec: null,
+      audioUploaded: false,
+      whisperLanguage: meta.language || 'auto',
+      whisperModel: meta.model || '',
+      whisperMixed: meta.mixed,
+      syncState: 'saved_local',
+      retryCount: 0,
+      nextRetryAt: 0,
+      lastError: null,
+      serverMemoId: null,
+      queuedAt: now,
+      updatedAt: now,
+    };
+    // Atomic single-transaction commit: entry + audio blob + clear recording chunks!
+    try {
+      await commitOfflineEntry(entry, audioBlob, meta.sessionId);
+    } catch (err: any) {
+      setStorageAlert(err?.message || t(lang, 'storageFullAlert'));
+      throw new Error(err?.message || t(lang, 'storageFullAlert'));
+    }
+    if (draftKey) {
+      try { localStorage.removeItem(draftKey); } catch {}
+    }
+    void requestPersistence();
+    await refreshLocalState(scope);
+    notifySyncTabs('QUEUE_CHANGED');
+
+    // Fire-and-forget upload so Stop never blocks waiting for network or Whisper inference.
+    if (typeof navigator !== 'undefined' && navigator.onLine && !needsPair) {
+      void flushOfflineQueue({
+        scope,
+        force: true,
+        onEntryChange: () => { void refreshLocalState(scope); },
+      }).then(async (flushed) => {
+        if (flushed.needsPair) {
+          setNeedsPair(true);
+          return;
+        }
+        if (flushed.syncedMemos.length) {
+          const byId = new Map(rawServerMemosRef.current.map((m) => [m.id, m]));
+          for (const m of flushed.syncedMemos) byId.set(m.id, m);
+          rawServerMemosRef.current = Array.from(byId.values());
+          if (flushed.latestStats) setStats(flushed.latestStats);
+          setIsOffline(false);
+        }
+        await refreshLocalState(scope);
+      }).catch(() => {});
+    } else {
+      setIsOffline(true);
+    }
+    return true;
   };
 
   const handleUpdateMemo = async (id: string, patch: Partial<Memo>) => {
-    const raw = rawMemos.find(m => m.id === id);
-    const res = await api.updateMemo(id, raw ? originalMemoPatch(lang, raw, patch) : patch);
-    setMemos((prev) => prev.map((m) => (m.id === id ? res.memo : m)));
-    setStats(res.stats);
+    const scope = activeScopeRef.current;
+    const localMatch = localEntries.find((e) => e.localId === id);
+    if (localMatch) {
+      const nextBody = patch.body !== undefined ? patch.body : localMatch.body;
+      await updateOfflineEntry(id, {
+        body: nextBody,
+        channel: patch.channel ?? localMatch.channel,
+        pinned: patch.pinned ?? localMatch.pinned,
+        highlights: patch.highlights ?? localMatch.highlights,
+        tags: extractTagsLocal(nextBody),
+        links: extractWikilinksLocal(nextBody),
+        nextRetryAt: 0,
+      });
+      await refreshLocalState(scope);
+      notifySyncTabs('QUEUE_CHANGED');
+      return;
+    }
+
+    const raw = rawServerMemosRef.current.find((m) => m.id === id);
+    const actualPatch = raw ? originalMemoPatch(lang, raw, patch) : patch;
+    if (!scope) {
+      const res = await api.updateMemo(id, actualPatch);
+      rawServerMemosRef.current = rawServerMemosRef.current.map((m) => (m.id === id ? res.memo : m));
+      setStats(res.stats);
+      await refreshLocalState(scope);
+      return;
+    }
+    const existingEdit = pendingEdits.find((e) => e.editId === `memo:${id}`);
+    const baseUpdated = existingEdit?.baseUpdated ?? (raw?.contentUpdated || raw?.updated || null);
+    const edit: PendingEdit = {
+      editId: `memo:${id}`,
+      scopeId: scope.scopeId,
+      vaultId: scope.vaultId,
+      pairingId: scope.pairingId,
+      memoId: id,
+      op: 'patch',
+      patch: { ...(existingEdit?.patch || {}), ...actualPatch },
+      baseUpdated,
+      retryCount: 0,
+      nextRetryAt: 0,
+      createdAt: existingEdit?.createdAt || localIsoNow(),
+      updatedAt: localIsoNow(),
+    };
+    await putPendingEdit(edit);
+    await refreshLocalState(scope);
+    notifySyncTabs('QUEUE_CHANGED');
+    if (typeof navigator !== 'undefined' && navigator.onLine && !needsPair) {
+      const flushed = await flushOfflineQueue({
+        scope,
+        force: true,
+        onEntryChange: () => { void refreshLocalState(scope); },
+      });
+      if (flushed.needsPair) { setNeedsPair(true); return; }
+      if (flushed.syncedMemos.length) {
+        const byId = new Map(rawServerMemosRef.current.map((m) => [m.id, m]));
+        for (const m of flushed.syncedMemos) byId.set(m.id, m);
+        rawServerMemosRef.current = Array.from(byId.values());
+        if (flushed.latestStats) setStats(flushed.latestStats);
+        setIsOffline(false);
+      }
+      await refreshLocalState(scope);
+    }
   };
 
   const handleDeleteMemo = async (id: string) => {
-    const res = await api.deleteMemo(id);
-    setMemos((prev) => prev.filter((m) => m.id !== id));
-    setStats(res.stats);
+    const scope = activeScopeRef.current;
+    if (localEntries.some((e) => e.localId === id)) {
+      await removeOfflineEntry(id);
+      await refreshLocalState(scope);
+      notifySyncTabs('QUEUE_CHANGED');
+      showToast('Memo deleted');
+      return;
+    }
+    if (!scope) {
+      const res = await api.deleteMemo(id);
+      rawServerMemosRef.current = rawServerMemosRef.current.filter((m) => m.id !== id);
+      setStats(res.stats);
+      await refreshLocalState(scope);
+      showToast('Memo deleted');
+      return;
+    }
+    await putPendingEdit({
+      editId: `memo:${id}`,
+      scopeId: scope.scopeId,
+      vaultId: scope.vaultId,
+      pairingId: scope.pairingId,
+      memoId: id,
+      op: 'delete',
+      retryCount: 0,
+      nextRetryAt: 0,
+      createdAt: localIsoNow(),
+      updatedAt: localIsoNow(),
+    });
+    await refreshLocalState(scope);
+    notifySyncTabs('QUEUE_CHANGED');
     showToast('Memo deleted');
+    if (typeof navigator !== 'undefined' && navigator.onLine && !needsPair) {
+      void flushOfflineQueue({
+        scope,
+        force: true,
+        onEntryChange: () => { void refreshLocalState(scope); },
+      }).then(async (flushed) => {
+        if (flushed.needsPair) { setNeedsPair(true); return; }
+        rawServerMemosRef.current = rawServerMemosRef.current.filter((m) => m.id !== id);
+        if (flushed.latestStats) setStats(flushed.latestStats);
+        await refreshLocalState(scope);
+      }).catch(() => {});
+    }
+  };
+
+  const handleRetryEntry = async (localId: string) => {
+    await updateOfflineEntry(localId, { nextRetryAt: 0, syncState: 'waiting', lastError: null });
+    await refreshLocalState();
+    await handleSync({ force: true });
+  };
+
+  const handleRetryTranscript = async (memoId: string) => {
+    try {
+      const res = await api.transcribeMemo(memoId);
+      rawServerMemosRef.current = rawServerMemosRef.current.map((m) => (m.id === memoId ? res.memo : m));
+      setStats(res.stats);
+      await refreshLocalState();
+      showToast(t(lang, 'transcribingLabel'));
+    } catch (err: any) {
+      if (err instanceof ApiError && err.data?.memo) {
+        rawServerMemosRef.current = rawServerMemosRef.current.map((m) => (m.id === memoId ? err.data.memo : m));
+        await refreshLocalState();
+      }
+      showToast(err?.message || 'Could not retry transcription');
+    }
+  };
+
+  const handleResolveConflict = async (memo: Memo, action: 'keep_mine' | 'keep_pc' | 'save_both') => {
+    const scope = activeScopeRef.current;
+    const isLocalEntry = localEntries.some((e) => e.localId === memo.id);
+    if (isLocalEntry) {
+      if (action === 'keep_pc') {
+        await removeOfflineEntry(memo.id);
+        await refreshLocalState(scope);
+        return;
+      }
+      if (action === 'save_both') {
+        const entry = localEntries.find((e) => e.localId === memo.id)!;
+        const blob = entry.hasAudio && !entry.audioUploaded ? await getOfflineAudioBlob(entry.localId) : null;
+        await commitOfflineEntry(
+          { ...entry, localId: newLocalId('offline'), syncState: 'waiting', lastError: null, nextRetryAt: 0, retryCount: 0, updatedAt: localIsoNow() },
+          blob
+        );
+        await removeOfflineEntry(memo.id);
+        await handleSync({ force: true });
+        return;
+      }
+      await updateOfflineEntry(memo.id, { syncState: 'waiting', lastError: null, nextRetryAt: 0 });
+      await handleSync({ force: true });
+      return;
+    }
+
+    const editId = `memo:${memo.id}`;
+    if (action === 'keep_pc') {
+      await removePendingEdit(editId);
+      await refreshLocalState(scope);
+      return;
+    }
+    if (action === 'save_both') {
+      await removePendingEdit(editId);
+      await handleCreateMemo({
+        channel: memo.channel,
+        body: memo.body,
+        attachments: memo.attachments,
+        highlights: memo.highlights,
+        kind: memo.kind,
+      });
+      await handleSync({ force: true });
+      return;
+    }
+    // keep_mine
+    const existing = pendingEdits.find((e) => e.editId === editId);
+    if (existing) {
+      await putPendingEdit({
+        ...existing,
+        conflict: false,
+        conflictKind: null,
+        baseUpdated: memo.conflictServer?.contentUpdated || memo.conflictServer?.updated || null,
+        lastError: null,
+        nextRetryAt: 0,
+        updatedAt: localIsoNow(),
+      });
+      await handleSync({ force: true });
+    }
   };
 
   const handleOpenChannel = (slug: string) => {
@@ -442,6 +1150,9 @@ export function App() {
     setSelectedTag(null);
     setView('stream');
     setMobileMenuOpen(false);
+    if (activeScopeRef.current && slug !== 'all') {
+      void saveLastRoom(activeScopeRef.current.scopeId, slug);
+    }
     // Automatically clear unread indicator when opening a room
     const target = channelsDoc.channels.find((c) => c.id === slug);
     if (target?.unread) {
@@ -478,9 +1189,14 @@ export function App() {
       cancelText: t(lang, 'cancel'),
     });
     if (desired === null) return;
-    const res = await api.forkChannel(ch.id, desired.trim() || undefined);
+    const res = await api.forkChannel(ch.id, desired.trim() || undefined).catch((err: Error) => {
+      showToast(err.message);
+      return null;
+    });
+    if (!res) return;
     setChannelsDoc(res.channelsDoc);
-    setMemos((prev) => [...prev, ...res.memos]);
+    rawServerMemosRef.current = [...rawServerMemosRef.current, ...res.memos];
+    void refreshLocalState();
     setStats(res.stats);
     setActiveChannelId(res.channel.id);
     setView('stream');
@@ -510,7 +1226,8 @@ export function App() {
     if (!ok) return;
     const res = await api.clearChannel(ch.id);
     const delSet = new Set(res.deletedMemoIds);
-    setMemos((prev) => prev.filter((m) => !delSet.has(m.id)));
+    rawServerMemosRef.current = rawServerMemosRef.current.filter((m) => !delSet.has(m.id));
+    void refreshLocalState();
     setStats(res.stats);
     showToast(`Cleared #${ch.name}`);
   };
@@ -551,7 +1268,8 @@ export function App() {
     setChannelsDoc(res.channelsDoc);
     if (res.deletedMemoIds?.length) {
       const delSet = new Set(res.deletedMemoIds);
-      setMemos((prev) => prev.filter((m) => !delSet.has(m.id)));
+      rawServerMemosRef.current = rawServerMemosRef.current.filter((m) => !delSet.has(m.id));
+      void refreshLocalState();
     }
     setStats(res.stats);
     if (activeChannelId === deleteCh.id) setActiveChannelId('all');
@@ -559,7 +1277,7 @@ export function App() {
     setDeleteCh(null);
   };
 
-  const handleRenameCategory = async (catId: string, currentName: string) => {
+  const handleRenameCategory = React.useCallback(async (catId: string, currentName: string) => {
     const next = await appPrompt({
       title: t(lang, 'renameCategory'),
       label: t(lang, 'categoryNameLabel'),
@@ -568,10 +1286,54 @@ export function App() {
       cancelText: t(lang, 'cancel'),
     });
     if (!next?.trim() || next.trim() === currentName) return;
-    const res = await api.updateCategory(catId, { name: next.trim() });
-    setChannelsDoc(res.channelsDoc);
-    showToast(`Renamed category to ${next.trim()}`);
-  };
+    try {
+      const res = await api.updateCategory(catId, { name: next.trim() });
+      setChannelsDoc(res.channelsDoc);
+      showToast(`Renamed category to ${next.trim()}`);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not rename category');
+    }
+  }, [lang, showToast]);
+
+  const handleDeleteCategory = React.useCallback(async (cat: Category) => {
+    if (channelsDoc.categories.length <= 1) {
+      showToast(t(lang, 'keepOneCategory'));
+      return;
+    }
+    const fallback = channelsDoc.categories.find((c) => c.id !== cat.id);
+    if (!fallback) return;
+    const movedCount = channelsDoc.channels.filter((c) => c.category === cat.id).length;
+    const message = movedCount > 0
+      ? t(lang, 'deleteCategoryMoveConfirm')
+          .replace('{name}', cat.name)
+          .replace('{count}', String(movedCount))
+          .replace('{target}', fallback.name)
+      : t(lang, 'deleteCategoryConfirm').replace('{name}', cat.name);
+    const ok = await appConfirm({
+      title: t(lang, 'deleteCategory'),
+      message,
+      confirmText: t(lang, 'deleteCategory'),
+      cancelText: t(lang, 'cancel'),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const res = await api.deleteCategory(cat.id);
+      setChannelsDoc(res.channelsDoc);
+      setCollapsedCats((prev) => {
+        if (!(cat.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[cat.id];
+        return next;
+      });
+      const toastMsg = movedCount > 0
+        ? t(lang, 'deletedCategoryMovedToast').replace('{name}', cat.name).replace('{target}', fallback.name)
+        : t(lang, 'deletedCategoryToast').replace('{name}', cat.name);
+      showToast(toastMsg);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not delete category');
+    }
+  }, [channelsDoc.categories, channelsDoc.channels, lang, showToast]);
 
   const renderChannelRow = (ch: Channel, fallbackColor: string) => {
     const count = stats.channelCounts[ch.id] || 0;
@@ -583,6 +1345,9 @@ export function App() {
         className={`ch-row ${isActive ? 'active' : ''} ${menuOpen ? 'menu-open' : ''}`}
         onContextMenu={(e) => {
           e.preventDefault();
+          e.stopPropagation();
+          setCatCtxMenu(null);
+          setRefreshMenu(null);
           setCtxMenu({ channelId: ch.id, x: e.clientX, y: e.clientY });
         }}
       >
@@ -603,6 +1368,8 @@ export function App() {
           onClick={(e) => {
             e.stopPropagation();
             const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            setCatCtxMenu(null);
+            setRefreshMenu(null);
             setCtxMenu({ channelId: ch.id, x: r.left, y: r.bottom + 4 });
           }}
         >
@@ -728,7 +1495,7 @@ export function App() {
     showToast(`Created #${res.channel.name}`);
   };
 
-  const handleCreateCategory = async () => {
+  const handleCreateCategory = React.useCallback(async () => {
     const name = await appPrompt({
       title: t(lang, 'newCategory'),
       label: t(lang, 'categoryNameLabel'),
@@ -737,10 +1504,14 @@ export function App() {
       cancelText: t(lang, 'cancel'),
     });
     if (!name?.trim()) return;
-    const res = await api.createCategory({ name: name.trim() });
-    setChannelsDoc(res.channelsDoc);
-    showToast(`Added category ${res.category.name}`);
-  };
+    try {
+      const res = await api.createCategory({ name: name.trim() });
+      setChannelsDoc(res.channelsDoc);
+      showToast(`Added category ${res.category.name}`);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not create category');
+    }
+  }, [lang, showToast]);
 
   const handleClearDates = async (dates: string[], includeEntries: boolean) => {
     let latestStats = stats;
@@ -759,7 +1530,8 @@ export function App() {
       }
       if (targets.length > 0) {
         const delIds = new Set(targets.map((m) => m.id));
-        setMemos((prev) => prev.filter((m) => !delIds.has(m.id)));
+        rawServerMemosRef.current = rawServerMemosRef.current.filter((m) => !delIds.has(m.id));
+        void refreshLocalState();
       }
     }
     setStats(latestStats);
@@ -792,6 +1564,22 @@ export function App() {
             ? t(lang, 'conceptCanvasDesc')
             : t(lang, 'calendarDesc');
 
+  const quarantinedEntries = React.useMemo(
+    () => (activeScope ? localEntries.filter((e) => !isScopeTrusted(e, activeScope)) : []),
+    [activeScope, localEntries]
+  );
+  const quarantinedEdits = React.useMemo(
+    () => (activeScope ? pendingEdits.filter((e) => !isScopeTrusted(e, activeScope)) : []),
+    [activeScope, pendingEdits]
+  );
+  const quarantinedCount = quarantinedEntries.length + quarantinedEdits.length;
+  const quarantinedSameVault = Boolean(
+    activeScope &&
+    quarantinedCount > 0 &&
+    quarantinedEntries.every((e) => e.vaultId === activeScope.vaultId) &&
+    quarantinedEdits.every((e) => e.vaultId === activeScope.vaultId)
+  );
+
   if (!loaded) {
     return (
       <div style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--bg-app)', color: 'var(--text-muted)' }}>
@@ -800,15 +1588,49 @@ export function App() {
     );
   }
 
-  const recovery = pendingSyncCount !== 0 && (
+  const recovery = (pendingSyncCount !== 0 || quarantinedCount > 0 || Boolean(storageAlert)) && (
     <div role="status" className="queue-warning">
-      <span>{pendingSyncCount < 0 ? t(lang, 'queueError') : pendingSyncCount + ' · ' + t(lang, 'queueWarning')}</span>
-      <button className="btn" type="button" onClick={() => {
-        try {
-          const { filename, data } = recoveryDownload();
-          triggerDownload(filename, data);
-        } catch { window.alert(t(lang, 'queueError')); }
-      }}>{t(lang, 'queueExport')}</button>
+      <span>
+        {storageAlert
+          ? storageAlert
+          : pendingSyncCount < 0
+            ? t(lang, 'queueError')
+            : quarantinedCount > 0
+              ? `${quarantinedCount} · ${t(lang, quarantinedSameVault ? 'quarantinedNewPairing' : 'quarantinedDifferentVault')}`
+              : `${pendingSyncCount} · ${t(lang, 'queueWarning')}`}
+      </span>
+      {quarantinedSameVault && activeScope && (
+        <button className="btn btn-primary" style={{ height: 26, fontSize: 11.5 }} type="button" onClick={async () => {
+          await rebindScopeEntries(activeScope.vaultId, activeScope);
+          await refreshLocalState(activeScope);
+          await handleSync({ force: true });
+        }}>
+          {t(lang, 'sendToThisVault')}
+        </button>
+      )}
+      <button className="btn" style={{ height: 26, fontSize: 11.5 }} type="button" onClick={() => void handleExportRecovery()}>
+        {t(lang, 'queueExport')}
+      </button>
+    </div>
+  );
+
+  const updateStrip = waitingSw && (
+    <div className="offline-snapshot-strip" role="status">
+      <span>{t(lang, 'updateReadyLabel')}</span>
+      <button type="button" className="btn btn-primary" style={{ height: 24, fontSize: 11 }} onClick={handleApplySwUpdate}>
+        {t(lang, 'refreshNowBtn')}
+      </button>
+    </div>
+  );
+
+  const offlineStrip = isOffline && snapshotAt && (
+    <div className="offline-snapshot-strip" role="status">
+      <span>
+        {t(lang, 'offlineSnapshot')} {new Date(snapshotAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+      </span>
+      <button type="button" className="btn" style={{ height: 24, fontSize: 11 }} disabled={syncing} onClick={() => void handleSync({ force: true })}>
+        {t(lang, 'retryBtn')}
+      </button>
     </div>
   );
 
@@ -822,7 +1644,7 @@ export function App() {
         onPaired={() => {
           setNeedsPair(false);
           setLoaded(false);
-          loadApp(true);
+          void loadApp(true, true);
         }}
       />
       </>
@@ -838,9 +1660,10 @@ export function App() {
         const background = view === 'home'
           ? '.hm-wrap, .hm-inner, .hm-hero, .hm-grid, .hm-card, .hm-search-row, .hm-icons, .hm-nav-strip'
           : '.stream-scroll, .stream-inner, .stream-wrap, .composer-dock, .stream-inner > .empty-state';
-        if (!e.target.matches(background) && !e.target.matches('.split-handle, .channels-scroll')) return;
+        if (!e.target.matches(background) && !e.target.matches('.split-handle')) return;
         e.preventDefault();
         setCtxMenu(null);
+        setCatCtxMenu(null);
         setRefreshMenu({ x: e.clientX, y: e.clientY });
       }}
       onDragOver={(e) => {
@@ -957,7 +1780,18 @@ export function App() {
 
         {/* Themed rooms sidebar */}
         {!railCollapsed ? (
-          <div className="channels-scroll">
+          <div
+            className="channels-scroll"
+            onContextMenu={(e) => {
+              if (e.defaultPrevented || !(e.target instanceof Element)) return;
+              if (e.target.closest('.ch-row, .cat-header')) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setCtxMenu(null);
+              setRefreshMenu(null);
+              setCatCtxMenu({ categoryId: null, x: e.clientX, y: e.clientY });
+            }}
+          >
             <button
               type="button"
               className={`ch-item ${view === 'stream' && activeChannelId === 'all' ? 'active' : ''}`}
@@ -985,9 +1819,19 @@ export function App() {
             {channelsDoc.categories.map((cat) => {
               const collapsed = !!collapsedCats[cat.id];
               const catChannels = channelsDoc.channels.filter((c) => c.category === cat.id && !c.archived);
+              const catMenuOpen = catCtxMenu?.categoryId === cat.id;
               return (
                 <div key={cat.id}>
-                  <div className="cat-header">
+                  <div
+                    className={`cat-header ${catMenuOpen ? 'menu-open' : ''}`}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setCtxMenu(null);
+                      setRefreshMenu(null);
+                      setCatCtxMenu({ categoryId: cat.id, x: e.clientX, y: e.clientY });
+                    }}
+                  >
                     <button
                       type="button"
                       className="cat-toggle"
@@ -996,7 +1840,7 @@ export function App() {
                       {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                       <span>{cat.name}</span>
                     </button>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                    <div className="cat-actions">
                       <button
                         type="button"
                         className="icon-btn"
@@ -1006,6 +1850,17 @@ export function App() {
                       >
                         <Pencil size={10.5} />
                       </button>
+                      {channelsDoc.categories.length > 1 && (
+                        <button
+                          type="button"
+                          className="icon-btn cat-del-btn"
+                          style={{ width: 20, height: 20 }}
+                          title={`${t(lang, 'deleteCategory')} · ${cat.name}`}
+                          onClick={() => handleDeleteCategory(cat)}
+                        >
+                          <Trash2 size={10.5} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="icon-btn"
@@ -1104,6 +1959,10 @@ export function App() {
 
       {/* MAIN STAGE */}
       <main className="main-stage">
+        {/[\\/](OneDrive|Dropbox)(?:[\\/]| - | \()/i.test(vaultPath) &&
+          <div className="queue-warning" role="note">{t(lang, 'writerWarning')}</div>}
+        {updateStrip}
+        {offlineStrip}
         {recovery}
         {/* Minimal mobile header bar on Home so phone users can open the drawer & hit Sync */}
         {view === 'home' && (
@@ -1121,7 +1980,7 @@ export function App() {
               type="button"
               className={`pill-tab sync-btn ${pendingSyncCount ? 'pending' : ''}`}
               disabled={syncing}
-              onClick={() => handleSync()}
+              onClick={() => handleSync({ force: true })}
             >
               <RefreshCw size={13} className={syncing ? 'spin' : ''} />
               {pendingSyncCount > 0 ? pendingSyncCount : t(lang, 'sync')}
@@ -1156,12 +2015,21 @@ export function App() {
             </div>
 
             <div className="topbar-actions">
+              {!isStandalone && installPrompt && (
+                <button
+                  type="button"
+                  className="pill-tab mobile-only-install"
+                  onClick={() => void handleInstallPwa()}
+                >
+                  {t(lang, 'installApp')}
+                </button>
+              )}
               <button
                 type="button"
                 className={`pill-tab sync-btn ${pendingSyncCount ? 'pending' : ''}`}
                 title={t(lang, 'sync')}
                 disabled={syncing}
-                onClick={() => handleSync()}
+                onClick={() => handleSync({ force: true })}
               >
                 <RefreshCw size={13} className={syncing ? 'spin' : ''} />
                 <span className="hide-on-mobile">{syncing ? t(lang, 'syncing') : t(lang, 'sync')}</span>
@@ -1180,6 +2048,8 @@ export function App() {
                     return;
                   }
                   const r = e.currentTarget.getBoundingClientRect();
+                  setCatCtxMenu(null);
+                  setRefreshMenu(null);
                   setCtxMenu({ topBar: true, channelId: view === 'stream' && activeChannel ? activeChannel.id : null,
                     x: r.right - 220, y: r.bottom + 6 });
                 }}
@@ -1249,23 +2119,33 @@ export function App() {
 
         {view === 'stream' && (
           <StreamView
+            key={JSON.stringify([activeChannel?.id, filterByDate && streamDay?.date])}
             channel={activeChannel}
             channels={channelsDoc.channels}
             memos={memos}
             notes={notes}
             canvases={canvases}
             selectedDate={filterByDate ? streamDay?.date ?? null : null}
+            searchTarget={searchTarget}
+            onSearchDone={() => setSearchTarget(null)}
             jumpTarget={filterByDate ? null : streamDay}
             onClearDate={() => setStreamDay(null)}
             onClearTag={() => setSelectedTag(null)}
             selectedTag={selectedTag}
             settings={settings}
             whisper={whisper}
+            activeScope={activeScope}
+            storageAlert={storageAlert}
+            onExportRecovery={() => void handleExportRecovery()}
             onClearFilters={() => {
               setStreamDay(null);
               setSelectedTag(null);
             }}
             onCreateMemo={handleCreateMemo}
+            onCreateVoiceMemo={handleCreateVoiceMemo}
+            onRetryEntry={handleRetryEntry}
+            onRetryTranscript={handleRetryTranscript}
+            onResolveConflict={handleResolveConflict}
             onUpdateMemo={handleUpdateMemo}
             onDeleteMemo={handleDeleteMemo}
             onWikilink={handleWikilink}
@@ -1522,6 +2402,32 @@ export function App() {
         </div>
       )}
 
+      {catCtxMenu && (() => {
+        const cat = catCtxMenu.categoryId
+          ? channelsDoc.categories.find((c) => c.id === catCtxMenu.categoryId) || null
+          : null;
+        if (catCtxMenu.categoryId && !cat) return null;
+        return (
+          <CategoryContextMenu
+            lang={lang}
+            category={cat}
+            canDelete={channelsDoc.categories.length > 1}
+            x={catCtxMenu.x}
+            y={catCtxMenu.y}
+            onClose={() => setCatCtxMenu(null)}
+            onNewChannel={(categoryId) => {
+              setAddChCat(categoryId);
+              setNewChName('');
+              setNewChDesc('');
+            }}
+            onRename={(c) => void handleRenameCategory(c.id, c.name)}
+            onCreateCategory={() => void handleCreateCategory()}
+            onDelete={(c) => void handleDeleteCategory(c)}
+            onRefresh={handleSync}
+          />
+        );
+      })()}
+
       {ctxMenu && (() => {
         const ch = channelsDoc.channels.find((c) => c.id === ctxMenu.channelId);
         if (ctxMenu.channelId && !ch) return null;
@@ -1661,10 +2567,15 @@ export function App() {
         lang={lang}
         open={paletteOpen}
         channels={channelsDoc.channels}
+        memos={memos}
         notes={notes}
         canvases={canvases}
         onClose={() => setPaletteOpen(false)}
-        onOpenChannel={handleOpenChannel}
+        onOpenChannel={(id, memoId) => {
+          handleOpenChannel(id);
+          setStreamDay(null);
+          setSearchTarget(memoId ? { id: memoId } : null);
+        }}
         onOpenNote={(id) => {
           setActiveNoteId(id);
           setView('brain');
@@ -1694,7 +2605,8 @@ export function App() {
         }}
         onImported={(data) => {
           setChannelsDoc(data.channelsDoc);
-          setMemos(data.memos);
+          rawServerMemosRef.current = data.memos;
+          void refreshLocalState();
           setNotes(data.notes);
           setCanvases(data.canvases);
           setStats(data.stats);
@@ -1717,6 +2629,9 @@ export function App() {
         whisper={whisper}
         vaultPath={vaultPath}
         screenPenAvailable={screenPenAvailable}
+        canInstallPwa={Boolean(installPrompt)}
+        isStandalone={isStandalone}
+        onInstallPwa={() => void handleInstallPwa()}
         onClose={() => setSettingsOpen(false)}
         onSave={handleUpdateSettings}
         onWhisperStatusChange={setWhisper}

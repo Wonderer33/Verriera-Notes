@@ -74,15 +74,32 @@ export interface TranscriptResponse {
 }
 
 export interface Memo {
+  source?: string;
   id: string;
   channel: string;
   created: string;
   updated: string;
+  contentUpdated?: string;
+  timezone?: string | null;
   date: string;
   pinned: boolean;
   kind: 'text' | 'voice' | 'sketch' | 'task' | 'link' | string;
   language?: string | null;
   audio?: string | null;
+  audioSha256?: string | null;
+  transcript?: string | null;
+  transcriptCorrection?: string | null;
+  transcriptStatus?: 'queued' | 'transcribing' | 'ready' | 'empty' | 'failed' | null;
+  transcriptError?: string | null;
+  transcriptModel?: string | null;
+  transcriptLanguage?: string | null;
+  transcriptMixed?: boolean | null;
+  transcriptDevice?: string | null;
+  transcriptDuration?: number | null;
+  transcriptOriginalDuration?: number | null;
+  transcriptTruncated?: boolean;
+  transcriptElapsed?: number | null;
+  transcriptUpdated?: string | null;
   canvasRef?: string | null;
   replyTo?: string | null;
   attachments: Attachment[];
@@ -94,9 +111,16 @@ export interface Memo {
   body: string;
   path: string;
   offline?: boolean;
+  syncState?: 'saved_local' | 'waiting' | 'syncing' | 'synced' | 'retry' | 'conflict' | 'quarantined';
+  syncError?: string | null;
+  audioLocalOnly?: boolean;
+  conflictServer?: Memo | null;
+  conflictKind?: 'edit' | 'deleted' | 'entry' | null;
+  recovered?: boolean;
 }
 
 export interface Note {
+  source?: string;
   id: string;
   title: string;
   channel: string;
@@ -351,6 +375,11 @@ export interface Settings {
 export type ActiveView = 'home' | 'stream' | 'brain' | 'canvas' | 'calendar';
 
 export interface BootstrapData {
+  revision?: string;
+  vaultId?: string;
+  pairingId?: string;
+  scopeId?: string;
+  pendingTranscripts?: number;
   settings: Settings;
   channelsDoc: ChannelsDoc;
   memos: Memo[];
@@ -365,6 +394,9 @@ export interface BootstrapData {
 export interface AuthStatus {
   remote: boolean;
   needsPair: boolean;
+  vaultId?: string;
+  pairingId?: string;
+  scopeId?: string;
 }
 
 export interface PhoneInfo {

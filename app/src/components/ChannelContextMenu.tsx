@@ -239,6 +239,16 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
                 <Share2 size={13} className="ctx-ico" style={{ color: 'var(--accent)' }} />
                 <span>{t(lang, 'shareRoomPack')}</span>
               </button>
+              <button type="button" className="ctx-item" onClick={() => {
+                const link = document.createElement('a');
+                link.href = '/api/channels/' + encodeURIComponent(channel.id) + '/export?format=zip';
+                link.download = channel.id + '.zip';
+                link.click();
+                onClose();
+              }}>
+                <Download size={13} className="ctx-ico" />
+                <span>{t(lang, 'exportZip')}</span>
+              </button>
               <button type="button" className="ctx-item" onClick={() => { onDownloadMarkdown(channel); onClose(); }}>
                 <Download size={13} className="ctx-ico" />
                 <span>{t(lang, 'exportMd')}</span>
