@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse, Response
 
 from ..config import ATTACHMENTS_DIR, MAX_UPLOAD_BYTES
 from ..helpers import safe_child
+from ..habits import doc_saved
 from ..docx_io import MAX_DOCX_BYTES, docx_to_markdown, markdown_to_docx
 
 from ..docs import (
@@ -59,6 +60,7 @@ async def api_docs(request: Request):
     except ValueError as exc:
         return _bad(str(exc))
     write_agents_and_index()
+    doc_saved()
     return JSONResponse({"doc": doc, **_library()}, status_code=201)
 
 
@@ -78,6 +80,7 @@ async def api_doc_detail(request: Request):
             return _bad(str(exc))
         if not doc:
             return _bad("Doc not found", 404)
+        doc_saved()
         # The vault index lists titles and folders; plain typing does not need to rewrite it.
         if before and (before["title"] != doc["title"] or before["folder"] != doc["folder"]):
             write_agents_and_index()

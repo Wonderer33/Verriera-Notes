@@ -293,6 +293,26 @@ export async function setMeta(key: string, value: any): Promise<void> {
   });
 }
 
+// Separate keys let a second tab enqueue while the first is acknowledging a check.
+export interface PendingHabit {
+  key: string;
+  scopeId: string;
+  id: string;
+  date: string;
+  updatedAt: string;
+  value?: number;
+  note?: string;
+}
+
+export async function listHabitChecks(scopeId: string): Promise<PendingHabit[]> {
+  const prefix = 'habit:' + scopeId + '/';
+  return withDb(async db => {
+    const tx = db.transaction('meta', 'readonly');
+    const req = tx.objectStore('meta').getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+    return waitTx(tx, () => req.result as PendingHabit[]);
+  });
+}
+
 export async function getActiveScope(): Promise<ScopeIdentity | null> {
   return getMeta<ScopeIdentity>('activeScope');
 }
@@ -341,6 +361,23 @@ export async function saveSnapshot(snapshot: StoredSnapshot): Promise<void> {
   return withDb(async (db) => {
     const tx = db.transaction('snapshots', 'readwrite');
     tx.objectStore('snapshots').put(clean);
+    await waitTx(tx, () => undefined);
+  });
+}
+
+export function cacheHabitStats(scopeId: string, stats: StoredSnapshot['stats']) {
+  return patchSnapshot(scopeId, { stats });
+}
+
+// A background sync may have refreshed other fields since the last render.
+export async function patchSnapshot(scopeId: string, patch: Partial<Pick<StoredSnapshot, 'stats' | 'settings'>>): Promise<void> {
+  return withDb(async db => {
+    const tx = db.transaction('snapshots', 'readwrite');
+    const store = tx.objectStore('snapshots');
+    const get = store.get(scopeId);
+    get.onsuccess = () => {
+      if (get.result) store.put({ ...get.result, ...patch });
+    };
     await waitTx(tx, () => undefined);
   });
 }
@@ -409,6 +446,39 @@ export async function updateOfflineEntry(localId: string, patch: Partial<Offline
     const next: OfflineEntry = { ...existing, ...patch, updatedAt: localIsoNow() };
     store.put(next);
     return waitTx(tx, () => next);
+  });
+}
+
+// Resolve each entry at commit time. A local recording may have finished
+// uploading while Undo was available. Keep the whole batch atomic.
+export async function commitStreamDeletes(scope: ScopeIdentity, ids: string[]): Promise<void> {
+  return withDb(async db => {
+    const tx = db.transaction(['entries', 'audioBlobs', 'pendingEdits'], 'readwrite');
+    const entries = tx.objectStore('entries');
+    const edits = tx.objectStore('pendingEdits');
+    const now = localIsoNow();
+    for (const id of ids) {
+      const current = entries.get(id);
+      current.onsuccess = () => {
+        if (current.result) {
+          if (current.result.scopeId !== scope.scopeId) return tx.abort();
+          entries.delete(id);
+          tx.objectStore('audioBlobs').delete(id);
+          return;
+        }
+        const memoId = id.startsWith('offline-') ? memoKeyLocal(id) : id;
+        const editId = 'memo:' + memoId;
+        const previous = edits.get(editId);
+        previous.onsuccess = () => {
+          if (previous.result && previous.result.scopeId !== scope.scopeId) return tx.abort();
+          edits.put({
+            editId, memoId, scopeId: scope.scopeId, vaultId: scope.vaultId, pairingId: scope.pairingId,
+            op: 'delete', retryCount: 0, nextRetryAt: 0, createdAt: now, updatedAt: now,
+          } satisfies PendingEdit);
+        };
+      };
+    }
+    await waitTx(tx, () => undefined);
   });
 }
 

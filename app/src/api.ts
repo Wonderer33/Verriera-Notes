@@ -73,6 +73,11 @@ export interface StorageInfo {
 }
 
 export const api = {
+  habits: (scopeId: string, method = 'GET', suffix = '', data: object = {}) =>
+    req<{ stats: StatsData }>('/api/habits' + suffix, {
+      method, signal: AbortSignal.timeout?.(10000),
+      body: method === 'GET' ? undefined : JSON.stringify({ ...data, scopeId }),
+    }),
   storage: (backup = false) => req<StorageInfo>('/api/storage', { method: backup ? 'POST' : 'GET' }),
   homeChecks: (day: string, patch?: { legacy?: Record<string, HomeChecks>; changes?: HomeChecks }) =>
     req<HomeChecks>('/api/home/checks?day=' + encodeURIComponent(day),
@@ -291,11 +296,6 @@ export const api = {
     includeAttachments?: boolean;
   }) => req<{ filename: string; pack: any; omitted: number }>('/api/share/export', {
     method: 'POST', body: JSON.stringify(payload),
-  }).then((res) => {
-    if (res.omitted && !window.confirm(res.omitted + ' file(s) missing or over the size limit. Download without them?')) {
-      throw new Error('Export cancelled');
-    }
-    return res;
   }),
   shareImport: (pack: any) =>
     req<{

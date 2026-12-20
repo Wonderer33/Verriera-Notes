@@ -46,7 +46,7 @@ import { toIsoDate, toggleTaskLine } from '../lib/tts';
 
 export const DEFAULT_HOME_CONFIG: HomeConfig = {
   title: 'Verriera Notes',
-  widgets: ['stats', 'clock', 'routine', 'calendar', 'tasks', 'highlights', 'schedule'],
+  widgets: ['stats', 'clock', 'routine', 'habits', 'calendar', 'tasks', 'highlights', 'schedule'],
   hidden: [],
   routine: [
     "Check today's focus & open tasks",
@@ -56,11 +56,12 @@ export const DEFAULT_HOME_CONFIG: HomeConfig = {
   customWidgets: [],
 };
 
-const CORE_WIDGETS: HomeWidgetId[] = ['stats', 'clock', 'routine', 'calendar', 'tasks', 'highlights', 'schedule'];
+const CORE_WIDGETS: HomeWidgetId[] = ['stats', 'clock', 'routine', 'habits', 'calendar', 'tasks', 'highlights', 'schedule'];
 
 const WIDGET_LABELS: Record<HomeWidgetId, MessageKey> = {
   stats: 'widgetStats',
   clock: 'widgetClock',
+  habits: 'widgetHabits',
   routine: 'widgetRoutine',
   calendar: 'widgetCalendar',
   tasks: 'widgetTasks',
@@ -99,7 +100,11 @@ function computeStreak(heatmap: Record<string, { count: number }>): number {
   return streak;
 }
 
+import { Habits } from './Habits';
+
 interface HomeViewProps {
+  scopeId: string;
+  onHabitQueue: () => void;
   settings: Settings;
   channels: Channel[];
   memos: Memo[];
@@ -228,6 +233,7 @@ function legacyChecks() {
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
+  scopeId, onHabitQueue,
   settings,
   channels,
   memos,
@@ -267,6 +273,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const rawWidgets = Array.isArray(raw.widgets)
       ? raw.widgets.filter((id) => coreSet.has(id) || customIds.has(id))
       : [];
+    if (!rawWidgets.includes('habits') && !hidden.includes('habits')) {
+      rawWidgets.splice(Math.min(3, rawWidgets.length), 0, 'habits');
+    }
     // Keep user ordering; append any core widgets not listed unless hidden
     const ordered = Array.from(new Set([
       ...rawWidgets,
@@ -668,6 +677,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
       );
     }
 
+    if (id === 'habits') {
+      return wrapCard(id, t(lang, 'widgetHabits'), 'hm-habits',
+        <Habits key={scopeId} scopeId={scopeId} today={todayIso} lang={lang}
+          data={stats.habits} channels={channels} onMemo={onCreateMemo}
+          onStats={onStatsChange} onQueue={onHabitQueue} toast={onToast} />);
+    }
     if (id === 'routine') {
       // Count only ticks of items still in the list.
       const doneCount = cfg.routine.filter((_, i) => routineDone[i]).length;

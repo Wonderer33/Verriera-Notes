@@ -29,6 +29,9 @@ export const monos = {
 };
 export const papers = { A4: [210, 297], A5: [148, 210], Letter: [216, 279], Legal: [216, 356] } as const;
 export type Appearance = {
+  sidebarName: string;
+  showSidebarName: boolean;
+  showSidebarLogo: boolean;
   theme: keyof typeof themes;
   font: keyof typeof fonts;
   mono: keyof typeof monos;
@@ -40,6 +43,7 @@ export type Appearance = {
   margin: number;
 };
 export const defaults: Appearance = {
+  sidebarName: '', showSidebarName: true, showSidebarLogo: true,
   theme: 'Dark', font: 'System', mono: 'JetBrains Mono', zoom: 100, density: 'auto',
   page: false, paper: 'A4', landscape: false, margin: 20,
 };
@@ -55,7 +59,9 @@ export function readAppearance(): Appearance {
         density: { auto: 1, compact: 1, comfortable: 1 } };
       if (k === 'zoom' || k === 'margin') {
         if (Number.isInteger(v)) result[k] = k === 'zoom' ? Math.min(175, Math.max(80, v)) : Math.min(35, Math.max(5, v));
-      } else if (k === 'landscape' || k === 'page') {
+      } else if (k === 'sidebarName') {
+        if (typeof v === 'string') result[k] = v.slice(0, 64);
+      } else if (k === 'landscape' || k === 'page' || k === 'showSidebarName' || k === 'showSidebarLogo') {
         if (typeof v === 'boolean') result[k] = v;
       } else if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(choices[k], v)) {
         Object.assign(result, { [k]: v });

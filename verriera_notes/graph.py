@@ -1,10 +1,12 @@
 """Knowledge graph, heatmap/stats aggregation and search across the vault."""
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Dict, List, Optional
 
 from .config import DAILY_DIR
+from .habits import summarize
 from .helpers import parse_frontmatter, slugify, today_str
 from .docs import list_docs
 from .vault import list_canvases, list_memos, list_notes, load_channels_doc
@@ -192,6 +194,8 @@ def build_heatmap_and_stats() -> Dict[str, Any]:
             else:
                 open_tasks += 1
 
+    daily_saved = 0
+    today = today_str()
     if DAILY_DIR.is_dir():
         for p in sorted(DAILY_DIR.glob("*.md")):
             d = p.stem
@@ -202,6 +206,10 @@ def build_heatmap_and_stats() -> Dict[str, Any]:
             except OSError:
                 continue
             dfocus = str(meta.get("focus") or "").strip()
+            if d == today and str(meta.get("updated", ""))[:10] == today:
+                if ("<!-- verriera:note" in dbody or
+                        ("<!-- verriera:" not in dbody and (dfocus or dbody.strip()))):
+                    daily_saved = 1
             if dfocus or dbody.strip():
                 slot = by_day.setdefault(d, {"count": 0, "voice": 0, "sketch": 0, "tasks": 0})
                 slot["hasDaily"] = True
@@ -209,8 +217,20 @@ def build_heatmap_and_stats() -> Dict[str, Any]:
                     slot["dailyFocus"] = dfocus[:80]
 
     tags = [{"tag": k, "count": v} for k, v in sorted(tag_counts.items(), key=lambda x: (-x[1], x[0].lower()))]
-    today = today_str()
+    metrics = {
+        "memos": by_day.get(today, {}).get("count", 0),
+        "notes": sum(n["updated"][:10] == today for n in notes),
+        "canvases": sum(c["updated"][:10] == today for c in canvases),
+        "daily": daily_saved,
+    }
+    try:
+        habits = summarize(by_day, metrics)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        # A damaged optional tracker must not prevent opening or saving notes.
+        logging.exception("Cannot load habit data")
+        habits = None
     return {
+        "habits": habits,
         "heatmap": by_day,
         "tags": tags,
         "channelCounts": channel_counts,

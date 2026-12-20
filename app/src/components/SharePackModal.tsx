@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CanvasSummary, Channel, ChannelsDoc, Memo, Note, StatsData, UILanguage } from '../types';
+import { appConfirm } from './AppDialog';
 import { api } from '../api';
 import { t } from '../lib/i18n';
 
@@ -18,6 +19,16 @@ export function triggerDownload(filename: string, obj: any) {
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+
+export async function downloadSharePack(res: Awaited<ReturnType<typeof api.shareExport>>, lang: UILanguage) {
+  if (res.omitted && !await appConfirm({
+    title: t(lang, 'shareExportTab'),
+    message: t(lang, 'shareOmitted').replace('{count}', String(res.omitted)),
+    confirmText: t(lang, 'download'), cancelText: t(lang, 'cancel'),
+  })) return false;
+  triggerDownload(res.filename, res.pack);
+  return true;
 }
 
 interface SharePackModalProps {
@@ -112,7 +123,7 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
         dailyWithMemos: [],
         includeAttachments: includeAssets,
       });
-      triggerDownload(res.filename, res.pack);
+      if (!await downloadSharePack(res, lang)) return;
       onToast(`Downloaded ${res.filename}`);
       onClose();
     } catch (err: any) {

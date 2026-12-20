@@ -233,7 +233,32 @@ export interface GraphData {
   edges: GraphEdge[];
 }
 
+export interface Habit {
+  id: string;
+  name: string;
+  target: number;
+  days: number[];
+  weekly: number;
+  source: '' | 'docs' | 'notes' | 'memos' | 'daily' | 'canvases';
+  archived: boolean;
+  start: string;
+  duration?: number;
+  until?: string;
+}
+export interface HabitLog {
+  value: number;
+  note: string;
+  completed: boolean;
+  updatedAt?: string;
+}
+export interface HabitData {
+  items: Habit[];
+  dismissed: boolean;
+  logs: Record<string, Record<string, HabitLog>>;
+}
+
 export interface DayHeat {
+  habits?: string[];
   count: number;
   voice: number;
   sketch: number;
@@ -243,6 +268,7 @@ export interface DayHeat {
 }
 
 export interface StatsData {
+  habits?: HabitData;
   heatmap: Record<string, DayHeat>;
   tags: { tag: string; count: number }[];
   channelCounts: Record<string, number>;
@@ -323,6 +349,7 @@ export type HomeWidgetId =
   | 'quickLaunch'
   | 'schedule'
   | 'tasks'
+  | 'habits'
   | 'routine'
   | 'calendar'
   | 'highlights';
@@ -354,7 +381,7 @@ export interface HomeConfig {
 export interface Settings {
   uiLanguage: UILanguage;
   richLinkPreviews?: boolean;
-  startupScreen?: 'home' | 'stream';
+  startupScreen?: ActiveView;
   lanAccess?: boolean;
   homeConfig?: HomeConfig;
   voiceEngine: VoiceEngine;
@@ -372,7 +399,13 @@ export interface Settings {
   screenPenShortcut: string;
 }
 
-export type ActiveView = 'home' | 'docs' | 'stream' | 'brain' | 'canvas' | 'calendar';
+export const activeViews = ['home', 'docs', 'stream', 'brain', 'canvas', 'calendar'] as const;
+export type ActiveView = typeof activeViews[number];
+
+export function startupView(settings: Settings): ActiveView {
+  const view = settings.startupScreen;
+  return view && activeViews.includes(view) ? view : 'home';
+}
 
 /** A long-form document; `body` is present only when one doc is loaded for editing. */
 export interface DocSummary {

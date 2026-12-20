@@ -3,6 +3,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('../app/node_modules/typescript');
 
+// Keep UI decisions in Verriera dialogs. The PWA install API uses its own prompt method.
+const sourceDir = path.join(__dirname, '../app/src');
+for (const file of fs.readdirSync(sourceDir, { recursive: true })) {
+  if (!/\.tsx?$/.test(file)) continue;
+  const source = fs.readFileSync(path.join(sourceDir, file), 'utf8');
+  assert.doesNotMatch(source, /(?:\b(?:window|globalThis)\.|(?<![\w.]))(?:alert|prompt|confirm)\s*\(/,
+    file + ' should use AppDialog or a toast');
+}
+
 // Run the actual TypeScript modules with in-memory browser storage and a stub API.
 function load(file, dependencies = {}) {
   const src = fs.readFileSync(path.join(__dirname, '../app/src', file), 'utf8');
@@ -143,6 +152,11 @@ async function test() {
   assert.throws(() => sync.enqueueOfflineMemo({ body: 'three' }), /storage unavailable/);
   console.log('Voice selection, offline queue and quota checks passed.');
 
+  const { activeViews, startupView } = load('types.ts');
+  assert.deepEqual(activeViews, ['home', 'docs', 'stream', 'brain', 'canvas', 'calendar']);
+  for (const startupScreen of activeViews) assert.equal(startupView({ startupScreen }), startupScreen);
+  assert.equal(startupView({}), 'home');
+  assert.equal(startupView({ startupScreen: 'unknown' }), 'home');
   const appearance = load('lib/appearance.ts', { react: {} });
   assert.equal(Object.keys(appearance.themes).length, 10);
   assert.deepEqual(appearance.readAppearance(), appearance.defaults);
@@ -152,6 +166,14 @@ async function test() {
   assert.deepEqual(appearance.readAppearance(), {
     ...appearance.defaults, theme: 'Nord', paper: 'Letter', landscape: true, zoom: 175, margin: 5,
   });
+  storage.set('verriera.appearance.v1', JSON.stringify({
+    sidebarName: 'My library', showSidebarLogo: false, showSidebarName: false,
+  }));
+  assert.deepEqual(appearance.readAppearance(), {
+    ...appearance.defaults, sidebarName: 'My library', showSidebarLogo: false, showSidebarName: false,
+  });
+  storage.set('verriera.appearance.v1', JSON.stringify({ sidebarName: 42, showSidebarLogo: 'false' }));
+  assert.deepEqual(appearance.readAppearance(), appearance.defaults);
   storage.set('verriera.appearance.v1', 'broken');
   assert.deepEqual(appearance.readAppearance(), appearance.defaults);
   console.log('Appearance preferences and recovery passed.');
@@ -369,6 +391,16 @@ async function test() {
   assert.equal(okRes.pushed, 2);
   assert.equal(okRes.remaining, 0);
   assert.equal(await offlineStore.getOfflineAudioBlob(recovered[0].localId), null);
+
+  // The same deletion batch can include local audio and a memo which synced during Undo.
+  const localClip = { ...recovered[0], localId: 'offline-123-clip' };
+  await offlineStore.commitOfflineEntry(localClip, new Blob(['voice']));
+  await syncEngine.queueStreamDeletes(scopeA, [localClip.localId, 'offline-124-synced']);
+  assert.equal(await offlineStore.getOfflineAudioBlob(localClip.localId), null);
+  assert.equal((await offlineStore.listOfflineEntries(scopeA.scopeId)).length, 0);
+  const deletes = await offlineStore.listPendingEdits(scopeA.scopeId);
+  assert.deepEqual(deletes.map(e => [e.memoId, e.op]), [['offline_124_synced', 'delete']]);
+  await offlineStore.removePendingEdit(deletes[0].editId);
 
   // Tombstone deletion + 404 idempotency + 409 edit conflict preservation.
   await offlineStore.putPendingEdit({ editId: 'memo:m_gone', ...scopeA, memoId: 'm_gone', op: 'delete', retryCount: 0, nextRetryAt: 0, createdAt: '', updatedAt: '' });

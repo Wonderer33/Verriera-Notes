@@ -3,7 +3,7 @@ import { AppearancePanel } from './AppearancePanel';
 import type { useAppearance } from '../lib/appearance';
 import QRCode from 'qrcode';
 import { ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, Globe, Mic, RefreshCw, Smartphone, Volume2, X } from 'lucide-react';
-import type { PhoneInfo, Settings, UILanguage, WhisperStatus } from '../types';
+import { activeViews, startupView, type ActiveView, type PhoneInfo, type Settings, type UILanguage, type WhisperStatus } from '../types';
 import { api, type StorageInfo } from '../api';
 import { requestPersistence } from '../lib/sync';
 import { browserSpeechSupported, getBrowserCapabilities, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
@@ -67,6 +67,8 @@ function StoragePanel({ lang, host }: { lang: UILanguage; host: boolean }) {
 interface SettingsModalProps {
   appearance: ReturnType<typeof useAppearance>;
   open: boolean;
+  confirmStreamDelete: boolean;
+  onConfirmStreamDeleteChange: (confirm: boolean) => void;
   filterByDate: boolean;
   onDateModeChange: (filter: boolean) => void;
   settings: Settings;
@@ -108,6 +110,8 @@ function loadOpenSections(): Record<SectionKey, boolean> {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   appearance,
+  confirmStreamDelete,
+  onConfirmStreamDeleteChange,
   filterByDate,
   onDateModeChange,
   settings,
@@ -296,11 +300,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <select
                 className="field-select"
                 style={{ width: 205, flexShrink: 0 }}
-                value={settings.startupScreen || 'home'}
-                onChange={(e) => onSave({ startupScreen: e.target.value as 'home' | 'stream' })}
+                aria-label={t(lang, 'startupScreen')}
+                value={startupView(settings)}
+                onChange={(e) => onSave({ startupScreen: e.target.value as ActiveView })}
               >
-                <option value="home">{t(lang, 'startupHome')}</option>
-                <option value="stream">{t(lang, 'startupStream')}</option>
+                {activeViews.map(view => <option key={view} value={view}>
+                  {t(lang, view === 'home' ? 'startupHome' : view === 'stream' ? 'startupStream' : view)}
+                </option>)}
               </select>
             </div>
           </div>
@@ -316,33 +322,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <span id="stream-calendar-help">{t(lang, filterByDate ? 'filterHelp' : 'jumpHelp')}</span>
           </section>
 
+          <section className="stream-calendar-setting">
+            <label className="ap-check">
+              <input type="checkbox" checked={confirmStreamDelete} aria-describedby="stream-delete-help"
+                onChange={e => onConfirmStreamDeleteChange(e.target.checked)} />
+              {t(lang, 'confirmStreamDelete')}
+            </label>
+            <span id="stream-delete-help">{t(lang, 'deviceOnly')} · {t(lang, 'streamDeleteHelp')}</span>
+          </section>
+
           <AppearancePanel {...appearance} lang={lang} open={openSec.appearance}
             onToggle={() => toggleSec('appearance')} />
-
-          {/* Adaptive Hardware Tier Card */}
-          {hw && (
-            <div
-              style={{
-                padding: 12,
-                borderRadius: 10,
-                background: hw.tier === 'gpu' ? 'rgba(52,201,139,0.08)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.08)' : 'rgba(56,189,248,0.08)',
-                border: `1px solid ${hw.tier === 'gpu' ? 'rgba(52,201,139,0.28)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.28)' : 'rgba(56,189,248,0.28)'}`,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
-                  <Cpu size={14} /> {t(lang, 'hardwareProfile')}: {hw.tierLabel}
-                </span>
-                <span className="memo-badge" style={{ color: 'var(--text-primary)' }}>
-                  {t(lang, 'activeVoice')}: {badge}
-                </span>
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{hw.tierReason}</div>
-            </div>
-          )}
 
           {/* Voice Engine Selector (collapsible) */}
           <div className="settings-section">
@@ -719,6 +709,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
           </div>
+
+          {/* Adaptive Hardware Tier Card */}
+          {hw && (
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 10,
+                background: hw.tier === 'gpu' ? 'rgba(52,201,139,0.08)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.08)' : 'rgba(56,189,248,0.08)',
+                border: `1px solid ${hw.tier === 'gpu' ? 'rgba(52,201,139,0.28)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.28)' : 'rgba(56,189,248,0.28)'}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
+                  <Cpu size={14} /> {t(lang, 'hardwareProfile')}: {hw.tierLabel}
+                </span>
+                <span className="memo-badge" style={{ color: 'var(--text-primary)' }}>
+                  {t(lang, 'activeVoice')}: {badge}
+                </span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{hw.tierReason}</div>
+            </div>
+          )}
         </div>
       </div>
     </div>

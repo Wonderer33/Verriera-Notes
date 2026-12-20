@@ -205,7 +205,14 @@ body.col-resizing * {
 
 .brand-mark svg, .hm-logo { flex-shrink: 0; }
 
+.brand-mark span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .brand-mark {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -2443,6 +2450,17 @@ select.lang-chip:focus {
   gap: 8px;
 }
 
+.pen-toast.stream-undo {
+  bottom: calc(86px + env(safe-area-inset-bottom));
+  padding: 6px 8px 6px 14px;
+  max-width: calc(100vw - 24px);
+}
+.stream-undo .btn {
+  color: var(--accent);
+  background: var(--accent-soft);
+  min-height: 36px;
+}
+
 .empty-state {
   padding: 46px 20px;
   text-align: center;
@@ -3822,6 +3840,18 @@ select.lang-chip:focus {
   color: var(--accent);
   border-bottom: 1px solid var(--border-strong);
   font-size: 13px;
+}
+.main-stage > .sync-notice {
+  position: absolute;
+  z-index: 40;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px #0003;
 }
 .storage-panel {
   display: grid;

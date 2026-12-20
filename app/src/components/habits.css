@@ -1,0 +1,78 @@
+.hm-habits {
+  grid-column: 1 / -1;
+  padding-block: 10px 14px;
+  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 40%), var(--theme-rail, #11151d);
+}
+.hm-habits .hm-card-label { margin: 0; }
+.hb-bar, .hb-line, .hb-tools { display: flex; align-items: center; gap: 8px; }
+.hb-bar { justify-content: space-between; flex-wrap: wrap; }
+.hb-tools { gap: 3px; flex-wrap: wrap; }
+.hb-suggestions { color: var(--text-secondary); font-size: 13px; white-space: pre-wrap; }
+.hb-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr)); gap: 6px 26px; }
+.hb-item { min-width: 0; display: flex; flex-direction: column; }
+.hb-item > .hb-line { gap: 5px; align-items: flex-start; }
+.hb-item .hb-line > .hb-check { margin-top: 6.5px; }
+.hb-item .hb-line > button:not(.hb-check), .hb-item .hb-line > small { min-height: 42px; }
+.hb-item .hb-line > small { display: flex; align-items: center; }
+.hb-item .hb-map { margin-top: auto; }
+.hb-detail { padding: 0 4px 4px 43px; overflow-wrap: anywhere; }
+.hb-dialog .hb-limit { display: flex; align-items: center; gap: 9px; cursor: pointer; }
+.hb-dialog .hb-limit input { width: 16px; height: 16px; accent-color: var(--accent); }
+.hm-habits button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  color: var(--text-secondary); font: inherit; font-size: 13px; background: transparent;
+  cursor: pointer; min-height: 34px; padding: 5px 9px; border: 0; border-radius: 8px;
+  transition: background .16s, color .16s, transform .14s;
+}
+.hm-habits button:hover, .hm-habits button[aria-pressed=true], .hm-habits .hb-primary {
+  background: var(--accent-soft); color: var(--accent);
+}
+.hm-habits button:active { transform: scale(.96); }
+.hm-habits button:disabled { opacity: .45; cursor: default; }
+.hm-habits .hb-check { border-radius: 50%; min-height: 0; height: 29px; width: 29px; flex: none; padding: 0; border: 1px solid var(--border); }
+.hm-habits .hb-check[aria-pressed=true] { background: var(--accent); color: #20170d; border-color: transparent; }
+.hm-habits .hb-name { display: flex; align-items: flex-start; flex-direction: column; flex: 1; text-align: left; min-width: 0; padding: 7px 4px; color: var(--text-primary); font-size: 14px; overflow-wrap: anywhere; }
+.hm-habits .hb-count { font-size: 11px; padding-inline: 3px; white-space: nowrap; }
+.hm-habits .hb-remove { padding: 5px; color: var(--text-muted); }
+.hm-habits .hb-remove:hover { color: var(--rose); }
+@media (hover: hover) and (pointer: fine) {
+  .hb-item .hb-remove { opacity: 0; }
+  .hb-item:hover .hb-remove, .hb-item:focus-within .hb-remove { opacity: 1; }
+}
+.hb-name svg { color: var(--accent); }
+.hm-habits small { color: var(--text-muted); font-size: 11px; }
+.hb-dots i, .hb-map i { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb,var(--text-muted) 32%, transparent); }
+.hb-dots i:last-child { outline: 1px solid var(--accent); outline-offset: 2px; }
+.hb-map { display: grid; grid-template-columns: repeat(15, 1fr); gap: 5px; padding: 8px 4px; }
+.hb-map i { width: 100%; height: 12px; border-radius: 3px; }
+.hb-map .rest { opacity: .24; }
+.hb-map .partial { background: var(--accent-soft); }
+.hb-dots .filled, .hb-map .filled { background: var(--accent); }
+.hb-dialog {
+  color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: 16px; width: min(420px, 94vw); margin: auto; padding: 0; max-height: 90dvh;
+  box-shadow: 0 24px 80px #0006; font-size: 14px;
+}
+.hb-dialog::backdrop { background: #0008; }
+.hb-dialog > div { padding: 20px; }
+.hb-dialog > div, .hb-dialog form, .hb-dialog label { display: grid; gap: 14px; min-width: 0; }
+.hb-dialog strong { overflow-wrap: anywhere; max-width: 82%; }
+.hb-dialog label { color: var(--text-secondary); font-size: 12px; gap: 6px; flex: 1; }
+.hb-dialog input, .hb-dialog select {
+  color: var(--text-primary); background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: 8px; font-size: 14px; min-width: 0; width: 100%; padding: 10px;
+}
+.hb-dialog .hb-tools button { flex: 1; padding-inline: 5px; }
+.hb-dialog .hb-line > select { max-width: 45%; }
+.habit-calendar { color: var(--text-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.habit-calendar span { color: var(--accent); }
+@media (max-width: 680px) {
+  .hm-habits { padding: 12px; }
+  .hm-habits button { min-height: 42px; }
+  .hm-habits .hb-check { width: 40px; height: 40px; }
+  .hb-item .hb-line > .hb-check { margin-top: 1px; }
+  .hb-detail { padding-left: 49px; }
+  .hm-habits .hb-remove { min-width: 32px; }
+  .hm-habits .hb-dots { gap: 4px; padding-inline: 5px; }
+  .hb-dialog input, .hb-dialog select { font-size: 16px; }
+}

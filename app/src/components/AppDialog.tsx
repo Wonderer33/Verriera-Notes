@@ -110,6 +110,7 @@ export const AppDialogHost: React.FC = () => {
       onClick={closeCancel}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
+          e.preventDefault();
           e.stopPropagation();
           closeCancel();
         }
@@ -157,17 +158,17 @@ export const AppDialogHost: React.FC = () => {
             </form>
           ) : (
             <>
-              <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
                 {dialog.opts.message}
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-ghost" onClick={closeCancel}>
+                <button type="button" className="btn btn-ghost" autoFocus={dialog.opts.danger} onClick={closeCancel}>
                   {dialog.opts.cancelText || 'Cancel'}
                 </button>
                 <button
                   type="button"
                   className={`btn ${dialog.opts.danger ? 'btn-danger' : 'btn-primary'}`}
-                  autoFocus
+                  autoFocus={!dialog.opts.danger}
                   onClick={submitConfirm}
                 >
                   {dialog.opts.confirmText || 'Confirm'}

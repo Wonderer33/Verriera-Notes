@@ -24,7 +24,7 @@ import { MarkdownView } from './MarkdownView';
 import { useTTS } from '../lib/tts';
 import { useColumnResize } from '../lib/useColumnResize';
 import { t } from '../lib/i18n';
-import { triggerDownload } from './SharePackModal';
+import { downloadSharePack } from './SharePackModal';
 
 interface BrainViewProps {
   notes: Note[];
@@ -633,7 +633,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
                 onClick={async () => {
                   try {
                     const res = await api.shareExport({ title: activeNote.title, notes: [activeNote.id] });
-                    triggerDownload(res.filename, res.pack);
+                    if (!await downloadSharePack(res, lang)) return;
                     onToast(`Downloaded ${res.filename}`);
                   } catch (err: any) {
                     onToast(err.message);

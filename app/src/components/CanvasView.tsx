@@ -33,7 +33,7 @@ import { appConfirm, appPrompt } from './AppDialog';
 import { limitLocalRecording, resolveVoiceEngine, startBrowserDictation, type BrowserDictationController } from '../lib/voice';
 import { t } from '../lib/i18n';
 import { englishOnlyConflict, englishOnlyConflictMessage, liveDictationLanguage } from '../lib/languages';
-import { triggerDownload } from './SharePackModal';
+import { downloadSharePack } from './SharePackModal';
 
 type CanvasTool =
   | 'select'
@@ -1235,7 +1235,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           <button type="button" className="pill-tab" title={t(lang, 'shareBtn')} onClick={async () => {
             try {
               const res = await api.shareExport({ title: doc.title, canvases: [doc.id] });
-              triggerDownload(res.filename, res.pack);
+              if (!await downloadSharePack(res, lang)) return;
               onToast(`Downloaded ${res.filename}`);
             } catch (err: any) {
               onToast(err.message);

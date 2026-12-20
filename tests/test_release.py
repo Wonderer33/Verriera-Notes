@@ -146,6 +146,58 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result.status_code, status, result.body)
         return json.loads(result.body)
 
+    def test_habit_merge_calendar_and_removal(self):
+        day = self.app["today_str"]()
+        original = self.app["load_settings"]()["homeConfig"]
+        self.assertEqual(self.api("habits", {}, method="GET")["habits"]["items"], [])
+        items = self.api("habits", {"items": [{"name": "Tea", "target": 2},
+                                                {"name": "Walk", "weekly": 3}]})["habits"]["items"]
+        tea, walk = [{"habit_id": h["id"]} for h in items]
+        tick = {"date": day, "value": 2, "updatedAt": "2025-01-02T00:00:00Z"}
+        self.api("habits", {**tick, "note": "Quiet"}, params=tea)
+        self.api("habits", tick, params=walk)
+        for stamp in ("2025-01-01T00:00:00Z", tick["updatedAt"]):
+            result = self.api("habits", {**tick, "value": 0, "updatedAt": stamp}, params=tea)
+            self.assertEqual(result["stats"]["heatmap"][day]["habits"], ["Tea", "Walk"])
+            self.assertEqual(result["habits"]["logs"][day][tea["habit_id"]]["note"], "Quiet")
+        self.api("habits", {"days": []}, method="PATCH", params=tea, status=400)
+        self.api("habits", {"weekly": 8}, method="PATCH", params=walk, status=400)
+        self.api("habits", {"order": [h["id"] for h in reversed(items)]})
+        result = self.api("habits", {"target": 3}, method="PATCH", params=tea)
+        self.assertEqual(result["stats"]["heatmap"][day]["habits"], ["Walk"])
+        self.assertEqual(result["habits"]["items"][0]["name"], "Walk")
+        result = self.api("habits", {"archived": True}, method="PATCH", params=walk)
+        self.assertEqual(result["stats"]["heatmap"][day]["habits"], ["Walk"])
+        result = self.api("habits", {}, method="DELETE", params=walk)
+        self.assertNotIn(walk["habit_id"], result["habits"]["logs"][day])
+        self.assertEqual(original, self.app["load_settings"]()["homeConfig"])
+
+    def test_habit_duration_and_unlimited_default(self):
+        with patch("verriera_notes.habits.today_str", return_value="2026-12-31"):
+            habit = self.api("habits", {"name": "Read", "duration": 2})["habits"]["items"][0]
+            self.assertEqual(habit["until"], "2027-01-01")
+        params = {"habit_id": habit["id"]}
+        with patch("verriera_notes.habits.today_str", return_value="2027-01-02"):
+            result = self.api("habits", {"name": "Read more", "source": "memos"}, method="PATCH", params=params)
+            self.assertEqual(result["habits"]["items"][0]["until"], "2027-01-01")
+            self.assertNotIn(habit["id"], result["habits"]["logs"].get("2027-01-02", {}))
+            self.api("habits", {"duration": -1}, method="PATCH", params=params, status=400)
+            result = self.api("habits", {"duration": 0}, method="PATCH", params=params)
+            self.assertEqual(result["habits"]["items"][0]["until"], "")
+
+    def test_habits_docs_and_override(self):
+        day = self.app["today_str"]()
+        result = self.api("habits", {"name": "Write", "source": "docs"})
+        key = result["habits"]["items"][0]["id"]
+        self.api("docs", {"title": "Habit test"}, status=201)
+        path = self.app["VAULT_DIR"] / "habit-logs.json"
+        self.assertTrue(json.loads(path.read_text(encoding="utf-8"))[day][key]["completed"])
+        self.api("habits", {"date": day, "value": 0, "updatedAt": "2025-01-01T00:00:00Z"},
+                 params={"habit_id": key})
+        self.api("docs", {"title": "Another doc"}, status=201)
+        result = self.api("habits", {}, method="GET")
+        self.assertFalse(result["habits"]["logs"][day][key]["completed"])
+
     def test_docs_folders_trash_and_links(self):
         root = self.app["VAULT_DIR"]
         docs_dir = root / "docs"

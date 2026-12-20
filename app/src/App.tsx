@@ -1,3 +1,4 @@
+import { flushHabits, overlayHabits } from './lib/habits';
 import { starterRooms, starterMemo, starterNote, starterBoard, originalMemoPatch } from './lib/starter';
 import React from 'react';
 import {
@@ -43,6 +44,7 @@ import type {
   StatsData,
   WhisperStatus,
 } from './types';
+import { startupView } from './types';
 import { api, ApiError } from './api';
 import { toIsoDate } from './lib/tts';
 import { useColumnResize } from './lib/useColumnResize';
@@ -66,9 +68,12 @@ import {
   listPendingEdits,
   loadLastRoom,
   loadSnapshot,
+  patchSnapshot,
   localIsoNow,
   localTimeZone,
   migrateLegacySyncQueue,
+  memoKeyLocal,
+  listHabitChecks, type PendingHabit,
   newLocalId,
   putPendingEdit,
   rebindScopeEntries,
@@ -88,6 +93,7 @@ import {
   flushOfflineQueue,
   isScopeTrusted,
   mergeServerAndLocalMemos,
+  queueStreamDeletes,
   notifySyncTabs,
   subscribeSyncTabs,
 } from './lib/syncEngine';
@@ -102,7 +108,7 @@ import { DOCS_ALL, DocsSidebar, DocsView } from './components/DocsView';
 import { SettingsModal } from './components/SettingsModal';
 import { ChannelContextMenu } from './components/ChannelContextMenu';
 import { CategoryContextMenu } from './components/CategoryContextMenu';
-import { SharePackModal, triggerDownload } from './components/SharePackModal';
+import { SharePackModal, downloadSharePack, triggerDownload } from './components/SharePackModal';
 import { DEFAULT_HOME_CONFIG, HomeView } from './components/HomeView';
 import { PairScreen } from './components/PairScreen';
 import { AppDialogHost, appConfirm, appPrompt } from './components/AppDialog';
@@ -183,11 +189,25 @@ export function App() {
   const [rawMemos, setMemos] = React.useState<Memo[]>([]);
   const [rawNotes, setNotes] = React.useState<Note[]>([]);
   const [rawCanvases, setCanvases] = React.useState<CanvasSummary[]>([]);
+  const [habitQueue, setHabitQueue] = React.useState<PendingHabit[]>([]);
   const [stats, setStats] = React.useState<StatsData>(DEFAULT_STATS);
   const [settings, setSettings] = React.useState<Settings>(DEFAULT_SETTINGS);
   const lang = settings.uiLanguage || 'en';
   const channelsDoc = React.useMemo(() => starterRooms(lang, rawChannelsDoc), [lang, rawChannelsDoc]);
-  const memos = React.useMemo(() => rawMemos.map(m => starterMemo(lang, m)), [lang, rawMemos]);
+  const [confirmStreamDelete, setConfirmStreamDelete] = React.useState(() => {
+    try { return localStorage.getItem('verriera.confirmStreamDelete') !== 'false'; }
+    catch { return true; }
+  });
+  const [undoBatch, setUndoBatch] = React.useState<{ scopeId: string; ids: string[] } | null>(null);
+  const [deleting, setDeleting] = React.useState<string[]>([]);
+  const memos = React.useMemo(() => {
+    const hidden = new Set(deleting);
+    if (undoBatch?.scopeId === activeScope?.scopeId) {
+      for (const id of undoBatch?.ids || []) hidden.add(id);
+    }
+    for (const id of hidden) if (id.startsWith('offline-')) hidden.add(memoKeyLocal(id));
+    return rawMemos.filter(m => !hidden.has(m.id)).map(m => starterMemo(lang, m));
+  }, [lang, rawMemos, undoBatch, deleting, activeScope?.scopeId]);
   const notes = React.useMemo(() => rawNotes.map(n => starterNote(lang, n)), [lang, rawNotes]);
   const canvases = React.useMemo(() => rawCanvases.map(c => starterBoard(lang, c)), [lang, rawCanvases]);
   const [whisper, setWhisper] = React.useState<WhisperStatus>(DEFAULT_WHISPER);
@@ -267,6 +287,8 @@ export function App() {
   }, [refreshMenu]);
 
   const appearance = useAppearance();
+  const { showSidebarLogo, showSidebarName, sidebarName } = appearance.value;
+  const sidebarTitle = sidebarName.trim() || 'Verriera Notes';
   const [ctxMenu, setCtxMenu] = React.useState<{ topBar?: boolean; channelId: string | null; x: number; y: number } | null>(null);
   const [catCtxMenu, setCatCtxMenu] = React.useState<{ categoryId: string | null; x: number; y: number } | null>(null);
   const [renameCh, setRenameCh] = React.useState<{ id: string; name: string; description: string; color: string } | null>(null);
@@ -312,7 +334,9 @@ export function App() {
       const activeCount = scope
         ? entries.filter((e) => e.scopeId === scope.scopeId).length + edits.filter((e) => e.scopeId === scope.scopeId).length
         : entries.length + edits.length;
-      setPendingSyncCount(activeCount);
+      const checks = scope ? await listHabitChecks(scope.scopeId) : [];
+      setHabitQueue(checks);
+      setPendingSyncCount(activeCount + checks.length);
       setMemos(mergeServerAndLocalMemos(
         rawServerMemosRef.current,
         entries,
@@ -400,17 +424,17 @@ export function App() {
   const handleExportRecovery = React.useCallback(async () => {
     try {
       const { filename, data } = await exportPendingRecovery();
-      triggerDownload(filename, data);
+      triggerDownload(filename, { ...data, pendingHabitChecks: habitQueue });
       return;
     } catch {
       try {
         const { filename, data } = recoveryDownload();
         triggerDownload(filename, data);
       } catch {
-        window.alert(t(lang, 'queueError'));
+        showToast(t(lang, 'queueError'));
       }
     }
-  }, [lang]);
+  }, [lang, habitQueue, showToast]);
 
   const applySnapshotToUi = React.useCallback(
     async (snap: StoredSnapshot, isInitial: boolean, scope: ScopeIdentity) => {
@@ -434,8 +458,7 @@ export function App() {
           setView('stream');
         } else {
           setActiveChannelId(pickInitialRoom(snap.channelsDoc.channels, savedRoom));
-          const mobileApp = window.matchMedia('(display-mode: standalone) and (max-width: 760px)').matches;
-          setView(mobileApp || snap.settings.startupScreen === 'stream' ? 'stream' : 'home');
+          setView(startupView(snap.settings));
         }
         if (snap.notes?.length) setActiveNoteId(snap.notes[0].id);
         if (snap.canvases?.length) setActiveCanvasId(snap.canvases[0].id);
@@ -498,8 +521,7 @@ export function App() {
         setView('stream');
       } else {
         setActiveChannelId(pickInitialRoom(data.channelsDoc.channels, savedRoom));
-        const mobileApp = window.matchMedia('(display-mode: standalone) and (max-width: 760px)').matches;
-        setView(mobileApp || data.settings.startupScreen === 'stream' ? 'stream' : 'home');
+        setView(startupView(data.settings));
       }
       if (data.notes.length) setActiveNoteId(data.notes[0].id);
       if (data.canvases.length) setActiveCanvasId(data.canvases[0].id);
@@ -567,6 +589,7 @@ export function App() {
           updateScope(serverScope);
           await persistActiveScope(serverScope).catch(() => {});
           await migrateLegacySyncQueue(serverScope).catch(() => {});
+          await flushHabits(serverScope.scopeId).catch(() => {});
           await flushOfflineQueue({
             scope: serverScope,
             force: false,
@@ -647,7 +670,7 @@ export function App() {
             setNeedsPair(true);
             return;
           }
-          pushed = flushed.pushed;
+          pushed = flushed.pushed + await flushHabits(scope.scopeId);
           remaining = flushed.remaining;
         }
         const data = await api.bootstrap();
@@ -723,6 +746,24 @@ export function App() {
     return () => { active = false; window.clearInterval(timer); };
   }, [loaded, needsPair, syncing, settings.lanAccess, hasPendingTranscripts, view, handleSync]);
 
+  const homeStats = React.useMemo(() => overlayHabits(stats, habitQueue, activeScope?.scopeId),
+    [stats, habitQueue, activeScope?.scopeId]);
+  React.useEffect(() => {
+    if (!habitQueue.length || !navigator.onLine || !loaded || needsPair) return;
+    const timer = window.setTimeout(() => void handleSync({ silent: true }), 380);
+    return () => window.clearTimeout(timer);
+  }, [habitQueue.at(-1)?.key, loaded, needsPair, handleSync]);
+
+  // Short-lived writes already have the sync indicator. Only surface recovery
+  // actions when a queue persists, independently of changes in its size.
+  const [delayedWarning, setDelayedWarning] = React.useState(false);
+  const hasPending = pendingSyncCount > 0;
+  React.useEffect(() => {
+    if (!hasPending) { setDelayedWarning(false); return; }
+    const timer = window.setTimeout(() => setDelayedWarning(true), 1800);
+    return () => window.clearTimeout(timer);
+  }, [hasPending, activeScope?.scopeId]);
+
   // Periodically retry due queued entries while open (backoff respected inside flushOfflineQueue).
   React.useEffect(() => {
     if (!loaded || needsPair || pendingSyncCount <= 0 || syncing) return;
@@ -788,11 +829,19 @@ export function App() {
   };
 
   const handleUpdateSettings = async (patch: Partial<Settings>) => {
+    const scopeId = activeScopeRef.current?.scopeId;
     setSettings((s) => ({ ...s, ...patch }));
     try {
       const saved = await api.saveSettings(patch);
+      if (scopeId !== activeScopeRef.current?.scopeId) return;
       setSettings(saved);
-    } catch (err: any) { showToast(err.message); }
+      if (scopeId && patch.startupScreen) {
+        await patchSnapshot(scopeId, { settings: saved }).catch(() => showToast(t(lang, 'storageUnavailable')));
+      }
+    } catch (err: any) {
+      if (patch.startupScreen) setSettings(s => ({ ...s, startupScreen: settings.startupScreen }));
+      showToast(err.message);
+    }
   };
 
   const handleCreateMemo = async (payload: Partial<Memo> & { body: string }, draftKey?: string) => {
@@ -1027,50 +1076,55 @@ export function App() {
     }
   };
 
+  const commitDeletes = React.useCallback(async (scope: ScopeIdentity, ids: string[], confirmed: boolean) => {
+    setDeleting(prev => [...prev, ...ids]);
+    try {
+      await queueStreamDeletes(scope, ids);
+      notifySyncTabs('QUEUE_CHANGED');
+      if (scope.scopeId !== activeScopeRef.current?.scopeId) return;
+      await refreshLocalState(scope);
+      if (confirmed) showToast(t(lang, 'streamDeleted'));
+      if (navigator.onLine) void handleSync({ silent: true, force: true });
+    } catch {
+      showToast(t(lang, 'streamDeleteFailed'));
+    } finally {
+      setDeleting(prev => prev.filter(id => !ids.includes(id)));
+    }
+  }, [refreshLocalState, handleSync, lang, showToast]);
+
+  // A refresh during the grace period safely cancels the unsent deletion.
+  // Syncs, room switches and toast updates must never restart the timer.
+  const commitDeletesRef = React.useRef(commitDeletes);
+  React.useLayoutEffect(() => { commitDeletesRef.current = commitDeletes; }, [commitDeletes]);
+  React.useEffect(() => {
+    if (!undoBatch) return;
+    if (undoBatch.scopeId !== activeScope?.scopeId || needsPair) {
+      setUndoBatch(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const scope = activeScopeRef.current;
+      setUndoBatch(null);
+      if (scope?.scopeId === undoBatch.scopeId) void commitDeletesRef.current(scope, undoBatch.ids, false);
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [undoBatch, activeScope?.scopeId, needsPair]);
+
   const handleDeleteMemo = async (id: string) => {
     const scope = activeScopeRef.current;
-    if (localEntries.some((e) => e.localId === id)) {
-      await removeOfflineEntry(id);
-      await refreshLocalState(scope);
-      notifySyncTabs('QUEUE_CHANGED');
-      showToast('Memo deleted');
+    if (!scope) return showToast(t(lang, 'streamDeleteFailed'));
+    if (!confirmStreamDelete) {
+      setUndoBatch(prev => ({
+        scopeId: scope.scopeId,
+        ids: prev?.scopeId === scope.scopeId ? [...new Set([...prev.ids, id])] : [id],
+      }));
       return;
     }
-    if (!scope) {
-      const res = await api.deleteMemo(id);
-      rawServerMemosRef.current = rawServerMemosRef.current.filter((m) => m.id !== id);
-      setStats(res.stats);
-      await refreshLocalState(scope);
-      showToast('Memo deleted');
-      return;
-    }
-    await putPendingEdit({
-      editId: `memo:${id}`,
-      scopeId: scope.scopeId,
-      vaultId: scope.vaultId,
-      pairingId: scope.pairingId,
-      memoId: id,
-      op: 'delete',
-      retryCount: 0,
-      nextRetryAt: 0,
-      createdAt: localIsoNow(),
-      updatedAt: localIsoNow(),
+    const ok = await appConfirm({
+      title: t(lang, 'delete'), message: t(lang, 'confirmDeleteMemo'),
+      confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel'), danger: true,
     });
-    await refreshLocalState(scope);
-    notifySyncTabs('QUEUE_CHANGED');
-    showToast('Memo deleted');
-    if (typeof navigator !== 'undefined' && navigator.onLine && !needsPair) {
-      void flushOfflineQueue({
-        scope,
-        force: true,
-        onEntryChange: () => { void refreshLocalState(scope); },
-      }).then(async (flushed) => {
-        if (flushed.needsPair) { setNeedsPair(true); return; }
-        rawServerMemosRef.current = rawServerMemosRef.current.filter((m) => m.id !== id);
-        if (flushed.latestStats) setStats(flushed.latestStats);
-        await refreshLocalState(scope);
-      }).catch(() => {});
-    }
+    if (ok && scope.scopeId === activeScopeRef.current?.scopeId) await commitDeletes(scope, [id], true);
   };
 
   const handleRetryEntry = async (localId: string) => {
@@ -1532,7 +1586,7 @@ export function App() {
         channels: [ch.id],
         includeAttachments: true,
       });
-      triggerDownload(res.filename, res.pack);
+      if (!await downloadSharePack(res, lang)) return;
       showToast(`Downloaded ${res.filename}`);
     } catch (err: any) {
       showToast(err.message || 'Export failed');
@@ -1652,8 +1706,9 @@ export function App() {
     );
   }
 
-  const recovery = (pendingSyncCount !== 0 || quarantinedCount > 0 || Boolean(storageAlert)) && (
-    <div role="status" className="queue-warning">
+  const urgent = pendingSyncCount < 0 || quarantinedCount > 0 || Boolean(storageAlert);
+  const recovery = (urgent || (hasPending && (delayedWarning || needsPair))) && (
+    <div role="status" className={urgent || needsPair ? 'queue-warning' : 'queue-warning sync-notice'}>
       <span>
         {storageAlert
           ? storageAlert
@@ -1675,6 +1730,10 @@ export function App() {
       <button className="btn" style={{ height: 26, fontSize: 11.5 }} type="button" onClick={() => void handleExportRecovery()}>
         {t(lang, 'queueExport')}
       </button>
+      {!urgent && !needsPair && (
+        <button type="button" className="icon-btn" aria-label={t(lang, 'habitSkip')}
+          onClick={() => setDelayedWarning(false)}><X size={14}/></button>
+      )}
     </div>
   );
 
@@ -1767,8 +1826,8 @@ export function App() {
         <div className="brand-row">
           {!railCollapsed && (
             <div className="brand-mark">
-              <VerrieraLogo size={25} />
-              <span>Verriera Notes</span>
+              {showSidebarLogo && <VerrieraLogo size={25} />}
+              {showSidebarName && <span title={sidebarTitle}>{sidebarTitle}</span>}
             </div>
           )}
           <button
@@ -2160,6 +2219,8 @@ export function App() {
 
         {view === 'home' && (
           <HomeView
+            scopeId={activeScope?.scopeId || ''}
+            onHabitQueue={() => void refreshLocalState()}
             syncVersion={syncVersion}
             onStatsChange={setStats}
             settings={settings}
@@ -2167,7 +2228,7 @@ export function App() {
             memos={memos}
             notes={notes}
             canvases={canvases}
-            stats={stats}
+            stats={homeStats}
             onUpdateSettings={handleUpdateSettings}
             onOpenPalette={() => setPaletteOpen(true)}
             onOpenStream={(chId) => handleOpenChannel(chId || activeChannelId || 'all')}
@@ -2303,7 +2364,7 @@ export function App() {
           <CalendarView
             initialKind={calendarKind}
             lang={lang}
-            heatmap={stats.heatmap}
+            heatmap={homeStats.heatmap}
             memos={memos}
             channels={channelsDoc.channels}
             selectedDate={calendarDate}
@@ -2716,6 +2777,13 @@ export function App() {
       <SettingsModal
         appearance={appearance}
         open={settingsOpen}
+        confirmStreamDelete={confirmStreamDelete}
+        onConfirmStreamDeleteChange={confirm => {
+          try {
+            localStorage.setItem('verriera.confirmStreamDelete', String(confirm));
+            setConfirmStreamDelete(confirm);
+          } catch { showToast(t(lang, 'storageUnavailable')); }
+        }}
         filterByDate={filterByDate}
         onDateModeChange={filter => {
           setStreamDay(null);
@@ -2737,6 +2805,15 @@ export function App() {
         onToast={showToast}
       />
 
+      {undoBatch && (
+        <div className="pen-toast stream-undo" role="status">
+          <span>{undoBatch.ids.length === 1 ? t(lang, 'streamDeleted') :
+            t(lang, 'streamDeletedMany') + ' · ' + undoBatch.ids.length}</span>
+          <button type="button" className="btn" onClick={() => setUndoBatch(null)}>
+            {t(lang, undoBatch.ids.length === 1 ? 'cv_undo' : 'streamUndoAll')}
+          </button>
+        </div>
+      )}
       {toast && <div className="pen-toast">{toast}</div>}
       <AppDialogHost />
     </div>

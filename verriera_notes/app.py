@@ -5,6 +5,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 from starlette.routing import Route
+from .api.habits import api_habits
 
 from .api.docs import (
     api_doc_detail,
@@ -81,6 +82,9 @@ async def spa_fallback(request: Request):
 
 
 routes = [
+    Route("/api/habits", api_habits, methods=["GET", "POST"]),
+    Route("/api/habits/{habit_id}", api_habits, methods=["PATCH", "DELETE"]),
+    Route("/api/habits/{habit_id}/check", api_habits, methods=["POST"]),
     Route("/api/storage", api_storage, methods=["GET", "POST"]),
     Route("/api/home/checks", api_checks, methods=["GET", "PATCH"]),
     Route("/api/bootstrap", api_bootstrap, methods=["GET"]),

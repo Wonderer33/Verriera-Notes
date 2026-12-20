@@ -43,7 +43,6 @@ import {
 } from 'lucide-react';
 import type { Attachment, CanvasSummary, Channel, Memo, Note, Settings, WhisperStatus } from '../types';
 import { api } from '../api';
-import { appConfirm } from './AppDialog';
 import { MarkdownView } from './MarkdownView';
 import { formatDateHeading, formatTimeShort, toggleTaskLine, useTTS } from '../lib/tts';
 import { LOCAL_RECORDING_SECONDS, getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
@@ -56,7 +55,7 @@ import {
   quickLanguages,
 } from '../lib/languages';
 import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from './RichLinkCard';
-import { triggerDownload } from './SharePackModal';
+import { downloadSharePack } from './SharePackModal';
 
 export interface VoiceMemoDraftMeta {
   channel: string;
@@ -1077,7 +1076,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                   memos: [memo.id],
                                   includeAttachments: true,
                                 });
-                                triggerDownload(res.filename, res.pack);
+                                if (!await downloadSharePack(res, lang)) return;
                                 onToast(`Downloaded ${res.filename}`);
                               } catch (err: any) {
                                 onToast(err.message);
@@ -1101,16 +1100,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                             type="button"
                             className="memo-act-btn"
                             title={t(lang, 'delete')}
-                            onClick={async () => {
-                              const ok = await appConfirm({
-                                title: t(lang, 'delete'),
-                                message: t(lang, 'confirmDeleteMemo'),
-                                confirmText: t(lang, 'delete'),
-                                cancelText: t(lang, 'cancel'),
-                                danger: true,
-                              });
-                              if (ok) onDeleteMemo(memo.id);
-                            }}
+                            onClick={() => void onDeleteMemo(memo.id)}
                           >
                             <Trash2 size={13.5} />
                           </button>
@@ -1572,9 +1562,10 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 ? `${t(lang, 'listening')} (${recSeconds}s)`
                 : `${t(lang, 'composerPh')} #${channelMap[targetChannel]?.name || targetChannel}… (${t(lang, 'composerHint')})`
             }
-            disabled={submitting}
+            readOnly={submitting}
+            aria-busy={submitting}
             value={draft}
-            onPaste={handlePaste}
+            onPaste={submitting ? undefined : handlePaste}
             onChange={(e) => {
               setDraft(e.target.value);
               e.target.style.height = '44px';
@@ -1582,6 +1573,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
               checkAutocomplete(e.target.value, e.target.selectionStart);
             }}
             onKeyDown={(e) => {
+              // Remain focusable during the save without capturing focus back from another control.
+              if (submitting || e.nativeEvent.isComposing) return;
               if (acQuery && acItems.length > 0) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();

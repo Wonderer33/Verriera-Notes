@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import type { Memo } from '../types';
 import {
   MAX_AUDIO_BYTES,
+  commitStreamDeletes,
   getOfflineAudioBlob,
   listOfflineEntries,
   listPendingEdits,
@@ -80,6 +81,14 @@ async function runWithTabLock<T>(fn: () => Promise<T>): Promise<{ ran: boolean; 
     });
   }
   return { ran: true, value: await fn() };
+}
+
+export async function queueStreamDeletes(scope: ScopeIdentity, ids: string[]) {
+  // Serialize against any in-flight upload, including uploads in another tab.
+  const commit = () => commitStreamDeletes(scope, ids);
+  if (navigator.locks?.request) return navigator.locks.request('verriera-sync-lock', commit);
+  await inFlightFlush?.catch(() => {});
+  return commit();
 }
 
 export function flushOfflineQueue(opts: {
@@ -205,7 +214,7 @@ async function flushInsideLock(
     if (entry.syncState === 'conflict' || entry.syncState === 'quarantined') continue;
     if (!force && entry.nextRetryAt > now) continue;
 
-    await updateOfflineEntry(entry.localId, { syncState: 'syncing' });
+    if (!await updateOfflineEntry(entry.localId, { syncState: 'syncing' })) continue;
     onEntryChange?.();
 
     const outcome = await pushSingleEntry(entry);

@@ -27,7 +27,7 @@ def default_settings() -> Dict[str, Any]:
     return {
         "uiLanguage": "en",  # "en" | "bg" | "es" | "ru" | "de"
         "richLinkPreviews": False,
-        "startupScreen": "home",  # "home" | "stream"
+        "startupScreen": "home",
         "lanAccess": False,  # opt-in OFF by default; restart Verriera Notes after toggling
         "homeConfig": {
             "title": "Verriera Notes",

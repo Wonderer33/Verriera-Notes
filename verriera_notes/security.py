@@ -163,7 +163,7 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
                     return JSONResponse({"error": "Available only on the host PC"}, status_code=403)
         response = await call_next(request)
         if request.method in {"POST", "PUT", "PATCH", "DELETE"} and response.status_code < 300 and (
-            path.startswith(("/api/memos", "/api/voice/memos", "/api/channels", "/api/categories", "/api/notes", "/api/daily", "/api/canvases",
+            path.startswith(("/api/habits", "/api/memos", "/api/voice/memos", "/api/channels", "/api/categories", "/api/notes", "/api/daily", "/api/canvases",
                              "/api/docs", "/api/doc-trash", "/api/doc-folders"))
             or path in {"/api/share/import", "/api/vault/import"}
         ):

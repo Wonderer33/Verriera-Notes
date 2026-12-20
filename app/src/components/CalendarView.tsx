@@ -9,7 +9,7 @@ import { formatDateHeading, formatTimeShort, toIsoDate, toggleTaskLine } from '.
 import { MarkdownView } from './MarkdownView';
 import { useColumnResize } from '../lib/useColumnResize';
 import { localeOf, t, weekdaysShort } from '../lib/i18n';
-import { triggerDownload } from './SharePackModal';
+import { downloadSharePack } from './SharePackModal';
 
 interface CalendarViewProps {
   lang: UILanguage;
@@ -397,6 +397,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </h3>
         </div>
 
+        {!!heatmap[selectedDate]?.habits?.length && (
+          <div className="habit-calendar">
+            <span>{t(lang, 'widgetHabits')}</span>
+            {heatmap[selectedDate].habits!.map((name, i) => <div key={i}>✓ {name}</div>)}
+          </div>
+        )}
         <form className="cal-editor" onSubmit={e => { e.preventDefault(); submit(); }}
           onKeyDown={e => {
             if ((e.ctrlKey || e.metaKey) && e.key === 's') {
@@ -511,7 +517,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   dailyWithMemos: includeEntries ? [selectedDate] : [],
                   includeAttachments: includeEntries,
                 });
-                triggerDownload(res.filename, res.pack);
+                if (!await downloadSharePack(res, lang)) return;
                 onToast(`Downloaded ${res.filename}`);
               } catch (err: any) {
                 onToast(err.message);
