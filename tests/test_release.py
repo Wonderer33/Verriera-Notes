@@ -1537,3 +1537,23 @@ class ReleaseTests(unittest.TestCase):
         last_cat = self.app["load_channels_doc"]()["categories"][0]["id"]
         blocked = call_mw(f"/api/categories/{last_cat}", "DELETE")
         self.assertEqual(blocked.status_code, 400)
+
+    def test_reorder_rooms_keeps_unlisted_rooms(self):
+        doc = self.app["load_channels_doc"]()
+        cats = [c["id"] for c in doc["categories"]]
+        rooms = [c["id"] for c in doc["channels"]]
+        self.assertGreaterEqual(len(cats), 2)
+        self.assertGreaterEqual(len(rooms), 3)
+        # A room made on another device after this order was read must survive.
+        late = self.api("channels", {"name": "late-room", "category": cats[0]}, method="POST", status=201)["channel"]["id"]
+        new_rooms = [rooms[-1], *rooms[:-1]]
+        res = self.api("channels", {"order": {"categories": cats[::-1], "channels": new_rooms},
+                                    "moves": {rooms[0]: cats[-1], rooms[1]: "no-such-category"}}, method="POST")
+        after = res["channelsDoc"]
+        self.assertEqual([c["id"] for c in after["categories"]], cats[::-1])
+        self.assertEqual([c["id"] for c in after["channels"]], [*new_rooms, late])
+        by_id = {c["id"]: c for c in after["channels"]}
+        self.assertEqual(by_id[rooms[0]]["category"], cats[-1])
+        self.assertEqual(by_id[rooms[1]]["category"], doc["channels"][1]["category"])
+        self.assertEqual(self.app["load_channels_doc"](), after)
+        self.api("channels", {"order": {"channels": "x"}}, method="POST", status=400)

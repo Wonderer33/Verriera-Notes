@@ -27,6 +27,28 @@ async function test() {
   const catalog = load('lib/starterText.ts');
   const starter = load('lib/starter.ts', { './starterText': catalog });
   const { en } = catalog;
+
+  // Sidebar ordering: steps stay inside a category and skip archived rooms; drops can change category.
+  const order = load('lib/roomOrder.ts');
+  const doc = { categories: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], channels: [
+    { id: 'r1', category: 'a' }, { id: 'old', category: 'a', archived: true }, { id: 'r2', category: 'a' },
+    { id: 'r3', category: 'b' }, { id: 'r4', category: 'a' }] };
+  const ids = (d, key = 'channels') => d[key].map(x => x.id).join(' ');
+  assert.equal(ids(order.stepRoom(doc, 'r4', 'top')), 'r4 r1 old r2 r3');
+  assert.equal(ids(order.stepRoom(doc, 'r1', 'down')), 'old r2 r3 r1 r4');
+  assert.equal(ids(order.stepRoom(doc, 'r1', 'bottom')), 'old r2 r3 r4 r1');
+  assert.equal(order.stepRoom(doc, 'r1', 'up'), null);
+  assert.equal(order.stepRoom(doc, 'r3', 'down'), null);
+  assert.deepEqual(order.roomSteps(doc, 'r2'), { up: true, down: true });
+  assert.deepEqual(order.roomSteps(doc, 'old'), { up: false, down: false });
+  const dropped = order.dropRoom(doc, 'r1', 'r3', 'after');
+  assert.equal(ids(dropped), 'old r2 r3 r1 r4');
+  assert.equal(dropped.channels.find(c => c.id === 'r1').category, 'b');
+  assert.equal(order.placeRoom(doc, 'r3', 'c', null).channels.find(c => c.id === 'r3').category, 'c');
+  assert.equal(ids(order.stepCategory(doc, 'c', 'top'), 'categories'), 'c a b');
+  assert.equal(ids(order.stepCategory(doc, 'a', 'down'), 'categories'), 'b a c');
+  assert.equal(ids(order.dropCategory(doc, 'a', 'c', 'after'), 'categories'), 'b c a');
+  assert.equal(order.dropCategory(doc, 'a', 'b', 'before'), null);
   const checklist = { id: 'm_tour_checklist', body: en.m_tour_checklist, tasks: [{ line: 2, done: false }] };
   const rooms = { categories: [{ id: 'ideas-work', name: en['ideas-work'] }],
     channels: [{ id: 'ideas', name: 'My ideas', description: en.desc_ideas }] };

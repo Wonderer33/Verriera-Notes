@@ -103,6 +103,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  /** New order of categories and rooms (by id), and rooms moved to another category. */
+  reorderRooms: (order: { categories: string[]; channels: string[] }, moves: Record<string, string> = {}) =>
+    req<{ channelsDoc: ChannelsDoc }>('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({ order, moves }),
+    }),
   createCategory: (payload: { name: string; color?: string }) =>
     req<{ category: any; channelsDoc: ChannelsDoc }>('/api/categories', {
       method: 'POST',

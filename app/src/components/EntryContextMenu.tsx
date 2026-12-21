@@ -1,11 +1,15 @@
 import React from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 export interface MenuItem {
   key: string;
   label: string;
   icon: React.ReactNode;
-  run: () => void;
+  run?: () => void;
   danger?: boolean;
+  disabled?: boolean;
+  /** Opens a second page of rows in the same menu, with a Back row at the top. */
+  submenu?: MenuEntry[];
 }
 
 /** A row in the menu, or 'sep' for a divider line. */
@@ -16,19 +20,35 @@ interface EntryContextMenuProps {
   y: number;
   items: MenuEntry[];
   label: string;
+  backLabel: string;
   onClose: () => void;
 }
 
 /** Right-click menu for a Stream entry: placed at the pointer, kept on screen, keyboard friendly. */
-export const EntryContextMenu: React.FC<EntryContextMenuProps> = ({ x, y, items, label, onClose }) => {
+export const EntryContextMenu: React.FC<EntryContextMenuProps> = ({ x, y, items, label, backLabel, onClose }) => {
   const menuRef = React.useRef<HTMLDivElement | null>(null);
+  // Keys of the submenus opened, in order; the last one is the page shown.
+  const [path, setPath] = React.useState<string[]>([]);
+  const fromKeyboard = React.useRef(false);
+
+  const pages: { title: string; items: MenuEntry[] }[] = [{ title: label, items }];
+  for (const key of path) {
+    const parent = pages[pages.length - 1].items.find((it): it is MenuItem => it !== 'sep' && it.key === key);
+    if (!parent?.submenu) break;
+    pages.push({ title: parent.label, items: parent.submenu });
+  }
+  const page = pages[pages.length - 1];
+  const depth = pages.length - 1;
 
   React.useLayoutEffect(() => {
     const menu = menuRef.current!;
     menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
     menu.style.top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + 'px';
-    menu.focus({ preventScroll: true });
-  }, [x, y]);
+    menu.scrollTop = 0;
+    const first = menu.querySelector<HTMLButtonElement>(depth ? '.ctx-item:not(.ctx-back):not(:disabled)' : '.ctx-item:not(:disabled)');
+    if (fromKeyboard.current && first) first.focus({ preventScroll: true });
+    else menu.focus({ preventScroll: true });
+  }, [x, y, depth, path.join('/')]);
 
   React.useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -49,15 +69,38 @@ export const EntryContextMenu: React.FC<EntryContextMenuProps> = ({ x, y, items,
     };
   }, [onClose]);
 
+  const goBack = () => setPath((p) => p.slice(0, -1));
+
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape' && depth) {
+      e.preventDefault();
+      fromKeyboard.current = true;
+      goBack();
+      return;
+    }
     if (e.key === 'Escape' || e.key === 'Tab') {
       e.preventDefault();
       onClose();
       return;
     }
+    if ((e.key === 'ArrowLeft' || e.key === 'Backspace') && depth) {
+      e.preventDefault();
+      fromKeyboard.current = true;
+      goBack();
+      return;
+    }
+    if (e.key === 'ArrowRight') {
+      const key = (document.activeElement as HTMLElement | null)?.dataset.submenu;
+      if (key) {
+        e.preventDefault();
+        fromKeyboard.current = true;
+        setPath((p) => [...p, key]);
+      }
+      return;
+    }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
-    const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('.ctx-item') || []);
+    const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('.ctx-item:not(:disabled)') || []);
     if (!buttons.length) return;
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const next = e.key === 'Home' ? 0
@@ -72,12 +115,29 @@ export const EntryContextMenu: React.FC<EntryContextMenuProps> = ({ x, y, items,
       ref={menuRef}
       className="ctx-menu entry-menu"
       role="menu"
-      aria-label={label}
+      aria-label={page.title}
       tabIndex={-1}
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {items.map((item, i) =>
+      {depth > 0 && (
+        <>
+          <button
+            type="button"
+            className="ctx-item ctx-back"
+            aria-label={`${backLabel}: ${pages[depth - 1].title}`}
+            onClick={(e) => {
+              fromKeyboard.current = e.detail === 0;
+              goBack();
+            }}
+          >
+            <span className="ctx-ico" aria-hidden="true"><ChevronLeft size={14} /></span>
+            <span>{page.title}</span>
+          </button>
+          <div className="ctx-sep" role="separator" />
+        </>
+      )}
+      {page.items.map((item, i) =>
         item === 'sep' ? (
           <div key={`sep-${i}`} className="ctx-sep" role="separator" />
         ) : (
@@ -86,13 +146,23 @@ export const EntryContextMenu: React.FC<EntryContextMenuProps> = ({ x, y, items,
             type="button"
             role="menuitem"
             className={`ctx-item ${item.danger ? 'danger' : ''}`}
-            onClick={() => {
+            disabled={item.disabled}
+            aria-haspopup={item.submenu ? 'menu' : undefined}
+            data-submenu={item.submenu ? item.key : undefined}
+            onClick={(e) => {
+              if (item.submenu) {
+                // A click with detail 0 came from Enter or Space.
+                fromKeyboard.current = e.detail === 0;
+                setPath((p) => [...p, item.key]);
+                return;
+              }
               onClose();
-              item.run();
+              item.run?.();
             }}
           >
             <span className="ctx-ico" aria-hidden="true">{item.icon}</span>
             <span>{item.label}</span>
+            {item.submenu && <ChevronRight size={13} className="ctx-right" aria-hidden="true" />}
           </button>
         )
       )}

@@ -1,7 +1,8 @@
 import React from 'react';
-import { FolderPlus, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, FolderPlus, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { Category, UILanguage } from '../types';
-import { t } from '../lib/i18n';
+import { t, type MessageKey } from '../lib/i18n';
+import type { Step } from '../lib/roomOrder';
 
 interface CategoryContextMenuProps {
   lang: UILanguage;
@@ -15,6 +16,37 @@ interface CategoryContextMenuProps {
   onCreateCategory: () => void;
   onDelete: (cat: Category) => void;
   onRefresh?: () => void;
+  /** Which way the category can still move in the list. */
+  steps?: { up: boolean; down: boolean };
+  onStep?: (cat: Category, step: Step) => void;
+}
+
+/** Move to top / Move up / Move down / Move to bottom, greyed out where it can't go further. */
+export function StepItems({ lang, steps, onStep, size = 14 }: {
+  lang: UILanguage; steps: { up: boolean; down: boolean }; onStep: (step: Step) => void; size?: number;
+}) {
+  const rows: [Step, React.ReactNode, MessageKey, boolean][] = [
+    ['top', <ArrowUpToLine size={size} />, 'moveToTop', steps.up],
+    ['up', <ArrowUp size={size} />, 'moveUp', steps.up],
+    ['down', <ArrowDown size={size} />, 'moveDown', steps.down],
+    ['bottom', <ArrowDownToLine size={size} />, 'moveToBottom', steps.down],
+  ];
+  return <>
+    {rows.map(([step, icon, label, ok]) => (
+      <button
+        key={step}
+        type="button"
+        role="menuitem"
+        className="ctx-item"
+        disabled={!ok}
+        style={ok ? undefined : { opacity: 0.45, cursor: 'default' }}
+        onClick={() => { if (ok) onStep(step); }}
+      >
+        <span className="ctx-ico" aria-hidden="true">{icon}</span>
+        <span>{t(lang, label)}</span>
+      </button>
+    ))}
+  </>;
 }
 
 export const CategoryContextMenu: React.FC<CategoryContextMenuProps> = ({
@@ -29,6 +61,8 @@ export const CategoryContextMenu: React.FC<CategoryContextMenuProps> = ({
   onCreateCategory,
   onDelete,
   onRefresh,
+  steps,
+  onStep,
 }) => {
   const menuRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -113,6 +147,12 @@ export const CategoryContextMenu: React.FC<CategoryContextMenuProps> = ({
             <span>{t(lang, 'newCategory')}</span>
             <span className="ctx-key">N</span>
           </button>
+          {steps && onStep && (
+            <>
+              <div className="ctx-sep" />
+              <StepItems lang={lang} steps={steps} onStep={(step) => { onClose(); onStep(category, step); }} />
+            </>
+          )}
           <div className="ctx-sep" />
           <button
             type="button"

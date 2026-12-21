@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import type { Category, Channel, UILanguage } from '../types';
 import { t } from '../lib/i18n';
+import type { Step } from '../lib/roomOrder';
+import { StepItems } from './CategoryContextMenu';
 
 interface ChannelContextMenuProps {
   lang: UILanguage;
@@ -44,6 +46,9 @@ interface ChannelContextMenuProps {
   onClearMemos: (ch: Channel) => void;
   onToggleArchive: (ch: Channel) => void;
   onDelete: (ch: Channel) => void;
+  /** Which way the room can still move inside its category. */
+  steps?: { up: boolean; down: boolean };
+  onStep?: (ch: Channel, step: Step) => void;
 }
 
 export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
@@ -68,6 +73,8 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
   onClearMemos,
   onToggleArchive,
   onDelete,
+  steps,
+  onStep,
 }) => {
   const [sub, setSub] = React.useState<'open' | 'move' | 'more' | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
@@ -199,6 +206,14 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
           </button>
           {sub === 'move' && (
             <div className={`ctx-submenu ${flipSubLeft ? 'left' : ''}`}>
+              {!channel.archived && onStep && (
+                <>
+                  <StepItems lang={lang} size={13} steps={steps || { up: false, down: false }}
+                    onStep={(step) => { onStep(channel, step); onClose(); }} />
+                  <div className="ctx-sep" />
+                  <div className="ctx-label">{t(lang, 'moveToCategory')}</div>
+                </>
+              )}
               {categories.map((cat) => (
                 <button
                   key={cat.id}

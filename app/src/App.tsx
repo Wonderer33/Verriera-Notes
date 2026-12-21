@@ -112,6 +112,8 @@ import { SharePackModal, downloadSharePack, triggerDownload } from './components
 import { DEFAULT_HOME_CONFIG, HomeView } from './components/HomeView';
 import { PairScreen } from './components/PairScreen';
 import { AppDialogHost, DialogHeading, appConfirm, appPrompt } from './components/AppDialog';
+import { entryText } from './components/SendToDialogs';
+import { canStep, dropCategory, dropRoom, placeRoom, roomSteps, stepCategory, stepRoom } from './lib/roomOrder';
 import { installVideoLinkHandler } from './lib/openLink';
 
 const CHANNEL_COLORS = ['#e5a94c', '#f59e0b', '#34c98b', '#10b981', '#2dd4bf', '#38bdf8', '#60a5fa', '#818cf8', '#a78bfa', '#c084fc', '#f26878'];
@@ -1255,6 +1257,87 @@ export function App() {
     showToast(`Moved #${ch.name} → ${catName}`);
   };
 
+  // Reorder categories and rooms: show the new order at once, then save only the ids.
+  const saveRoomOrder = async (next: ChannelsDoc | null, movedRoom?: string) => {
+    if (!next) return;
+    const before = rawChannelsDoc;
+    setChannelsDoc(next);
+    const moved = movedRoom && next.channels.find((c) => c.id === movedRoom);
+    try {
+      const res = await api.reorderRooms(
+        { categories: next.categories.map((c) => c.id), channels: next.channels.map((c) => c.id) },
+        moved ? { [moved.id]: moved.category } : {},
+      );
+      setChannelsDoc(res.channelsDoc);
+    } catch (err: any) {
+      setChannelsDoc(before);
+      showToast(err.message || t(lang, 'reorderFailed'));
+    }
+  };
+
+  // Drag a room onto another room or a category, or drag a category by its header.
+  const dragItem = React.useRef<{ kind: 'room' | 'cat'; id: string } | null>(null);
+  const [dropHint, setDropHint] = React.useState<{ kind: 'room' | 'cat' | 'into'; id: string; where?: 'before' | 'after' } | null>(null);
+  const showDropHint = (hint: typeof dropHint) => setDropHint((cur) =>
+    cur?.kind === hint?.kind && cur?.id === hint?.id && cur?.where === hint?.where ? cur : hint);
+  const endDrag = () => {
+    dragItem.current = null;
+    setDropHint(null);
+  };
+  const halfOf = (e: React.DragEvent<HTMLElement>, el: HTMLElement): 'before' | 'after' => {
+    const r = el.getBoundingClientRect();
+    return e.clientY < r.top + r.height / 2 ? 'before' : 'after';
+  };
+  const roomDragProps = (ch: Channel) => ({
+    draggable: true,
+    onDragStart: (e: React.DragEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      dragItem.current = { kind: 'room', id: ch.id };
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', '#' + ch.name);
+      setCtxMenu(null);
+    },
+    onDragEnd: endDrag,
+    onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
+      const d = dragItem.current;
+      if (d?.kind !== 'room') return; // a category drag is handled by the category block
+      e.preventDefault();
+      e.stopPropagation();
+      if (d.id === ch.id) return showDropHint(null);
+      showDropHint({ kind: 'room', id: ch.id, where: halfOf(e, e.currentTarget) });
+    },
+    onDrop: (e: React.DragEvent<HTMLDivElement>) => {
+      const d = dragItem.current;
+      if (d?.kind !== 'room') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const where = halfOf(e, e.currentTarget);
+      endDrag();
+      void saveRoomOrder(dropRoom(rawChannelsDoc, d.id, ch.id, where), d.id);
+    },
+  });
+  const categoryDragProps = (cat: Category) => ({
+    onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
+      const d = dragItem.current;
+      if (!d) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (d.kind === 'room') return showDropHint({ kind: 'into', id: cat.id });
+      if (d.id === cat.id) return showDropHint(null);
+      showDropHint({ kind: 'cat', id: cat.id, where: halfOf(e, e.currentTarget) });
+    },
+    onDrop: (e: React.DragEvent<HTMLDivElement>) => {
+      const d = dragItem.current;
+      if (!d) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const where = halfOf(e, e.currentTarget);
+      endDrag();
+      if (d.kind === 'room') void saveRoomOrder(placeRoom(rawChannelsDoc, d.id, cat.id, null), d.id);
+      else void saveRoomOrder(dropCategory(rawChannelsDoc, d.id, cat.id, where));
+    },
+  });
+
   const handleForkChannel = async (ch: Channel) => {
     const desired = await appPrompt({
       title: `${t(lang, 'fork')} #${ch.name}`,
@@ -1412,14 +1495,16 @@ export function App() {
     }
   }, [channelsDoc.categories, channelsDoc.channels, lang, showToast]);
 
-  const renderChannelRow = (ch: Channel, fallbackColor: string) => {
+  const renderChannelRow = (ch: Channel, fallbackColor: string, draggable = false) => {
     const count = stats.channelCounts[ch.id] || 0;
     const isActive = view === 'stream' && activeChannelId === ch.id;
     const menuOpen = ctxMenu?.channelId === ch.id;
+    const drop = draggable && dropHint?.kind === 'room' && dropHint.id === ch.id ? `drop-${dropHint.where}` : '';
     return (
       <div
         key={ch.id}
-        className={`ch-row ${isActive ? 'active' : ''} ${menuOpen ? 'menu-open' : ''}`}
+        {...(draggable ? roomDragProps(ch) : {})}
+        className={`ch-row ${isActive ? 'active' : ''} ${menuOpen ? 'menu-open' : ''} ${drop}`}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -1546,12 +1631,14 @@ export function App() {
   };
 
   const handlePromoteToNote = async (memo: Memo) => {
-    const firstLine = memo.body.split('\n')[0].replace(/[#*_`\[\]]+/g, '').trim();
+    // A voice entry often has only its transcript.
+    const text = entryText(memo);
+    const firstLine = text.split('\n')[0].replace(/[#*_`\[\]]+/g, '').trim();
     const title = firstLine.slice(0, 48) || `Note ${memo.date}`;
     const res = await api.saveNote(null, {
       title,
       channel: memo.channel,
-      body: `# ${title}\n\n${memo.body}\n`,
+      body: `# ${title}\n\n${text}\n`,
     });
     await refreshNotes();
     setActiveNoteId(res.note.id);
@@ -1988,10 +2075,22 @@ export function App() {
               const collapsed = !!collapsedCats[cat.id];
               const catChannels = channelsDoc.channels.filter((c) => c.category === cat.id && !c.archived);
               const catMenuOpen = catCtxMenu?.categoryId === cat.id;
+              const drop = dropHint?.id !== cat.id ? ''
+                : dropHint.kind === 'into' ? 'drop-into'
+                : dropHint.kind === 'cat' ? `drop-${dropHint.where}` : '';
               return (
-                <div key={cat.id}>
+                <div key={cat.id} className={`cat-block ${drop}`} {...categoryDragProps(cat)}>
                   <div
                     className={`cat-header ${catMenuOpen ? 'menu-open' : ''}`}
+                    draggable
+                    title={t(lang, 'dragToReorderRooms')}
+                    onDragStart={(e) => {
+                      dragItem.current = { kind: 'cat', id: cat.id };
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', cat.name);
+                      setCatCtxMenu(null);
+                    }}
+                    onDragEnd={endDrag}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -2044,7 +2143,7 @@ export function App() {
                       </button>
                     </div>
                   </div>
-                  {!collapsed && catChannels.map((ch) => renderChannelRow(ch, cat.color))}
+                  {!collapsed && catChannels.map((ch) => renderChannelRow(ch, cat.color, true))}
                 </div>
               );
             })}
@@ -2604,6 +2703,8 @@ export function App() {
             onCreateCategory={() => void handleCreateCategory()}
             onDelete={(c) => void handleDeleteCategory(c)}
             onRefresh={handleSync}
+            steps={cat ? canStep(rawChannelsDoc.categories, cat.id) : undefined}
+            onStep={(c, step) => void saveRoomOrder(stepCategory(rawChannelsDoc, c.id, step))}
           />
         );
       })()}
@@ -2637,6 +2738,8 @@ export function App() {
             onClearMemos={handleClearChannelMemos}
             onToggleArchive={handleToggleArchiveChannel}
             onDelete={(c) => setDeleteCh(c)}
+            steps={ch ? roomSteps(rawChannelsDoc, ch.id) : undefined}
+            onStep={(c, step) => void saveRoomOrder(stepRoom(rawChannelsDoc, c.id, step))}
           />
         );
       })()}

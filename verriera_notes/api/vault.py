@@ -126,12 +126,43 @@ async def api_settings(request: Request):
     return JSONResponse(save_settings(patch))
 
 
+def _reorder_rooms(body: dict) -> JSONResponse:
+    """Put categories and rooms in the given order, and rooms in new categories.
+
+    Only ids are sent, so a room added or renamed on another device in the meantime is kept:
+    ids that are not listed stay after the listed ones, in their old order.
+    """
+    order = body.get("order")
+    moves = body.get("moves") or {}
+    if not isinstance(order, dict) or not isinstance(moves, dict):
+        return JSONResponse({"error": "Invalid order"}, status_code=400)
+    lists = {group: order.get(group) or [] for group in ("categories", "channels")}
+    if any(not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) for ids in lists.values()):
+        return JSONResponse({"error": "Invalid order"}, status_code=400)
+    with VAULT_LOCK:
+        doc = load_channels_doc()
+        cat_ids = {c["id"] for c in doc["categories"]}
+        for ch in doc["channels"]:
+            target = moves.get(ch["id"])
+            if isinstance(target, str) and target in cat_ids:
+                ch["category"] = target
+        for group, ids in lists.items():
+            rank = {cid: i for i, cid in enumerate(dict.fromkeys(ids))}
+            rows = doc[group]
+            doc[group] = sorted(rows, key=lambda row, n=len(rank): (rank.get(row["id"], n), rows.index(row)))
+        save_channels_doc(doc)
+        write_agents_and_index()
+    return JSONResponse({"channelsDoc": doc})
+
+
 async def api_channels(request: Request):
     if request.method == "GET":
         return JSONResponse(load_channels_doc())
     body = await request.json()
     if not isinstance(body, dict):
         return JSONResponse({"error": "Invalid room data"}, status_code=400)
+    if "order" in body:
+        return _reorder_rooms(body)
     if "categories" in body or "channels" in body:
         for group in ("categories", "channels"):
             rows = body.get(group)

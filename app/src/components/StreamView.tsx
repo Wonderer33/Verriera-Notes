@@ -17,18 +17,22 @@ import {
   ArrowDownUp,
   ArrowUp,
   CalendarDays,
+  CalendarPlus,
   Check,
   CheckSquare,
   Copy,
+  CopyPlus,
   Download,
   Edit3,
   ExternalLink,
   FilePlus2,
   FileText,
+  FolderInput,
   Highlighter,
   ImagePlus,
   Languages,
   Link2,
+  ListTodo,
   Loader2,
   Mic,
   MicOff,
@@ -36,6 +40,7 @@ import {
   Paperclip,
   Pin,
   RefreshCw,
+  Send,
   Share2,
   Sparkles,
   Square,
@@ -60,6 +65,7 @@ import {
 import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from './RichLinkCard';
 import { downloadSharePack } from './SharePackModal';
 import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
+import { SendToCalendarDialog, SendToDocDialog, entryText } from './SendToDialogs';
 import { openExternalLink } from '../lib/openLink';
 
 export interface VoiceMemoDraftMeta {
@@ -903,6 +909,82 @@ export const StreamView: React.FC<StreamViewProps> = ({
     }
     setEntryMenu({ memo, x, y, link, selection });
   };
+  // "Send to": put a copy of the entry in another part of the app, or move it to another room.
+  const [sendDialog, setSendDialog] = React.useState<{ kind: 'calendar' | 'doc'; memo: Memo } | null>(null);
+  const closeSendDialog = React.useCallback(() => setSendDialog(null), []);
+  const roomName = (id: string) => '#' + (channels.find((c) => c.id === id)?.name || id);
+  const copyEntryTo = async (memo: Memo, room: string, body: string, kind: string, withAudio = true) => {
+    try {
+      const saved = await onCreateMemo({
+        channel: room,
+        body,
+        kind,
+        attachments: memo.attachments,
+        highlights: kind === 'task' ? [] : memo.highlights,
+        language: memo.language,
+        // An unsynced voice entry's audio only exists in this browser, under its own entry.
+        audio: withAudio && !memo.offline ? memo.audio : null,
+      });
+      return saved;
+    } catch (err: any) {
+      onToast(err.message);
+      return false;
+    }
+  };
+  const sendToTodo = async (memo: Memo) => {
+    // The starter "to-do-list" room, else a room named or filed under to-do or tasks.
+    const open = channels.filter((c) => !c.archived);
+    const room = open.find((c) => c.id === 'to-do-list')
+      || open.find((c) => /to-?do/i.test(c.id + ' ' + c.name))
+      || open.find((c) => /to-?do/i.test(c.category))
+      || open.find((c) => /^tasks?$/i.test(c.name));
+    const roomId = room?.id || memo.channel;
+    const task = entryText(memo).replace(/^- \[[ xX]\]\s*/gm, '').replace(/\s+/g, ' ').trim();
+    if (await copyEntryTo(memo, roomId, `- [ ] ${task}`, 'task', false)) {
+      onToast(t(lang, 'sentToTodo').replace('{room}', roomName(roomId)));
+    }
+  };
+  const moveEntryTo = async (memo: Memo, room: string) => {
+    try {
+      await onUpdateMemo(memo.id, { channel: room });
+      onToast(t(lang, 'movedToRoom').replace('{room}', roomName(room)));
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+  const sendToItems = (memo: Memo): MenuEntry[] => {
+    const hasText = Boolean(entryText(memo));
+    const rooms = channels.filter((c) => !c.archived && c.id !== memo.channel);
+    const roomRows = (move: boolean): MenuEntry[] => rooms.length
+      ? rooms.map((c) => ({
+          key: (move ? 'move-' : 'copy-') + c.id,
+          label: '#' + c.name,
+          icon: <span className="ctx-room-dot" style={{ background: c.color || 'var(--accent)' }} />,
+          run: () => {
+            if (move) void moveEntryTo(memo, c.id);
+            else void copyEntryTo(memo, c.id, entryText(memo) || memo.body, memo.kind).then((ok) => {
+              if (ok) onToast(t(lang, 'copiedToRoom').replace('{room}', roomName(c.id)));
+            });
+          },
+        }))
+      : [{ key: 'no-rooms', label: t(lang, 'noOtherRooms'), icon: null, disabled: true }];
+    const items: MenuEntry[] = [];
+    if (hasText) {
+      items.push(
+        { key: 'todo', label: t(lang, 'sendToTodo'), icon: <ListTodo size={14} />, run: () => void sendToTodo(memo) },
+        { key: 'calendar', label: t(lang, 'calendar') + '…', icon: <CalendarPlus size={14} />, run: () => setSendDialog({ kind: 'calendar', memo }) },
+        { key: 'doc', label: t(lang, 'docs') + '…', icon: <FileText size={14} />, run: () => setSendDialog({ kind: 'doc', memo }) },
+        { key: 'brain', label: t(lang, 'sendToBrain'), icon: <FilePlus2 size={14} />, run: () => onPromoteToNote(memo) },
+      );
+    }
+    items.push(
+      { key: 'canvas', label: t(lang, 'conceptCanvas'), icon: <Network size={14} />, run: () => onSendToCanvas(memo) },
+      'sep',
+      { key: 'move', label: t(lang, 'moveToRoom'), icon: <FolderInput size={14} />, submenu: roomRows(true) },
+      { key: 'copy', label: t(lang, 'copyToRoom'), icon: <CopyPlus size={14} />, submenu: roomRows(false) },
+    );
+    return items;
+  };
   const entryMenuItems = (menu: NonNullable<typeof entryMenu>): MenuEntry[] => {
     const { memo, link, selection } = menu;
     const text = memo.body.trim() || (memo.transcriptCorrection || memo.transcript || '').trim();
@@ -932,8 +1014,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
     }
     items.push(
       { key: 'highlight', label: t(lang, 'addHighlight'), icon: <Highlighter size={14} />, run: () => openHighlight(memo, selection) },
-      { key: 'canvas', label: t(lang, 'sendToCanvas'), icon: <Network size={14} />, run: () => onSendToCanvas(memo) },
-      { key: 'note', label: t(lang, 'promoteToNote'), icon: <FilePlus2 size={14} />, run: () => onPromoteToNote(memo) },
+      { key: 'send', label: t(lang, 'sendTo'), icon: <Send size={14} />, submenu: sendToItems(memo) },
       { key: 'share', label: t(lang, 'shareBtn'), icon: <Share2 size={14} />, run: () => void shareEntry(memo) },
       'sep',
       { key: 'delete', label: t(lang, 'delete'), icon: <Trash2 size={14} />, danger: true, run: () => void onDeleteMemo(memo.id) },
@@ -1846,9 +1927,17 @@ export const StreamView: React.FC<StreamViewProps> = ({
           x={entryMenu.x}
           y={entryMenu.y}
           label={t(lang, 'entryActions')}
+          backLabel={t(lang, 'menuBack')}
           items={entryMenuItems(entryMenu)}
           onClose={closeEntryMenu}
         />
+      )}
+
+      {sendDialog?.kind === 'calendar' && (
+        <SendToCalendarDialog memo={sendDialog.memo} lang={lang} onClose={closeSendDialog} onToast={onToast} />
+      )}
+      {sendDialog?.kind === 'doc' && (
+        <SendToDocDialog memo={sendDialog.memo} lang={lang} onClose={closeSendDialog} onToast={onToast} />
       )}
 
       {lightboxUrl && (
