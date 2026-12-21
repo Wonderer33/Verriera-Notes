@@ -20,6 +20,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 
 from ..config import (
+    APP_ROOT,
     ATTACHMENTS_DIR,
     CANVASES_DIR,
     CHANNELS_DIR,
@@ -78,14 +79,33 @@ from ..voice import whisper_service
 
 
 
+def _new_vault_info(settings) -> dict | None:
+    """Tells the app it is running on a vault it just created, so an updating user can find their notes."""
+    if not settings.get("newVaultNotice"):
+        return None
+    standalone = (APP_ROOT / "python").is_dir()
+    other = ""
+    local = os.environ.get("LOCALAPPDATA")
+    if not standalone and local:
+        # The standalone edition keeps its notes here; someone switching editions may be looking for them.
+        candidate = Path(local) / "Verriera Notes" / "vault"
+        try:
+            if (candidate / "channels.json").is_file() and candidate.resolve() != VAULT_DIR.resolve():
+                other = str(candidate)
+        except OSError:
+            pass
+    return {"edition": "standalone" if standalone else "setup", "otherVault": other}
+
+
 async def api_bootstrap(request: Request):
     if request.query_params.get("revision") == "1":
         return JSONResponse({"revision": security.REVISION})
+    settings = load_settings()
     return JSONResponse({
         "revision": security.REVISION,
         **get_scope_info(request),
         "pendingTranscripts": transcription_queue.pending_count(),
-        "settings": load_settings(),
+        "settings": settings,
         "channelsDoc": load_channels_doc(),
         "memos": list_memos(),
         "notes": list_notes(),
@@ -94,6 +114,7 @@ async def api_bootstrap(request: Request):
         "whisper": whisper_service.status(),
         "vaultPath": str(VAULT_DIR) if _is_loopback(request) else "",
         "otherWriter": writers.status(),
+        "newVault": _new_vault_info(settings) if _is_loopback(request) else None,
         "screenPenAvailable": bool(SCREENPEN_EXE and SCREENPEN_EXE.is_file()),
     })
 

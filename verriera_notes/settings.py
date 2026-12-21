@@ -50,6 +50,8 @@ def default_settings() -> Dict[str, Any]:
         "ttsEnabled": True,
         "ttsRate": 1.0,
         "screenPenShortcut": "Alt+P",
+        # True only in a vault this app just created, until the "new vault" notice is closed.
+        "newVaultNotice": False,
     }
 
 

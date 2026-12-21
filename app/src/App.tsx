@@ -213,6 +213,7 @@ export function App() {
   const [whisper, setWhisper] = React.useState<WhisperStatus>(DEFAULT_WHISPER);
   const [vaultPath, setVaultPath] = React.useState('');
   const [otherWriter, setOtherWriter] = React.useState<{ device: string; lastSeen: string } | null>(null);
+  const [newVault, setNewVault] = React.useState<{ edition: 'standalone' | 'setup'; otherVault: string } | null>(null);
   const [screenPenAvailable, setScreenPenAvailable] = React.useState(false);
 
   const [activeChannelId, setActiveChannelId] = React.useState<string>('inbox');
@@ -496,6 +497,7 @@ export function App() {
     setWhisper(data.whisper);
     setVaultPath(data.vaultPath);
     setOtherWriter(data.otherWriter || null);
+    setNewVault(data.newVault || null);
     setScreenPenAvailable(data.screenPenAvailable);
     await saveSnapshot({
       scopeId: scope.scopeId,
@@ -2100,6 +2102,25 @@ export function App() {
             {t(lang, 'otherWriterWarning')
               .replace('{device}', () => otherWriter.device)
               .replace('{minutes}', String(Math.max(0, Math.round((Date.now() - Date.parse(otherWriter.lastSeen)) / 60000))))}
+          </div>
+        )}
+        {newVault && (
+          <div className="queue-warning new-vault-notice" role="note">
+            <span>
+              <strong>{t(lang, 'newVaultTitle')}</strong>{' '}
+              {t(lang, newVault.edition === 'standalone' ? 'newVaultStandalone' : 'newVaultSetup')}
+              {newVault.otherVault && <> {t(lang, 'newVaultOther').replace('{path}', () => newVault.otherVault)}</>}
+            </span>
+            <button type="button" className="btn" onClick={() => api.openVault().catch((e) => showToast(e.message))}>
+              {t(lang, 'openVaultFolder')}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => { setNewVault(null); void handleUpdateSettings({ newVaultNotice: false }); }}
+            >
+              {t(lang, 'newVaultDismiss')}
+            </button>
           </div>
         )}
         {updateStrip}

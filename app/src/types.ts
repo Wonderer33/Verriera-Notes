@@ -380,6 +380,7 @@ export interface HomeConfig {
 
 export interface Settings {
   uiLanguage: UILanguage;
+  newVaultNotice?: boolean;
   richLinkPreviews?: boolean;
   startupScreen?: ActiveView;
   lanAccess?: boolean;
@@ -451,6 +452,8 @@ export interface BootstrapData {
   vaultPath: string;
   /** Another PC that kept this synced vault open within the last few minutes. */
   otherWriter?: { device: string; lastSeen: string } | null;
+  // Set on the host PC while the app runs on a vault it just created.
+  newVault?: { edition: 'standalone' | 'setup'; otherVault: string } | null;
   screenPenAvailable: boolean;
 }
 

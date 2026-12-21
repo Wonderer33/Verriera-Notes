@@ -3899,6 +3899,21 @@ select.lang-chip:focus {
   border-bottom: 1px solid var(--border-strong);
   font-size: 13px;
 }
+.new-vault-notice {
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+.new-vault-notice > span {
+  max-width: 900px;
+}
+.new-vault-notice strong {
+  color: var(--accent);
+}
+.new-vault-notice .btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
 .main-stage > .sync-notice {
   position: absolute;
   z-index: 40;

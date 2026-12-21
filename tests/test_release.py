@@ -148,6 +148,31 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(ids), 1)
         self.assertEqual(len([m for m in self.app["list_memos"]() if m["id"] in ids]), 1)
 
+    def test_new_vault_notice_shows_once_on_this_pc(self):
+        def boot(host="127.0.0.1"):
+            req = Request({}, method="GET")
+            req.client = type("C", (), {"host": host})()
+            return json.loads(asyncio.run(self.app["api_bootstrap"](req)).body)
+
+        # setUp just created this vault, so the app is told, along with which edition it is.
+        info = boot()["newVault"]
+        self.assertIn(info["edition"], ("standalone", "setup"))
+        # The standalone edition's notes are pointed out to a setup-edition user who has some.
+        local = Path(self.app["VAULT_DIR"]).parent / "local"
+        (local / "Verriera Notes" / "vault").mkdir(parents=True)
+        (local / "Verriera Notes" / "vault" / "channels.json").write_text("{}", encoding="utf-8")
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(local)}), \
+                patch.object(sys.modules["verriera_notes.api.vault"], "APP_ROOT", Path(self.app["VAULT_DIR"]).parent):
+            info = boot()["newVault"]
+            self.assertEqual(info["edition"], "setup")
+            self.assertEqual(Path(info["otherVault"]), local / "Verriera Notes" / "vault")
+        # Phones never get it, closing it keeps it closed, and an existing vault never shows it.
+        self.assertIsNone(boot(host="192.168.1.42")["newVault"])
+        self.app["save_settings"]({"newVaultNotice": False})
+        self.assertIsNone(boot()["newVault"])
+        self.app["seed_vault_if_empty"]()
+        self.assertIsNone(boot()["newVault"])
+
     def test_open_link_only_opens_web_links_from_this_pc(self):
         system = sys.modules["verriera_notes.api.system"]
         import importlib

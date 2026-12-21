@@ -55,6 +55,8 @@ This edition keeps your notes **inside** the app folder, in a folder named `vaul
 4. In the new folder, double-click `Setup.cmd` once, then start `Verriera Notes.exe`.
 5. Check that your notes are all there. Then you can delete the old folder.
 
+**Seeing starter notes instead of yours?** If the app opens with a strip saying **This is a new vault with starter notes**, it did not find your notes, and they are still in the old folder. Quit Verriera Notes, replace the new `vault` folder with the one from your old folder (step 3 above), then start it again. The strip also appears the first time anyone uses the app. Press **Got it** to close it for good.
+
 ### On your phone
 
 After the PC is updated, refresh the page on your phone, or tap **Update ready → Refresh** when it appears. If you added the app to your home screen, close it and open it again. You do not need to pair again unless you changed networks or reset the PIN.

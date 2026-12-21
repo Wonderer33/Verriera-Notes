@@ -43,7 +43,7 @@ def seed_vault_if_empty() -> None:
         ],
     }
     save_channels_doc(channels_doc)
-    save_settings(default_settings())
+    save_settings({**default_settings(), "newVaultNotice": True})
 
     today = today_str()
     tz = datetime.now().astimezone().strftime("%z")
