@@ -449,6 +449,8 @@ export interface BootstrapData {
   stats: StatsData;
   whisper: WhisperStatus;
   vaultPath: string;
+  /** Another PC that kept this synced vault open within the last few minutes. */
+  otherWriter?: { device: string; lastSeen: string } | null;
   screenPenAvailable: boolean;
 }
 

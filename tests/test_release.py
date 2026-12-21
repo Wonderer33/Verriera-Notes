@@ -136,6 +136,57 @@ class ReleaseTests(unittest.TestCase):
         self.app["save_daily_note"]("2026-03-01", {"body": "test"})
         self.assertIn("source: daily-entry", (self.app["VAULT_DIR"] / "daily/2026-03-01.md").read_text())
 
+    def test_simultaneous_retries_share_one_entry(self):
+        # A send whose reply was lost can be retried while the first copy is still saving.
+        from concurrent.futures import ThreadPoolExecutor
+        payload = {"id": "offline-321-race", "body": "sent twice", "channel": "inbox"}
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(
+                lambda _: asyncio.run(self.app["api_memos"](Request(dict(payload)))), range(6)))
+        self.assertTrue(all(r.status_code in (200, 201) for r in results), [r.body for r in results])
+        ids = {json.loads(r.body)["memo"]["id"] for r in results}
+        self.assertEqual(len(ids), 1)
+        self.assertEqual(len([m for m in self.app["list_memos"]() if m["id"] in ids]), 1)
+
+    def test_other_pc_marker_warns_and_expires(self):
+        from datetime import datetime, timedelta, timezone
+        import zipfile
+        writers = sys.modules["verriera_notes.writers"]
+        folder = writers.WRITERS_DIR
+        now = datetime.now(timezone.utc)
+
+        def other(name, seen):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{name}.json").write_text(json.dumps(
+                {"device": name, "writerId": "x", "lastSeen": seen.isoformat()}), encoding="utf-8")
+
+        self.assertFalse(writers.heartbeat())
+        self.assertTrue(writers._own_file.is_file())
+        self.assertIsNone(writers.status())
+        # Another PC active a minute ago: warn, and report it to the app.
+        other("LAPTOP-2", now - timedelta(minutes=1))
+        self.assertTrue(writers.heartbeat())
+        self.assertEqual(writers.status()["device"], "LAPTOP-2")
+        boot = json.loads(asyncio.run(self.app["api_bootstrap"](Request({}, method="GET"))).body)
+        self.assertEqual(boot["otherWriter"]["device"], "LAPTOP-2")
+        # The marker never ends up in backups, and a heartbeat during backup is harmless.
+        self.app["_snapshot"](True)
+        backup, = self.app["BACKUPS"].glob("auto-*.zip")
+        with zipfile.ZipFile(backup) as z:
+            self.assertFalse(any(".verriera-writers" in n for n in z.namelist()))
+        # A crashed PC's marker goes stale after a few minutes, so the vault is never blocked.
+        other("LAPTOP-2", now - timedelta(minutes=10))
+        self.assertTrue(writers.heartbeat())
+        self.assertIsNone(writers.status())
+        # A clock far in the future does not keep the warning up forever.
+        other("LAPTOP-2", now + timedelta(days=3))
+        self.assertFalse(writers.heartbeat())
+        self.assertIsNone(writers.status())
+        # Closing cleanly removes only this PC's own marker.
+        writers.release()
+        self.assertFalse(writers._own_file.exists())
+        self.assertTrue((folder / "LAPTOP-2.json").is_file())
+
     @staticmethod
     def _forget_package():
         for name in [n for n in sys.modules if n.split(".")[0] == "verriera_notes"]:

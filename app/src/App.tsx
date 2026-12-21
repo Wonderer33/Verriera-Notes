@@ -211,6 +211,7 @@ export function App() {
   const canvases = React.useMemo(() => rawCanvases.map(c => starterBoard(lang, c)), [lang, rawCanvases]);
   const [whisper, setWhisper] = React.useState<WhisperStatus>(DEFAULT_WHISPER);
   const [vaultPath, setVaultPath] = React.useState('');
+  const [otherWriter, setOtherWriter] = React.useState<{ device: string; lastSeen: string } | null>(null);
   const [screenPenAvailable, setScreenPenAvailable] = React.useState(false);
 
   const [activeChannelId, setActiveChannelId] = React.useState<string>('inbox');
@@ -490,6 +491,7 @@ export function App() {
     setStats(data.stats);
     setWhisper(data.whisper);
     setVaultPath(data.vaultPath);
+    setOtherWriter(data.otherWriter || null);
     setScreenPenAvailable(data.screenPenAvailable);
     await saveSnapshot({
       scopeId: scope.scopeId,
@@ -2089,6 +2091,13 @@ export function App() {
       <main className="main-stage">
         {/[\\/](OneDrive|Dropbox)(?:[\\/]| - | \()/i.test(vaultPath) &&
           <div className="queue-warning" role="note">{t(lang, 'writerWarning')}</div>}
+        {otherWriter && (
+          <div className="queue-warning" role="alert">
+            {t(lang, 'otherWriterWarning')
+              .replace('{device}', () => otherWriter.device)
+              .replace('{minutes}', String(Math.max(0, Math.round((Date.now() - Date.parse(otherWriter.lastSeen)) / 60000))))}
+          </div>
+        )}
         {updateStrip}
         {offlineStrip}
         {recovery}

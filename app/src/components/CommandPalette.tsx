@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { CanvasSummary, Channel, DocSummary, Memo, Note, UILanguage } from '../types';
 import { api } from '../api';
-import { t } from '../lib/i18n';
+import { t, type MessageKey } from '../lib/i18n';
 
 interface CommandPaletteProps {
   lang: UILanguage;
@@ -124,13 +124,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: () => onOpenChannel(c.id),
       }));
 
+    // Where an entry came from, shown beside its result so the field stays useful.
+    const sourceLabel = (source?: string) => {
+      const known: Record<string, MessageKey> = {
+        'desktop-memo': 'sourceThisPc',
+        'lan-memo': 'sourceOtherDevice',
+        'obsidian-import': 'sourceObsidian',
+        'daily-entry': 'sourceDaily',
+      };
+      const value = String(source || '').trim();
+      if (!value || value === 'memo' || value === 'note') return '';
+      return known[value] ? t(lang, known[value]) : value;
+    };
+    const withSource = (hint: string, source?: string) => {
+      const label = sourceLabel(source);
+      return label ? `${hint} · ${label}` : hint;
+    };
+
     const noteItems = notes
       .filter((n) => !low || n.title.toLowerCase().includes(low) || n.body.toLowerCase().includes(low) || String(n.source || "").toLowerCase().includes(low))
       .slice(0, 5)
       .map((n) => ({
         key: `note_${n.id}`,
         label: n.title,
-        hint: t(lang, 'hintNote'),
+        hint: withSource(t(lang, 'hintNote'), n.source),
         icon: 'note',
         run: () => onOpenNote(n.id),
       }));
@@ -160,7 +177,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const mItems = memoHits.map((m) => ({
       key: `memo_${m.id}`,
       label: starterMemo(lang, m).body.replace(/\s+/g, ' ').slice(0, 68),
-      hint: `#${channels.find(c => c.id === m.channel)?.name || m.channel}`,
+      hint: withSource(`#${channels.find(c => c.id === m.channel)?.name || m.channel}`, m.source),
       icon: 'memo',
       run: () => onOpenChannel(m.channel, m.id),
     }));
@@ -247,7 +264,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 {it.icon === 'copy' && <Copy size={14} style={{ color: 'var(--text-secondary)' }} />}
                 {it.icon === 'memo' && <Sparkles size={13} style={{ color: 'var(--text-muted)' }} />}
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.label}</span>
-                <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                <span style={{ marginLeft: 'auto', flexShrink: 0, whiteSpace: 'nowrap', fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
                   {it.hint}
                 </span>
               </button>

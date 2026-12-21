@@ -43,7 +43,7 @@ from ..helpers import (
     write_bytes_atomic,
     write_text_atomic,
 )
-from .. import security
+from .. import security, writers
 from ..security import _is_loopback, get_scope_info
 from ..settings import load_settings, save_settings
 from ..transcription import audio_filename_from_url, check_local_transcription_ready, transcription_queue
@@ -93,6 +93,7 @@ async def api_bootstrap(request: Request):
         "stats": build_heatmap_and_stats(),
         "whisper": whisper_service.status(),
         "vaultPath": str(VAULT_DIR) if _is_loopback(request) else "",
+        "otherWriter": writers.status(),
         "screenPenAvailable": bool(SCREENPEN_EXE and SCREENPEN_EXE.is_file()),
     })
 
@@ -395,25 +396,28 @@ async def api_memos(request: Request):
         payload = await request.json()
         # Importing an emergency copy and retrying an offline send share the same ID.
         raw_id = str(payload.get("id") or "")
-        if re.fullmatch(r"offline-\d+-[a-z0-9]+", raw_id):
-            key = memo_key(raw_id)
-            if is_memo_deleted(key):
-                return JSONResponse({"ok": True, "deleted": True, "id": key, "stats": build_heatmap_and_stats()})
-            path = _find_memo_file(key)
-            if path:
-                saved = _parse_memo_file(path)
-                matches = (
-                    saved["body"].strip() == str(payload.get("body") or "").strip().replace("\r\n", "\n")
-                    and saved["channel"] == (payload.get("channel") or "inbox")
-                    and saved["attachments"] == (payload.get("attachments") or [])
-                    and saved["highlights"] == (payload.get("highlights") or [])
-                    and all(saved[k] == payload.get(k) for k in ("audio", "canvasRef", "replyTo", "language"))
-                )
-                if not matches:
-                    return JSONResponse({"error": "Offline entry differs from the vault copy."}, status_code=409)
-                return JSONResponse({"memo": saved, "stats": build_heatmap_and_stats()})
         payload["source"] = "desktop-memo" if _is_loopback(request) else "lan-memo"
-        memo = create_memo(payload)
+        # Check and save under one lock, so two identical retries arriving together
+        # get the same saved entry instead of one of them failing.
+        with VAULT_LOCK:
+            if re.fullmatch(r"offline-\d+-[a-z0-9]+", raw_id):
+                key = memo_key(raw_id)
+                if is_memo_deleted(key):
+                    return JSONResponse({"ok": True, "deleted": True, "id": key, "stats": build_heatmap_and_stats()})
+                path = _find_memo_file(key)
+                if path:
+                    saved = _parse_memo_file(path)
+                    matches = (
+                        saved["body"].strip() == str(payload.get("body") or "").strip().replace("\r\n", "\n")
+                        and saved["channel"] == (payload.get("channel") or "inbox")
+                        and saved["attachments"] == (payload.get("attachments") or [])
+                        and saved["highlights"] == (payload.get("highlights") or [])
+                        and all(saved[k] == payload.get(k) for k in ("audio", "canvasRef", "replyTo", "language"))
+                    )
+                    if not matches:
+                        return JSONResponse({"error": "Offline entry differs from the vault copy."}, status_code=409)
+                    return JSONResponse({"memo": saved, "stats": build_heatmap_and_stats()})
+            memo = create_memo(payload)
         return JSONResponse({"memo": memo, "stats": build_heatmap_and_stats()}, status_code=201)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)

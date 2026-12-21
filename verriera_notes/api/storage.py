@@ -23,6 +23,7 @@ from ..seed import seed_vault_if_empty
 from ..vault import write_agents_and_index
 from ..security import _is_loopback, _load_lan_auth
 from ..settings import load_settings
+from .. import security, writers
 from ..transcription import transcription_queue
 
 BACKUPS = VAULT_DIR.parent / "verriera-backups"
@@ -56,7 +57,7 @@ def _inventory():
                 raise OSError("Backup stopped at a linked file or folder.")
         for name in names:
             path = folder / name
-            if path in (CLOUD_KEY_FILE, LAN_AUTH_FILE):
+            if path in (CLOUD_KEY_FILE, LAN_AUTH_FILE) or folder == writers.WRITERS_DIR:
                 continue
             info = path.stat()
             if stat.S_ISREG(info.st_mode):
@@ -146,6 +147,17 @@ def vault_writer():
         yield
 
 
+async def _writer_heartbeat():
+    # Refresh this PC's marker. When another PC appears or goes away, open pages reload.
+    while True:
+        try:
+            if await asyncio.to_thread(writers.heartbeat):
+                security.bump_revision()
+        except Exception:
+            logging.exception("Vault writer marker update failed")
+        await asyncio.sleep(writers.HEARTBEAT_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(app):
     with vault_writer():
@@ -154,13 +166,15 @@ async def lifespan(app):
             _load_lan_auth()
         write_agents_and_index()
         transcription_queue.start()
-        task = asyncio.create_task(_daily())
+        tasks = [asyncio.create_task(_daily()), asyncio.create_task(_writer_heartbeat())]
         try:
             yield
         finally:
             transcription_queue.stop()
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            writers.release()
 
 
 def _status():

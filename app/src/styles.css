@@ -961,8 +961,19 @@ body.col-resizing * {
 
 .memo-card:hover .memo-actions,
 .memo-card:focus-within .memo-actions,
+.memo-card.menu-open .memo-actions,
 .memo-actions.force {
   opacity: 1;
+}
+
+/* The entry whose right-click menu is open stays highlighted. */
+.memo-card.menu-open {
+  border-color: rgb(var(--accent-rgb) / 0.45);
+  background: var(--theme-surface, #191e29);
+}
+
+.entry-menu:focus {
+  outline: none;
 }
 
 .memo-act-btn {

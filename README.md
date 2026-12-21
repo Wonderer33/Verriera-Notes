@@ -24,7 +24,7 @@ Use **Room menu → More → Original files (.zip)** for a file-preserving expor
 
 New entries record their source in frontmatter. Search for values such as `lan-memo` or `obsidian-import`. Daily files use `daily-entry`. The browser stores unsent drafts and queued entries locally. Return to the same address, room and browser to recover them. Failed voice clips can be retried or discarded there. If the browser restricts microphone access on HTTP, use an audio file. Keep the app open until recording stops.
 
-**One writer per vault.** A local file lock prevents a second server on this computer. When using OneDrive or Dropbox, quit Verriera and let both PCs finish syncing before opening the other copy. A local lock cannot coordinate separate PCs.
+**One writer per vault.** A local file lock prevents a second server on this computer. When using OneDrive or Dropbox, quit Verriera and let both PCs finish syncing before opening the other copy. A local lock cannot coordinate separate PCs, so each running PC also keeps a small file with its computer name and a last-seen time in the vault's hidden `.verriera-writers` folder. If another PC had the synced vault open in the last five minutes, the app shows a warning naming it. The file is removed when Verriera quits and ignored after five minutes without an update, so a crash never blocks the vault. It is a warning only and is left out of backups.
 
 Press **Ctrl+K** to search and **Alt+P** to draw over the app. Type **[[** to link notes or **#** to add tags. The first launch creates a short tour in an empty vault.
 

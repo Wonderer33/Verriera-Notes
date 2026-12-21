@@ -19,13 +19,16 @@ import {
   CalendarDays,
   Check,
   CheckSquare,
+  Copy,
   Download,
   Edit3,
+  ExternalLink,
   FilePlus2,
   FileText,
   Highlighter,
   ImagePlus,
   Languages,
+  Link2,
   Loader2,
   Mic,
   MicOff,
@@ -56,6 +59,7 @@ import {
 } from '../lib/languages';
 import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from './RichLinkCard';
 import { downloadSharePack } from './SharePackModal';
+import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 
 export interface VoiceMemoDraftMeta {
   channel: string;
@@ -841,6 +845,101 @@ export const StreamView: React.FC<StreamViewProps> = ({
 
   const pinnedCount = scoped.filter(m => m.pinned).length;
 
+  // Entry actions, shared by the hover buttons and the right-click menu.
+  const openHighlight = (memo: Memo, quote: string) => {
+    const firstUrl = memo.urls?.[0];
+    setHlTargetId(memo.id);
+    setHlQuote(quote);
+    setHlNote('');
+    setHlTimestamp('');
+    setHlUrl(firstUrl);
+    setHlIsYoutube(firstUrl ? detectLinkMeta(firstUrl).provider === 'youtube' : false);
+  };
+  const shareEntry = async (memo: Memo) => {
+    try {
+      const res = await api.shareExport({
+        title: `entry-${memo.date}`,
+        memos: [memo.id],
+        includeAttachments: true,
+      });
+      if (!await downloadSharePack(res, lang)) return;
+      onToast(`Downloaded ${res.filename}`);
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+  const startEdit = (memo: Memo) => {
+    setEditingId(memo.id);
+    setEditBody(memo.body);
+  };
+  const copyAndTell = async (text: string) => {
+    if (await copyToClipboard(text)) onToast(t(lang, 'copied'));
+  };
+
+  // Right-click menu, like a chat app: the entry's actions plus copy and link options.
+  const [entryMenu, setEntryMenu] = React.useState<{ memo: Memo; x: number; y: number; link: string; selection: string } | null>(null);
+  const closeEntryMenu = React.useCallback(() => setEntryMenu(null), []);
+  const lastPointer = React.useRef('mouse');
+  const openEntryMenu = (e: React.MouseEvent<HTMLElement>, memo: Memo) => {
+    const target = e.target as Element;
+    // Keep the browser's own menu while editing text, on touch screens (long-press selects text),
+    // and with Shift held, for spelling suggestions or Inspect.
+    if (e.shiftKey || lastPointer.current === 'touch' || editingId === memo.id) return;
+    if (target.closest('textarea, input, select, [contenteditable="true"], audio, video')) return;
+    e.preventDefault();
+    const anchor = target.closest('a[href]') as HTMLAnchorElement | null;
+    const image = target.closest('img') as HTMLImageElement | null;
+    const href = anchor?.href || image?.currentSrc || '';
+    const link = /^https?:/i.test(href) ? href : '';
+    const sel = window.getSelection();
+    const selection = sel && !sel.isCollapsed && e.currentTarget.contains(sel.anchorNode) ? sel.toString().trim() : '';
+    let { clientX: x, clientY: y } = e;
+    if (!x && !y) {
+      // Opened from the keyboard (menu key or Shift+F10): place it at the entry instead.
+      const rect = e.currentTarget.getBoundingClientRect();
+      x = rect.left + 24;
+      y = rect.top + 24;
+    }
+    setEntryMenu({ memo, x, y, link, selection });
+  };
+  const entryMenuItems = (menu: NonNullable<typeof entryMenu>): MenuEntry[] => {
+    const { memo, link, selection } = menu;
+    const text = memo.body.trim() || (memo.transcriptCorrection || memo.transcript || '').trim();
+    const items: MenuEntry[] = [];
+    if (link) {
+      items.push(
+        { key: 'open-link', label: t(lang, 'openLink'), icon: <ExternalLink size={14} />, run: () => window.open(link, '_blank', 'noopener,noreferrer') },
+        { key: 'copy-link', label: t(lang, 'copyLink'), icon: <Link2 size={14} />, run: () => void copyAndTell(link) },
+        'sep',
+      );
+    }
+    if (selection) items.push({ key: 'copy-sel', label: t(lang, 'copySelection'), icon: <Copy size={14} />, run: () => void copyAndTell(selection) });
+    if (text) items.push({ key: 'copy-text', label: t(lang, 'copyText'), icon: <Copy size={14} />, run: () => void copyAndTell(text) });
+    if (items.length && items[items.length - 1] !== 'sep') items.push('sep');
+    items.push(
+      { key: 'edit', label: t(lang, 'edit'), icon: <Edit3 size={14} />, run: () => startEdit(memo) },
+      { key: 'pin', label: t(lang, memo.pinned ? 'unpin' : 'pin'), icon: <Pin size={14} />, run: () => void onUpdateMemo(memo.id, { pinned: !memo.pinned }) },
+    );
+    if (settings.ttsEnabled !== false) {
+      const speaking = speakingId === memo.id;
+      items.push({
+        key: 'speak',
+        label: t(lang, speaking ? 'stopReading' : 'menuReadAloud'),
+        icon: speaking ? <VolumeX size={14} /> : <Volume2 size={14} />,
+        run: () => speak(memo.id, memo.body, { rate: settings.ttsRate, voiceName: settings.ttsVoice }),
+      });
+    }
+    items.push(
+      { key: 'highlight', label: t(lang, 'addHighlight'), icon: <Highlighter size={14} />, run: () => openHighlight(memo, selection) },
+      { key: 'canvas', label: t(lang, 'sendToCanvas'), icon: <Network size={14} />, run: () => onSendToCanvas(memo) },
+      { key: 'note', label: t(lang, 'promoteToNote'), icon: <FilePlus2 size={14} />, run: () => onPromoteToNote(memo) },
+      { key: 'share', label: t(lang, 'shareBtn'), icon: <Share2 size={14} />, run: () => void shareEntry(memo) },
+      'sep',
+      { key: 'delete', label: t(lang, 'delete'), icon: <Trash2 size={14} />, danger: true, run: () => void onDeleteMemo(memo.id) },
+    );
+    return items;
+  };
+
   return (
     <div className="stream-wrap">
       {/* Sub-bar with filter pills */}
@@ -946,7 +1045,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
                     <article
                       key={memo.id}
                       ref={searchTarget?.id === memo.id ? resultRef : undefined}
-                      className={`memo-card ${memo.pinned ? 'pinned' : ''}`}
+                      className={`memo-card ${memo.pinned ? 'pinned' : ''} ${entryMenu?.memo.id === memo.id ? 'menu-open' : ''}`}
+                      onPointerDown={(e) => { lastPointer.current = e.pointerType; }}
+                      onContextMenu={(e) => openEntryMenu(e, memo)}
                     >
                       <div className="memo-meta">
                         {(!channel || memo.channel !== channel.id) && (
@@ -1036,16 +1137,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                             type="button"
                             className="memo-act-btn"
                             title={t(lang, 'addHighlightTip')}
-                            onClick={() => {
-                              const sel = window.getSelection()?.toString().trim() || '';
-                              const firstUrl = memo.urls?.[0];
-                              setHlTargetId(memo.id);
-                              setHlQuote(sel);
-                              setHlNote('');
-                              setHlTimestamp('');
-                              setHlUrl(firstUrl);
-                              setHlIsYoutube(firstUrl ? detectLinkMeta(firstUrl).provider === 'youtube' : false);
-                            }}
+                            onClick={() => openHighlight(memo, window.getSelection()?.toString().trim() || '')}
                           >
                             <Highlighter size={13.5} />
                           </button>
@@ -1069,19 +1161,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                             type="button"
                             className="memo-act-btn"
                             title={t(lang, 'shareBtn')}
-                            onClick={async () => {
-                              try {
-                                const res = await api.shareExport({
-                                  title: `entry-${memo.date}`,
-                                  memos: [memo.id],
-                                  includeAttachments: true,
-                                });
-                                if (!await downloadSharePack(res, lang)) return;
-                                onToast(`Downloaded ${res.filename}`);
-                              } catch (err: any) {
-                                onToast(err.message);
-                              }
-                            }}
+                            onClick={() => void shareEntry(memo)}
                           >
                             <Share2 size={13} />
                           </button>
@@ -1089,10 +1169,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                             type="button"
                             className="memo-act-btn"
                             title={t(lang, 'edit')}
-                            onClick={() => {
-                              setEditingId(memo.id);
-                              setEditBody(memo.body);
-                            }}
+                            onClick={() => startEdit(memo)}
                           >
                             <Edit3 size={13.5} />
                           </button>
@@ -1762,6 +1839,16 @@ export const StreamView: React.FC<StreamViewProps> = ({
           )}
         </div>
       </div>
+
+      {entryMenu && (
+        <EntryContextMenu
+          x={entryMenu.x}
+          y={entryMenu.y}
+          label={t(lang, 'entryActions')}
+          items={entryMenuItems(entryMenu)}
+          onClose={closeEntryMenu}
+        />
+      )}
 
       {lightboxUrl && (
         <div className="modal-backdrop" onClick={() => setLightboxUrl(null)}>
