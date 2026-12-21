@@ -6,6 +6,7 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -244,11 +245,13 @@ namespace VerrieraNotesLauncher
             {
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    StopServer();
+                    StopRunningServer();
                     Thread.Sleep(400);
-                    StartServer();
-                    WaitForServer(20000);
-                    tray.ShowBalloonTip(2500, "Verriera Notes", "Server restarted and ready.", ToolTipIcon.Info);
+                    bool ready = StartServer() && WaitForOwnServer(20000);
+                    if (ready)
+                        tray.ShowBalloonTip(2500, "Verriera Notes", "Server restarted and ready.", ToolTipIcon.Info);
+                    else
+                        tray.ShowBalloonTip(5000, "Verriera Notes", "The server did not restart. Open View Server Log for details.", ToolTipIcon.Warning);
                 });
             };
             menu.Items.Add(restartItem);
@@ -422,9 +425,56 @@ namespace VerrieraNotesLauncher
             }
         }
 
+        // Stops the server for this data folder, also one this tray did not start
+        // (an earlier launcher, or a server started by hand), using the control file it writes.
+        private void StopRunningServer()
+        {
+            StopServer();
+            if (!Program.IsServerUp()) return;
+            string control = Path.Combine(Program.DataDir, "server-control.json");
+            string text;
+            try { text = File.ReadAllText(control, Encoding.UTF8); } catch { return; }
+            Match pid = Regex.Match(text, "\"pid\"\\s*:\\s*(\\d+)");
+            Match port = Regex.Match(text, "\"port\"\\s*:\\s*(\\d+)");
+            Match token = Regex.Match(text, "\"token\"\\s*:\\s*\"([0-9A-Za-z_-]+)\"");
+            if (!pid.Success || !token.Success || !port.Success || port.Groups[1].Value != Program.Port) return;
+            Process proc;
+            try { proc = Process.GetProcessById(int.Parse(pid.Groups[1].Value)); } catch { return; }
+            using (proc)
+            {
+                try
+                {
+                    if (!proc.ProcessName.StartsWith("python", StringComparison.OrdinalIgnoreCase)) return;
+                    SendShutdown(token.Groups[1].Value);
+                    if (!proc.WaitForExit(5000))
+                    {
+                        AppendLog("[restart] Server did not stop in time; ending it.\r\n");
+                        proc.Kill();
+                        proc.WaitForExit(2000);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        // Ready only when the server this tray just started answers, not an older one still on the port.
+        private bool WaitForOwnServer(int timeoutMs)
+        {
+            if (!WaitForServer(timeoutMs)) return false;
+            lock (procLock)
+            {
+                return spawnedByUs && serverProc != null && !serverProc.HasExited;
+            }
+        }
+
         private void RequestGracefulShutdown()
         {
-            if (string.IsNullOrEmpty(shutdownToken)) return;
+            SendShutdown(shutdownToken);
+        }
+
+        private void SendShutdown(string token)
+        {
+            if (string.IsNullOrEmpty(token)) return;
             try
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Url + "/api/shutdown");
@@ -432,7 +482,7 @@ namespace VerrieraNotesLauncher
                 req.ContentLength = 0;
                 req.Timeout = 1500;
                 req.ReadWriteTimeout = 1500;
-                req.Headers["X-Shutdown-Token"] = shutdownToken;
+                req.Headers["X-Shutdown-Token"] = token;
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 {
                     resp.Close();
@@ -461,7 +511,7 @@ namespace VerrieraNotesLauncher
         {
             if (exiting) return;
             exiting = true;
-            StopServer();
+            StopRunningServer();
             tray.Visible = false;
             tray.Dispose();
             ExitThread();

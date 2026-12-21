@@ -156,7 +156,7 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
                     return JSONResponse({"error": "Phone access disabled"}, status_code=403)
                 if path not in {"/api/auth/status", "/api/auth/pair"} and not _lan_cookie_valid(request):
                     return JSONResponse({"error": "Pairing PIN required", "needsPair": True}, status_code=401)
-                if path in {"/api/vault/import", "/api/vault/open", "/api/screenpen/launch",
+                if path in {"/api/vault/import", "/api/vault/open", "/api/open-link", "/api/screenpen/launch",
                             "/api/whisper/cloud", "/api/whisper/cloud/transcribe", "/api/shutdown"} or (
                     path == "/api/settings" and request.method != "GET"
                 ):

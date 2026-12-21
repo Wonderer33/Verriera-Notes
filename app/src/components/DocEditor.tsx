@@ -35,6 +35,7 @@ import { ApiError, api } from '../api';
 import { docToHtmlFile, docToMarkdownFile, docToPlainText, downloadBlob, fileNameFor, printDocPage } from '../lib/docFiles';
 import { htmlToMarkdown, markdownToHtml, plainTextToHtml, safeHref, sanitizePastedHtml } from '../lib/docMarkdown';
 import { localeOf, t } from '../lib/i18n';
+import { openExternalLink } from '../lib/openLink';
 import type { Doc, UILanguage } from '../types';
 import { appPrompt } from './AppDialog';
 
@@ -529,7 +530,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     if (link && (e.ctrlKey || e.metaKey || trashed)) {
       e.preventDefault();
       const href = safeHref(link.getAttribute('href') || '');
-      if (href) window.open(href, '_blank', 'noopener,noreferrer');
+      if (href) openExternalLink(href);
       return;
     }
     // Clicking the checkbox area of a checklist item ticks it.

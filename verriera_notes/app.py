@@ -19,7 +19,7 @@ from .api.docs import (
 )
 from .api.storage import api_checks, api_storage, lifespan
 from .api.share import api_share_export, api_share_import
-from .api.system import api_auth_pair, api_auth_status, api_phone_info, api_phone_regenerate_pin, api_shutdown
+from .api.system import api_auth_pair, api_auth_status, api_open_link, api_phone_info, api_phone_regenerate_pin, api_shutdown
 from .api.vault import (
     api_attachment,
     api_bootstrap,
@@ -137,6 +137,7 @@ routes = [
     Route("/api/screenpen/ink", api_screenpen_ink, methods=["GET", "PUT"]),
     Route("/api/screenpen/launch", api_launch_screenpen, methods=["POST"]),
     Route("/api/vault/open", api_open_vault, methods=["POST"]),
+    Route("/api/open-link", api_open_link, methods=["POST"]),
     Route("/api/vault/import", api_import_obsidian, methods=["POST"]),
     Route("/{path:path}", spa_fallback, methods=["GET"]),
 ]

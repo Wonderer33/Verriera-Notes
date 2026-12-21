@@ -60,6 +60,7 @@ import {
 import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from './RichLinkCard';
 import { downloadSharePack } from './SharePackModal';
 import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
+import { openExternalLink } from '../lib/openLink';
 
 export interface VoiceMemoDraftMeta {
   channel: string;
@@ -908,7 +909,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
     const items: MenuEntry[] = [];
     if (link) {
       items.push(
-        { key: 'open-link', label: t(lang, 'openLink'), icon: <ExternalLink size={14} />, run: () => window.open(link, '_blank', 'noopener,noreferrer') },
+        { key: 'open-link', label: t(lang, 'openLink'), icon: <ExternalLink size={14} />, run: () => openExternalLink(link) },
         { key: 'copy-link', label: t(lang, 'copyLink'), icon: <Link2 size={14} />, run: () => void copyAndTell(link) },
         'sep',
       );

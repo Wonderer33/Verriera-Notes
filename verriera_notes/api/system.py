@@ -97,6 +97,25 @@ async def api_phone_regenerate_pin(request: Request):
 _UVICORN_SERVER: Optional[Any] = None
 
 
+async def api_open_link(request: Request):
+    """Open a link in Brave on the host PC (default browser if Brave is missing)."""
+    from .. import browser
+    if not _is_loopback(request):
+        return JSONResponse({"error": "Only allowed from the host PC."}, status_code=403)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    url = browser.safe_web_url(body.get("url") if isinstance(body, dict) else None)
+    if not url:
+        return JSONResponse({"error": "Only http and https links can be opened."}, status_code=400)
+    try:
+        opened = browser.open_link(url)
+    except OSError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
+    return JSONResponse({"ok": True, "browser": opened})
+
+
 async def api_shutdown(request: Request):
     """Graceful loopback-only shutdown endpoint used by the desktop launcher."""
     import hmac

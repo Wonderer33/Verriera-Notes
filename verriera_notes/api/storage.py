@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import tempfile
@@ -27,6 +28,8 @@ from .. import security, writers
 from ..transcription import transcription_queue
 
 BACKUPS = VAULT_DIR.parent / "verriera-backups"
+# Lets the tray launcher stop a server it did not start itself (Restart Server, Quit).
+SERVER_CONTROL = VAULT_DIR.parent / "server-control.json"
 CHECKS = VAULT_DIR / "home-checks.json"
 _lock = threading.Lock()
 _last_error = ""
@@ -158,9 +161,30 @@ async def _writer_heartbeat():
         await asyncio.sleep(writers.HEARTBEAT_SECONDS)
 
 
+def _write_server_control():
+    # Written only while holding the vault lock, so a second server that fails to start
+    # never replaces the running one's details. The token is the one /api/shutdown checks.
+    token = os.environ.get("VERRIERA_NOTES_SHUTDOWN_TOKEN") or secrets.token_hex(16)
+    os.environ["VERRIERA_NOTES_SHUTDOWN_TOKEN"] = token
+    port = int(os.environ.get("VERRIERA_NOTES_PORT", "4177"))
+    try:
+        write_text_atomic(SERVER_CONTROL, json.dumps({"pid": os.getpid(), "port": port, "token": token}))
+    except OSError:
+        logging.exception("Could not write the server control file")
+
+
+def _remove_server_control():
+    try:
+        if json.loads(SERVER_CONTROL.read_text(encoding="utf-8")).get("pid") == os.getpid():
+            SERVER_CONTROL.unlink()
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 @asynccontextmanager
 async def lifespan(app):
     with vault_writer():
+        _write_server_control()
         seed_vault_if_empty()
         if load_settings().get("lanAccess"):
             _load_lan_auth()
@@ -175,6 +199,7 @@ async def lifespan(app):
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             writers.release()
+            _remove_server_control()
 
 
 def _status():

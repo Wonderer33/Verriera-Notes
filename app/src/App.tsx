@@ -112,6 +112,7 @@ import { SharePackModal, downloadSharePack, triggerDownload } from './components
 import { DEFAULT_HOME_CONFIG, HomeView } from './components/HomeView';
 import { PairScreen } from './components/PairScreen';
 import { AppDialogHost, DialogHeading, appConfirm, appPrompt } from './components/AppDialog';
+import { installVideoLinkHandler } from './lib/openLink';
 
 const CHANNEL_COLORS = ['#e5a94c', '#f59e0b', '#34c98b', '#10b981', '#2dd4bf', '#38bdf8', '#60a5fa', '#818cf8', '#a78bfa', '#c084fc', '#f26878'];
 
@@ -296,6 +297,9 @@ export function App() {
   const showToast = React.useCallback((msg: string) => {
     setToast(msg);
   }, []);
+
+  // Video links open in Brave on this PC when it is installed.
+  React.useEffect(() => installVideoLinkHandler(), []);
 
   React.useEffect(() => {
     if (!toast) return;

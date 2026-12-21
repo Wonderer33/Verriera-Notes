@@ -148,6 +148,64 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(ids), 1)
         self.assertEqual(len([m for m in self.app["list_memos"]() if m["id"] in ids]), 1)
 
+    def test_open_link_only_opens_web_links_from_this_pc(self):
+        system = sys.modules["verriera_notes.api.system"]
+        import importlib
+        browser = importlib.import_module("verriera_notes.browser")
+        opened = []
+
+        def call(url, host="127.0.0.1", phone=False):
+            req = Request({"url": url})
+            req.client = type("C", (), {"host": host})()
+            if phone:
+                req.scope = {"scheme": "http", "verriera_phone": True}
+            return asyncio.run(system.api_open_link(req))
+
+        with patch.object(browser, "open_link", side_effect=lambda u: opened.append(u) or "brave"):
+            r = call("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(json.loads(r.body)["browser"], "brave")
+            for bad in ("javascript:alert(1)", "file:///C:/Windows/win.ini", "https://", "",
+                        "https://a.com/x y", "https://a.com/\" & calc", None, 42):
+                self.assertEqual(call(bad).status_code, 400, bad)
+            self.assertEqual(call("https://youtu.be/x", host="192.168.1.42").status_code, 403)
+            self.assertEqual(call("https://youtu.be/x", phone=True).status_code, 403)
+        self.assertEqual(opened, ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"])
+
+        # Brave gets the URL as one argument and no shell; without Brave the default browser opens it.
+        with patch.object(browser, "find_brave", return_value="C:/Brave/brave.exe"), \
+                patch.object(browser.subprocess, "Popen") as popen:
+            self.assertEqual(browser.open_link("https://vimeo.com/1"), "brave")
+            args, kwargs = popen.call_args
+            self.assertEqual(args[0], ["C:/Brave/brave.exe", "https://vimeo.com/1"])
+            self.assertFalse(kwargs.get("shell"))
+        with patch.object(browser, "find_brave", return_value=None), \
+                patch.object(browser.os, "startfile", create=True) as start, \
+                patch.object(browser.webbrowser, "open", return_value=True) as web:
+            self.assertEqual(browser.open_link("https://vimeo.com/2"), "default")
+            self.assertTrue(start.called or web.called)
+
+    def test_server_control_file_lets_the_launcher_stop_this_server(self):
+        storage = sys.modules["verriera_notes.api.storage"]
+        control = storage.SERVER_CONTROL
+        self.assertNotIn(self.app["VAULT_DIR"].resolve(), control.resolve().parents)
+        with patch.dict(os.environ, {"VERRIERA_NOTES_SHUTDOWN_TOKEN": "", "VERRIERA_NOTES_PORT": "4321"}):
+            os.environ.pop("VERRIERA_NOTES_SHUTDOWN_TOKEN")
+            storage._write_server_control()
+            info = json.loads(control.read_text(encoding="utf-8"))
+            self.assertEqual(info["pid"], os.getpid())
+            self.assertEqual(info["port"], 4321)
+            # The file's token is the one /api/shutdown accepts.
+            self.assertEqual(info["token"], os.environ["VERRIERA_NOTES_SHUTDOWN_TOKEN"])
+            self.assertRegex(info["token"], r"^[0-9a-f]{32}$")
+            # Another process's file is left alone; this server's own file is removed on exit.
+            control.write_text(json.dumps({"pid": 1, "token": "t", "port": 4321}), encoding="utf-8")
+            storage._remove_server_control()
+            self.assertTrue(control.is_file())
+            storage._write_server_control()
+            storage._remove_server_control()
+            self.assertFalse(control.exists())
+
     def test_other_pc_marker_warns_and_expires(self):
         from datetime import datetime, timedelta, timezone
         import zipfile
