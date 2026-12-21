@@ -45,6 +45,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Type,
   Volume2,
   VolumeX,
   X,
@@ -52,6 +53,8 @@ import {
 import type { Attachment, CanvasSummary, Channel, Memo, Note, Settings, WhisperStatus } from '../types';
 import { api } from '../api';
 import { MarkdownView } from './MarkdownView';
+import { FormatToolbar } from './FormatToolbar';
+import { applyFormat, formatForKey } from '../lib/textFormat';
 import { formatDateHeading, formatTimeShort, toggleTaskLine, useTTS } from '../lib/tts';
 import { LOCAL_RECORDING_SECONDS, getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
 import { localeOf, t } from '../lib/i18n';
@@ -267,6 +270,20 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const audioInputRef = React.useRef<HTMLInputElement | null>(null);
   const nativeAudioInputRef = React.useRef<HTMLInputElement | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const editTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  // The composer's formatting bar: shown by default on wide screens, kept as the user left it.
+  const [showFormatBar, setShowFormatBar] = React.useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('verriera.formatBar');
+      if (saved !== null) return saved === '1';
+    } catch { /* storage unavailable */ }
+    return typeof window !== 'undefined' && window.matchMedia?.('(min-width: 700px)').matches;
+  });
+  const toggleFormatBar = () =>
+    setShowFormatBar((v) => {
+      try { localStorage.setItem('verriera.formatBar', v ? '0' : '1'); } catch { /* storage unavailable */ }
+      return !v;
+    });
   const endRef = React.useRef<HTMLDivElement | null>(null);
   const { speakingId, speak } = useTTS();
   const lang = settings.uiLanguage || 'en';
@@ -1268,12 +1285,20 @@ export const StreamView: React.FC<StreamViewProps> = ({
 
                       {isEditing ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <FormatToolbar lang={lang} target={editTextareaRef} onChange={setEditBody} />
                           <textarea
+                            ref={editTextareaRef}
                             className="field-textarea"
                             rows={Math.min(10, Math.max(3, editBody.split('\n').length + 1))}
                             value={editBody}
                             onChange={(e) => setEditBody(e.target.value)}
                             onKeyDown={(e) => {
+                              const fmt = formatForKey(e);
+                              if (fmt) {
+                                e.preventDefault();
+                                applyFormat(e.currentTarget, fmt, setEditBody);
+                                return;
+                              }
                               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                                 onUpdateMemo(memo.id, { body: editBody }).then(() => setEditingId(null));
                               }
@@ -1713,6 +1738,16 @@ export const StreamView: React.FC<StreamViewProps> = ({
             </div>
           )}
 
+          {showFormatBar && (
+            <FormatToolbar
+              lang={lang}
+              target={textareaRef}
+              onChange={setDraft}
+              disabled={submitting}
+              className="composer-format-bar"
+            />
+          )}
+
           <textarea
             ref={textareaRef}
             className="composer-textarea"
@@ -1734,6 +1769,12 @@ export const StreamView: React.FC<StreamViewProps> = ({
             onKeyDown={(e) => {
               // Remain focusable during the save without capturing focus back from another control.
               if (submitting || e.nativeEvent.isComposing) return;
+              const fmt = formatForKey(e);
+              if (fmt) {
+                e.preventDefault();
+                applyFormat(e.currentTarget, fmt, setDraft);
+                return;
+              }
               if (acQuery && acItems.length > 0) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
@@ -1810,6 +1851,17 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 onClick={() => fileInputRef.current?.click()}
               >
                 <ImagePlus size={14} />
+              </button>
+
+              <button
+                type="button"
+                className={`comp-btn ${showFormatBar ? 'active' : ''}`}
+                title={t(lang, 'fmtToggle')}
+                aria-label={t(lang, 'fmtToggle')}
+                aria-pressed={showFormatBar}
+                onClick={toggleFormatBar}
+              >
+                <Type size={14} />
               </button>
 
               <button

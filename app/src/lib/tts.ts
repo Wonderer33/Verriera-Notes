@@ -23,7 +23,8 @@ export function useTTS() {
         .replace(/```[\s\S]*?```/g, ' code block ')
         .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
         .replace(/\[\[([^\]]+)\]\]/g, '$1')
-        .replace(/[#*_`>~]/g, ' ')
+        .replace(/<\/?u>/g, ' ')
+        .replace(/[#*_`>~|]/g, ' ')
         .replace(/https?:\/\/\S+/g, ' link ')
         .replace(/\s+/g, ' ')
         .trim();

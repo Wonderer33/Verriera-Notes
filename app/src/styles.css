@@ -1076,6 +1076,114 @@ body.col-resizing * {
   margin: 2px 0;
 }
 
+.md-body ol {
+  margin: 4px 0;
+  padding-left: 22px;
+}
+
+.md-body u {
+  text-underline-offset: 2px;
+}
+
+.md-body s {
+  opacity: 0.75;
+}
+
+/* Small text (-# line) */
+.md-body .md-subtext {
+  font-size: 0.8em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+/* Spoiler: hidden behind a bar until clicked */
+.md-spoiler {
+  border-radius: 4px;
+  padding: 0 2px;
+  cursor: pointer;
+  background: var(--text-muted);
+  transition: background 0.15s;
+}
+
+.md-spoiler:not(.open),
+.md-spoiler:not(.open) * {
+  color: transparent !important;
+}
+
+.md-spoiler:not(.open) * {
+  background: transparent !important;
+  border-color: transparent !important;
+  pointer-events: none;
+}
+
+.md-spoiler:not(.open):hover {
+  background: var(--text-secondary);
+}
+
+.md-spoiler.open {
+  background: rgba(255, 255, 255, 0.08);
+  cursor: auto;
+}
+
+/* Formatting bar for the stream's text boxes */
+.format-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.format-toolbar.composer-format-bar {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.format-btn {
+  width: 28px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.format-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.format-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.format-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+@media (max-width: 480px) {
+  .format-toolbar {
+    gap: 0;
+  }
+
+  .format-btn {
+    width: 26px;
+  }
+
+  .format-sep {
+    margin: 0 2px;
+  }
+}
+
 .wikilink-chip {
   display: inline-flex;
   align-items: center;
@@ -1774,6 +1882,11 @@ body.col-resizing * {
 .comp-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.comp-btn.active {
+  background: var(--bg-active);
+  color: var(--accent);
 }
 
 .comp-btn.recording {

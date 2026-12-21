@@ -5,6 +5,7 @@ import { api, ApiError, saveCalendarItems } from '../api';
 import { emptyItem, readItems, type CalendarItem } from '../lib/calendar';
 import { toIsoDate } from '../lib/tts';
 import { t } from '../lib/i18n';
+import { streamToDocMarkdown } from '../lib/textFormat';
 import { DialogHeading } from './AppDialog';
 
 /** The words of an entry: what was typed, or else the (corrected) transcript of a voice entry. */
@@ -16,17 +17,21 @@ export function entryText(memo: Memo): string {
   return `${body}\n\n${transcript}`;
 }
 
-/** The entry as Markdown for a doc or a calendar item: its text plus links to its pictures and files. */
-export function entryMarkdown(memo: Memo): string {
+/**
+ * The entry as Markdown for a doc or a calendar item: its text plus links to its pictures and files.
+ * For a doc, the stream's own marks (__underline__, ||spoiler||, -# small text) are turned into doc Markdown.
+ */
+export function entryMarkdown(memo: Memo, forDoc = false): string {
   const files = (memo.attachments || []).map((a) =>
     (a.mime || '').startsWith('image/') ? `![${a.name}](${a.url})` : `[${a.name}](${a.url})`);
-  return [entryText(memo), ...files].filter(Boolean).join('\n\n');
+  const text = entryText(memo);
+  return [forDoc ? streamToDocMarkdown(text) : text, ...files].filter(Boolean).join('\n\n');
 }
 
 /** A short title from the first line of an entry, and the rest of it as details. */
 export function splitTitle(text: string, max = 80): { title: string; rest: string } {
   const lines = text.trim().split('\n');
-  const first = lines[0].replace(/^#+\s*|[*_`]+/g, '').replace(/^- \[[ xX]\]\s*/, '').trim().replace(/:$/, '');
+  const first = lines[0].replace(/^(?:-#|#+)\s*|[*_`~]+|\|\||<\/?u>/g, '').replace(/^- \[[ xX]\]\s*/, '').trim().replace(/:$/, '');
   if (first.length <= max) return { title: first, rest: lines.slice(1).join('\n').trim() };
   const cut = first.slice(0, max);
   const space = cut.lastIndexOf(' ');
@@ -159,7 +164,7 @@ export function SendToCalendarDialog({ memo, lang, onClose, onToast }: {
 export function SendToDocDialog({ memo, lang, onClose, onToast }: {
   memo: Memo; lang: UILanguage; onClose: () => void; onToast: (msg: string) => void;
 }) {
-  const text = entryMarkdown(memo);
+  const text = entryMarkdown(memo, true);
   const [mode, setMode] = React.useState<'new' | 'append'>('new');
   const [title, setTitle] = React.useState(() => splitTitle(entryText(memo)).title);
   const [folder, setFolder] = React.useState('');

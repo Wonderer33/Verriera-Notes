@@ -49,6 +49,47 @@ async function test() {
   assert.equal(ids(order.stepCategory(doc, 'a', 'down'), 'categories'), 'b a c');
   assert.equal(ids(order.dropCategory(doc, 'a', 'c', 'after'), 'categories'), 'b c a');
   assert.equal(order.dropCategory(doc, 'a', 'b', 'before'), null);
+
+  // Stream formatting: buttons and shortcuts wrap or unwrap the selection, or change whole lines.
+  const tf = load('lib/textFormat.ts');
+  const fmt = (value, s, e, f) => {
+    const r = tf.formatEdit(value, s, e, f);
+    const next = value.slice(0, r.start) + r.text + value.slice(r.end);
+    return [next, next.slice(r.selStart, r.selEnd), r.selStart];
+  };
+  assert.deepEqual(fmt('say hi now', 4, 6, 'bold'), ['say **hi** now', 'hi', 6]);
+  assert.deepEqual(fmt('say **hi** now', 6, 8, 'bold'), ['say hi now', 'hi', 4]);
+  assert.deepEqual(fmt('say **hi** now', 4, 10, 'bold'), ['say hi now', 'hi', 4]);
+  assert.deepEqual(fmt('say **hi** now', 6, 8, 'italic'), ['say ***hi*** now', 'hi', 7]);
+  assert.deepEqual(fmt('say ***hi*** now', 7, 9, 'italic'), ['say **hi** now', 'hi', 6]);
+  assert.deepEqual(fmt('say hi now', 4, 7, 'underline'), ['say __hi__ now', 'hi', 6]);
+  assert.deepEqual(fmt('ab', 1, 1, 'strike'), ['a~~~~b', '', 3]);
+  assert.deepEqual(fmt('a~~~~b', 3, 3, 'strike'), ['ab', '', 1]);
+  assert.deepEqual(fmt('- one\n- two', 0, 11, 'bold'), ['- **one**\n- **two**', '- **one**\n- **two**', 0]);
+  assert.deepEqual(fmt('- one', 0, 5, 'spoiler'), ['- ||one||', 'one', 4]);
+  assert.equal(fmt('a\nb', 0, 3, 'code')[0], '```\na\nb\n```');
+  assert.equal(fmt('Title', 2, 2, 'bigger')[0], '### Title');
+  assert.equal(fmt('### Title', 6, 6, 'bigger')[0], '## Title');
+  assert.equal(fmt('# Title', 3, 3, 'bigger')[0], '# Title');
+  assert.equal(fmt('## Title', 3, 3, 'smaller')[0], '### Title');
+  assert.equal(fmt('Title', 0, 0, 'smaller')[0], '-# Title');
+  assert.equal(fmt('-# Title', 0, 0, 'smaller')[0], '-# Title');
+  assert.equal(fmt('-# Title', 0, 0, 'bigger')[0], 'Title');
+  assert.equal(fmt('Title', 5, 5, 'bigger')[2], 9, 'the caret stays after the word');
+  assert.equal(fmt('', 0, 0, 'bullet')[0], '- ');
+  assert.equal(fmt('a\nb\n- [ ] c', 0, 9, 'bullet')[0], '- a\n- b\n- [ ] c');
+  assert.equal(fmt('- a\n- b', 0, 7, 'bullet')[0], 'a\nb');
+  assert.equal(fmt('a\n\nb', 0, 4, 'numbered')[0], '1. a\n\n2. b');
+  assert.equal(fmt('a\nb', 0, 2, 'quote')[0], '> a\nb', 'a selection ending at a line break stays on its line');
+  assert.equal(fmt('> a', 0, 0, 'quote')[0], 'a');
+  const key = (k, code, shift = false) => tf.formatForKey({ key: k, code, ctrlKey: true, metaKey: false, shiftKey: shift, altKey: false });
+  assert.equal(key('b', 'KeyB'), 'bold');
+  assert.equal(key('X', 'KeyX', true), 'strike');
+  assert.equal(key('>', 'Period', true), 'bigger');
+  assert.equal(key('k', 'KeyK'), null, 'Ctrl+K stays the command palette');
+  assert.equal(tf.formatForKey({ key: 'b', code: 'KeyB', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }), null);
+  assert.equal(tf.streamToDocMarkdown('-# small __u__ ||s|| `__c__`\n```\n__k__\n```'), 'small <u>u</u> s `__c__`\n```\n__k__\n```');
+
   const checklist = { id: 'm_tour_checklist', body: en.m_tour_checklist, tasks: [{ line: 2, done: false }] };
   const rooms = { categories: [{ id: 'ideas-work', name: en['ideas-work'] }],
     channels: [{ id: 'ideas', name: 'My ideas', description: en.desc_ideas }] };
