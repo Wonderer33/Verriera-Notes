@@ -24,6 +24,7 @@ app/dist/
 *.exe
 *.ico
 *.zip
+*.msix
 release/
 *.log
 .vscode/

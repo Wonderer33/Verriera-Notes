@@ -21,6 +21,7 @@ from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 
 from ..config import (
     APP_ROOT,
+    STORE_EDITION,
     ATTACHMENTS_DIR,
     CANVASES_DIR,
     CHANNELS_DIR,
@@ -88,7 +89,7 @@ def _new_vault_info(settings) -> dict | None:
     standalone = (APP_ROOT / "python").is_dir()
     other = ""
     local = os.environ.get("LOCALAPPDATA")
-    if not standalone and local:
+    if (not standalone or STORE_EDITION) and local:
         # The standalone edition keeps its notes here; someone switching editions may be looking for them.
         candidate = Path(local) / "Verriera Notes" / "vault"
         try:

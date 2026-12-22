@@ -184,12 +184,32 @@ class ReleaseTests(unittest.TestCase):
             info = boot()["newVault"]
             self.assertEqual(info["edition"], "setup")
             self.assertEqual(Path(info["otherVault"]), local / "Verriera Notes" / "vault")
+        # The Store edition points out the ZIP edition's notes too.
+        store = Path(self.app["VAULT_DIR"]).parent / "store"
+        (store / "python").mkdir(parents=True)
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(local)}), \
+                patch.multiple(sys.modules["verriera_notes.api.vault"], APP_ROOT=store, STORE_EDITION=True):
+            info = boot()["newVault"]
+            self.assertEqual(info["edition"], "standalone")
+            self.assertEqual(Path(info["otherVault"]), local / "Verriera Notes" / "vault")
         # Phones never get it, closing it keeps it closed, and an existing vault never shows it.
         self.assertIsNone(boot(host="192.168.1.42")["newVault"])
         self.app["save_settings"]({"newVaultNotice": False})
         self.assertIsNone(boot()["newVault"])
         self.app["seed_vault_if_empty"]()
         self.assertIsNone(boot()["newVault"])
+
+    def test_store_edition_reads_phone_address_beside_the_vault(self):
+        security = sys.modules["verriera_notes.security"]
+        folder = Path(self.app["VAULT_DIR"]).parent
+        app, data = folder / "read-only-app", folder / "notes"
+        app.mkdir()
+        data.mkdir()
+        (app / "phone-https.txt").write_text("app.example.net", encoding="utf-8")
+        (data / "phone-https.txt").write_text("notes.example.net", encoding="utf-8")
+        for store, expected in ((False, "app.example.net"), (True, "notes.example.net")):
+            with patch.multiple(security, APP_ROOT=app, VAULT_DIR=data / "vault", STORE_EDITION=store):
+                self.assertEqual(security.phone_authority(), expected)
 
     def test_open_link_only_opens_web_links_from_this_pc(self):
         system = sys.modules["verriera_notes.api.system"]

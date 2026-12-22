@@ -24,12 +24,18 @@ namespace VerrieraNotesLauncher
     {
         internal static readonly string AppDir = AppDomain.CurrentDomain.BaseDirectory;
         internal static readonly bool Standalone = Directory.Exists(Path.Combine(AppDir, "Files", "python"));
-        internal static readonly string Port = Standalone ? "4187" : "4177";
+        // The Microsoft Store package has this file. Its own port lets it run beside the ZIP editions.
+        internal static readonly bool Store = Standalone && File.Exists(Path.Combine(AppDir, "Files", "store-edition"));
+        private const string ZipPort = "4187";
+        internal static readonly string Port = Store ? "4197" : Standalone ? ZipPort : "4177";
         internal static readonly string Url = "http://127.0.0.1:" + Port;
-        internal static readonly string DataDir = Standalone
-            ? Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Verriera Notes")
-            : ResolveRoot();
-        private static readonly string HealthUrl = Url + "/api/whisper/status";
+        private static readonly string LocalDataDir =
+            Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Verriera Notes");
+        // Windows deletes what a Store app keeps in AppData when it is uninstalled, so those notes live in the user's folder.
+        internal static readonly string DataDir = Store
+            ? Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Verriera Notes")
+            : Standalone ? LocalDataDir : ResolveRoot();
+        private const string HealthPath = "/api/whisper/status";
         private const string MutexName = @"Local\VerrieraNotesDesktopLauncher_v1";
 
         [STAThread]
@@ -50,6 +56,8 @@ namespace VerrieraNotesLauncher
                     return;
                 }
 
+                if (Store && !OfferZipNotes()) return;
+
                 bool noWindow = args.Length > 0 && string.Equals(args[0], "--tray", StringComparison.OrdinalIgnoreCase);
                 Application.Run(new TrayApp(root, noWindow));
             }
@@ -65,11 +73,65 @@ namespace VerrieraNotesLauncher
             return exeDir;
         }
 
+        // First start of the Store edition: offers to copy the notes of the ZIP edition. False: close without starting.
+        private static bool OfferZipNotes()
+        {
+            string target = Path.Combine(DataDir, "vault");
+            string source = Path.Combine(LocalDataDir, "vault");
+            if (Directory.Exists(target) || !File.Exists(Path.Combine(source, "channels.json"))) return true;
+            if (MessageBox.Show(
+                "Notes from the ZIP edition of Verriera Notes are on this PC.\n\nCopy them into this edition? The originals stay where they are, and the two copies are separate from then on.",
+                "Verriera Notes", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return true;
+            while (IsServerUp(ZipPort))
+            {
+                if (MessageBox.Show(
+                    "The ZIP edition is still running. Right-click its icon near the clock, choose Quit Verriera Notes, then press Retry.",
+                    "Verriera Notes", MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) != DialogResult.Retry) return false;
+            }
+            // Copied under another name first, so an interrupted copy is never taken for the whole vault.
+            string partial = Path.Combine(DataDir, "vault-copying");
+            try
+            {
+                if (Directory.Exists(partial)) Directory.Delete(partial, true);
+                CopyFolder(source, partial);
+                Directory.Move(partial, target);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("The notes could not be copied. Nothing was changed in the originals.\n\n" + ex.Message,
+                    "Verriera Notes", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+        }
+
+        private static void CopyFolder(string source, string target)
+        {
+            Directory.CreateDirectory(target);
+            foreach (string file in Directory.GetFiles(source))
+            {
+                // A copy is a new vault: phones pair with it again.
+                string name = Path.GetFileName(file);
+                if (name == "lan_auth.json" || name == "vault-id.json") continue;
+                File.Copy(file, Path.Combine(target, name));
+            }
+            foreach (string folder in Directory.GetDirectories(source))
+            {
+                string name = Path.GetFileName(folder);
+                if (name != ".verriera-writers") CopyFolder(folder, Path.Combine(target, name));
+            }
+        }
+
         public static bool IsServerUp()
+        {
+            return IsServerUp(Port);
+        }
+
+        private static bool IsServerUp(string port)
         {
             try
             {
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(HealthUrl);
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + HealthPath);
                 req.Timeout = 1000;
                 req.ReadWriteTimeout = 1000;
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())

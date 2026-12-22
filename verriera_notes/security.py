@@ -14,15 +14,18 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .config import LAN_AUTH_FILE, MAX_IMPORT_BODY_BYTES, MAX_PAIR_BODY_BYTES, MAX_REQUEST_BODY_BYTES, VAULT_ID_FILE
+from .config import (
+    APP_ROOT, LAN_AUTH_FILE, MAX_IMPORT_BODY_BYTES, MAX_PAIR_BODY_BYTES, MAX_REQUEST_BODY_BYTES, STORE_EDITION, VAULT_DIR, VAULT_ID_FILE,
+)
 from .helpers import write_text_atomic
 from .settings import load_settings
 
 
 
 def phone_authority() -> str:
-    """The HTTPS host name (and port, unless 443) phones use, from phone-https.txt next to server.py."""
-    path = Path(__file__).resolve().parents[1] / "phone-https.txt"
+    """The HTTPS host name (and port, unless 443) phones use, from phone-https.txt next to server.py,
+    or next to the vault in the Store edition."""
+    path = (VAULT_DIR.parent if STORE_EDITION else APP_ROOT) / "phone-https.txt"
     if not path.is_file():
         return ""
     authority = path.read_text(encoding="utf-8-sig").strip().lower().removesuffix(":443")

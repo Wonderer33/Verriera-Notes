@@ -170,6 +170,8 @@ The launcher build uses the Windows .NET Framework C# compiler and regenerates t
 
 To build the standalone ZIP after compiling the launcher and frontend, run `.\.venv\Scripts\python.exe build_standalone.py`. The script downloads the official Python embeddable runtime, verifies its checksum and includes the required packages.
 
+To build the Microsoft Store package from the standalone ZIP, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build_store.ps1`. For a submission, pass `-Identity`, `-Publisher` and `-PublisherName` with the values from Partner Center. The Store edition keeps its notes in `%USERPROFILE%\Verriera Notes`, uses port 4197 and comes without the voice recognition add-on.
+
 To create the original setup-based Windows ZIP after building both parts, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build_share_zip.ps1`. Build from a clean checkout. Inspect the archive before distributing it.
 
 ## Working on the code
@@ -186,6 +188,8 @@ To create the original setup-based Windows ZIP after building both parts, run `p
 If you use an AI coding assistant, give it a fresh checkout with sample data. The generated vault index and navigation guide are for your personal notes. Review any content before sending it to an external model.
 
 ## Data and privacy
+
+In short: your notes stay on your PC. See the [privacy policy](PRIVACY.md) for every feature that goes online.
 
 **Storage and recovery.** Saved notes live in the PC vault. After the first online setup (and pairing on a phone), the browser keeps a versioned app shell and a searchable snapshot in IndexedDB so the app can cold-open offline and show your rooms and notes right away. Pressing **Drop** or stopping a voice recording commits the entry (and audio blob, including recoverable chunks during capture) into IndexedDB immediately — even when the PC is unreachable. Once the PC receives a voice recording, it saves the audio durably in the vault and queues local Whisper transcription in the background; unfinished jobs resume automatically after a server restart, and transcripts stay separate from your typed text and manual transcript corrections. Browser storage is isolated by vault and pairing ID so entries are never sent silently to a different vault or revoked pairing. When entries are pending, use **Download copy** before clearing site data or changing browsers. Browsers cannot guarantee sending after the app is closed on mobile; unsynced items resume automatically on next launch. Clearing browser storage removes local-only entries and audio. Browser persistence is requested where available and does not prevent deliberate deletion. Home checkmarks are merged into `vault/home-checks.json` when you open Home online. Existing vault values take priority over older browser data.
 

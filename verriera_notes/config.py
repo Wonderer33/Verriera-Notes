@@ -11,6 +11,9 @@ APP_ROOT = Path(__file__).resolve().parent.parent
 
 VAULT_DIR = Path(os.environ.get("VERRIERA_NOTES_DATA") or APP_ROOT) / "vault"
 
+# The Microsoft Store package has this file. Its own folder is read-only.
+STORE_EDITION = (APP_ROOT / "store-edition").is_file()
+
 DIST_DIR = APP_ROOT / "app" / "dist"
 
 MEMOS_DIR = VAULT_DIR / "memos"
