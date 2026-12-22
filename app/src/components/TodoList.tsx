@@ -9,6 +9,7 @@ import {
 import { appConfirm } from './AppDialog';
 import { EntryContextMenu, type MenuEntry } from './EntryContextMenu';
 import { renderInline } from './MarkdownView';
+import { MicButton } from './MicButton';
 
 const TAG_LABEL: Record<TaskTag, MessageKey> = { hot: 'tagHot', daily: 'tagDaily', horizon: 'tagHorizon' };
 const TAG_HINT: Record<TaskTag, MessageKey> = { hot: 'tagHotHint', daily: 'tagDailyHint', horizon: 'tagHorizonHint' };
@@ -47,11 +48,14 @@ export function TaskInput({ lang, onAdd, children }: {
   };
   return (
     <form className="todo-add" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-      <textarea ref={input} rows={1} value={text} aria-label={t(lang, 'addTaskPh')} placeholder={t(lang, 'addTaskPh')}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void add(); }
-        }} />
+      <div className="todo-write">
+        <textarea ref={input} rows={1} value={text} aria-label={t(lang, 'addTaskPh')} placeholder={t(lang, 'addTaskPh')}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void add(); }
+          }} />
+        <MicButton value={text} onChange={setText} field={input} line disabled={busy} />
+      </div>
       <div className="todo-add-opts">
         {children}
         <select className="todo-pick" aria-label={t(lang, 'taskTag')} title={t(lang, 'taskTag')} value={tag}

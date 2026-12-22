@@ -75,6 +75,7 @@ import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from '.
 import { downloadSharePack } from './SharePackModal';
 import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 import { SendToCalendarDialog, SendToDocDialog, entryText } from './SendToDialogs';
+import { MicButton } from './MicButton';
 import { openExternalLink } from '../lib/openLink';
 
 export interface VoiceMemoDraftMeta {
@@ -1376,6 +1377,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                             autoFocus
                           />
                           <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                            <MicButton value={editBody} onChange={setEditBody} field={editTextareaRef} />
                             <button type="button" className="btn btn-ghost" onClick={() => setEditingId(null)}>
                               Cancel
                             </button>
@@ -1659,6 +1661,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                 <span style={{ flex: 1, fontSize: 11, color: 'var(--text-muted)' }}>
                                   Enter = new line · Ctrl+Enter = save
                                 </span>
+                                <MicButton value={hlNote} onChange={setHlNote} />
                                 <button type="button" className="btn btn-ghost" style={{ height: 30 }} onClick={() => setHlTargetId(null)}>
                                   {t(lang, 'cancel')}
                                 </button>

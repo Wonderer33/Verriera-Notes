@@ -38,6 +38,7 @@ import { localeOf, t } from '../lib/i18n';
 import { openExternalLink } from '../lib/openLink';
 import type { Doc, UILanguage } from '../types';
 import { appPrompt } from './AppDialog';
+import { MicButton } from './MicButton';
 
 type SaveState = 'saved' | 'saving' | 'dirty' | 'error' | 'conflict';
 type BlockKind = 'p' | 'h1' | 'h2' | 'h3' | 'blockquote' | 'pre' | 'li';
@@ -325,6 +326,20 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       exec('insertHTML', a.outerHTML);
     }
     afterCommand();
+  };
+
+  const insertSpoken = (spoken: string) => {
+    const el = editorRef.current;
+    if (!el || conflictRef.current) return;
+    const selection = window.getSelection();
+    if (!selection?.anchorNode || !el.contains(selection.anchorNode)) {
+      el.focus();
+      selection?.selectAllChildren(el);
+      selection?.collapseToEnd();
+    } else if (document.activeElement !== el) el.focus();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const previous = range?.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.textContent?.[range.startOffset - 1] : '';
+    exec('insertText', (previous && !/\s/.test(previous) ? ' ' : '') + spoken.trim());
   };
 
   const insertImages = async (files: File[]) => {
@@ -681,6 +696,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         {tool(t(lang, 'fmtLink'), <Link2 size={15} />, () => void insertLink())}
         {tool(t(lang, 'fmtImage'), <ImagePlus size={15} />, () => imageInputRef.current?.click())}
         {tool(t(lang, 'fmtClear'), <RemoveFormatting size={15} />, () => { run('removeFormat'); setBlock('p'); })}
+        {!trashed && <MicButton className="doc-mic" onText={insertSpoken} />}
         <span className="doc-toolbar-spacer" />
         <button type="button" className="doc-tool" title={t(lang, 'dlPrint')} aria-label={t(lang, 'dlPrint')} onClick={() => window.print()}>
           <Printer size={15} />

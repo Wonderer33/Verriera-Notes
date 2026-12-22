@@ -11,6 +11,7 @@ import { MarkdownView } from './MarkdownView';
 import { useColumnResize } from '../lib/useColumnResize';
 import { localeOf, t, weekdaysShort } from '../lib/i18n';
 import { downloadSharePack } from './SharePackModal';
+import { MicField } from './MicButton';
 
 interface CalendarViewProps {
   lang: UILanguage;
@@ -419,9 +420,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   }}>{t(lang, kind)}</button>
               ))}
             </div>
-            <input ref={titleRef} className="field-input" aria-label={t(lang, 'calTitle')}
-              placeholder={t(lang, 'calTitle')} value={draft.title}
-              onChange={e => setDraft({ ...draft, title: e.target.value })} />
+            <MicField value={draft.title} onChange={(title) => setDraft((d) => ({ ...d, title }))} field={titleRef} line>
+              <input ref={titleRef} className="field-input" aria-label={t(lang, 'calTitle')}
+                placeholder={t(lang, 'calTitle')} value={draft.title}
+                onChange={e => setDraft({ ...draft, title: e.target.value })} />
+            </MicField>
             {draft.kind !== 'note' && (
               <>
                 <label className="cal-row">
@@ -447,9 +450,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 {invalidTime && <span role="alert">{t(lang, 'calInvalid')}</span>}
               </>
             )}
-            <textarea className="field-textarea" rows={3} aria-label={t(lang, 'calDetails')}
-              placeholder={t(lang, 'calDetails') + ' · Markdown / [[links]]'} value={draft.body}
-              onChange={e => setDraft({ ...draft, body: e.target.value })} />
+            <MicField value={draft.body} onChange={(body) => setDraft((d) => ({ ...d, body }))}>
+              <textarea className="field-textarea" rows={3} aria-label={t(lang, 'calDetails')}
+                placeholder={t(lang, 'calDetails') + ' · Markdown / [[links]]'} value={draft.body}
+                onChange={e => setDraft({ ...draft, body: e.target.value })} />
+            </MicField>
             <div className="cal-row" style={{ justifyContent: 'flex-end' }}>
               {(editing !== null || dirty) && (
                 <button type="button" className="btn btn-ghost" onClick={resetDraft}>{t(lang, 'cancel')}</button>

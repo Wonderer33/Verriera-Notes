@@ -118,6 +118,7 @@ import { entryText } from './components/SendToDialogs';
 import { canStep, dropCategory, dropRoom, placeRoom, roomSteps, stepCategory, stepRoom } from './lib/roomOrder';
 import { installVideoLinkHandler } from './lib/openLink';
 
+import { VoiceContext } from './components/MicButton';
 import { RoomEditor, RoomMark, type RoomTarget } from './components/RoomEditor';
 
 const DEFAULT_STATS: StatsData = {
@@ -317,6 +318,8 @@ export function App() {
     const id = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(id);
   }, [toast]);
+  const voice = React.useMemo(() => ({ settings, whisper, isRemote: Boolean(activeScope?.isRemote), onToast: showToast }),
+    [settings, whisper, activeScope?.isRemote, showToast]);
 
   const updateScope = React.useCallback((scope: ScopeIdentity | null) => {
     activeScopeRef.current = scope;
@@ -1858,6 +1861,7 @@ export function App() {
   }
 
   return (
+    <VoiceContext.Provider value={voice}>
     <div
       className={`app-shell ${railCollapsed ? 'rail-collapsed' : ''}`}
       onContextMenu={e => {
@@ -2833,6 +2837,7 @@ export function App() {
       {toast && <div className="pen-toast">{toast}</div>}
       <AppDialogHost />
     </div>
+    </VoiceContext.Provider>
   );
 }
 

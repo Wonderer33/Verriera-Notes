@@ -8,6 +8,7 @@ import { localeOf, t, weekdaysShort, type MessageKey } from '../lib/i18n';
 import { toIsoDate } from '../lib/tts';
 import type { Channel, Habit, HabitData, Memo, StatsData, UILanguage } from '../types';
 import './habits.css';
+import { MicButton } from './MicButton';
 
 interface Props {
   data?: HabitData;
@@ -37,6 +38,7 @@ export function Habits({ data, today, scopeId, lang, channels, onStats, onQueue,
   const [mode, setMode] = React.useState('daily');
   const [reflect, setReflect] = React.useState<Habit>();
   const [note, setNote] = React.useState('');
+  const noteRef = React.useRef<HTMLInputElement | null>(null);
   const [room, setRoom] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState(false);
@@ -214,7 +216,8 @@ export function Habits({ data, today, scopeId, lang, channels, onStats, onQueue,
           <button title={tr('cancel')} onClick={() => modal.current?.close()}><X size={17}/></button>
         </div>
         {reflect ? <form onSubmit={e => { e.preventDefault(); void check(reflect, { note }); }}>
-          <label>{tr('habitReflect')}<input maxLength={280} value={note} onChange={e => setNote(e.target.value)}/></label>
+          <label>{tr('habitReflect')}<input ref={noteRef} maxLength={280} value={note} onChange={e => setNote(e.target.value)}/></label>
+          <MicButton value={note} onChange={text => setNote(text.slice(0, 280))} field={noteRef} line/>
           <button className="hb-primary" disabled={busy}>{tr('save')}</button>
           {!!rooms.length && <div className="hb-line">
             <select aria-label={tr('stream')} value={room} onChange={e => setRoom(e.target.value)}>

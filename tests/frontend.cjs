@@ -240,7 +240,15 @@ async function test() {
   console.log('Calendar legacy notes, item boundaries, times and completion passed.');
 
   global.window = { SpeechRecognition: class {} };
-  const { resolveVoiceEngine, limitLocalRecording } = load('lib/voice.ts');
+  const { resolveVoiceEngine, limitLocalRecording, addSpoken } = load('lib/voice.ts');
+  // The microphone beside a field adds to what is written, at the cursor or at the end.
+  assert.equal(addSpoken('', ' Buy milk.\n', true).text, 'Buy milk');
+  assert.equal(addSpoken('Buy', 'milk.\nAnd bread', true).text, 'Buy milk. And bread');
+  assert.equal(addSpoken('', 'Wait...', true).text, 'Wait...');
+  assert.equal(addSpoken('One.', 'Two.').text, 'One. Two.');
+  assert.equal(addSpoken('One\n', 'Two').text, 'One\nTwo');
+  assert.deepEqual(addSpoken('red car', 'fast', false, [4, 4]), { text: 'red fast car', cursor: 8 });
+  assert.deepEqual(addSpoken('a bad, day', 'good', false, [2, 5]), { text: 'a good, day', cursor: 6 });
   let expire;
   window.setTimeout = (fn, delay) => { assert.equal(delay, 300000); expire = fn; return 42; };
   window.clearTimeout = id => { assert.equal(id, 42); expire = null; };

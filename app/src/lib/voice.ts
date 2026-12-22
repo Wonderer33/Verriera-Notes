@@ -62,6 +62,16 @@ export function voiceEngineBadge(engine: ResolvedVoiceEngine, whisper: WhisperSt
   return t(lang, 'voiceRecordLabel');
 }
 
+/** Adds spoken words to a text, in place of the selection `at` or else at the end. */
+export function addSpoken(text: string, spoken: string, line = false, at: [number, number] = [text.length, text.length]): { text: string; cursor: number } {
+  let words = spoken.trim();
+  if (line) words = words.replace(/\s+/g, ' ').replace(/([^.])[.。]$/, '$1');
+  const before = text.slice(0, at[0]);
+  const after = text.slice(at[1]);
+  const start = before + (before && !/\s$/.test(before) ? ' ' : '') + words;
+  return { text: start + (after && !/^[\s.,;:!?)]/.test(after) ? ' ' : '') + after, cursor: start.length };
+}
+
 export interface BrowserDictationController {
   stop: () => void;
 }

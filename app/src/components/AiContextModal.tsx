@@ -4,6 +4,7 @@ import type { Category, UILanguage } from '../types';
 import { api } from '../api';
 import { copyToClipboard } from './EntryContextMenu';
 import { Modal } from './SendToDialogs';
+import { MicField } from './MicButton';
 import { t } from '../lib/i18n';
 
 interface AiContextModalProps {
@@ -101,11 +102,13 @@ export const AiContextModal: React.FC<AiContextModalProps> = ({ lang, categories
   return (
     <Modal title={t(lang, 'forYourAi')} context={<><Sparkles size={15} aria-hidden />{t(lang, 'secondBrain')}</>} lang={lang} onClose={close}>
       <p className="ai-text">{t(lang, 'aiIntro')}</p>
-      <label className="field-label">
+      <div className="field-label">
         <span>{t(lang, 'aboutMe')}</span>
-        <textarea className="field-textarea ai-about" rows={5} maxLength={20000} disabled={about === null}
-          placeholder={t(lang, 'aboutMePh')} value={about ?? ''} onChange={(e) => setAbout(e.target.value)} />
-      </label>
+        <MicField value={about ?? ''} onChange={(text) => setAbout(text.slice(0, 20000))} disabled={about === null}>
+          <textarea className="field-textarea ai-about" rows={5} maxLength={20000} disabled={about === null} aria-label={t(lang, 'aboutMe')}
+            placeholder={t(lang, 'aboutMePh')} value={about ?? ''} onChange={(e) => setAbout(e.target.value)} />
+        </MicField>
+      </div>
       <fieldset className="ai-group">
         <legend>{t(lang, 'aiInclude')}</legend>
         {categories.map((c) => check(c.id, c.name, !choice.skip.includes(c.id), () => toggle(c.id)))}

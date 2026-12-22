@@ -48,7 +48,7 @@ Tasks are ordinary Markdown checkboxes, such as `- [ ] Do backtest #hot`, so che
 
 ### For your AI
 
-An AI assistant can help you better when it knows what you are working on. Choose **For your AI** in Brain, write a few lines about yourself and your goals, and pick the sections it may read. Then copy the text into a chat or save it as a file. Verriera Notes sends nothing by itself, but an online AI receives whatever you paste into it.
+This is optional. If you want an AI assistant to know what you are working on, you can choose **For your AI** in Brain, write a few lines about yourself and your goals, and pick the sections it may read. Then copy the text into a chat or save it as a file. Verriera Notes sends nothing by itself, but an online AI receives whatever you paste into it.
 
 An AI app that can read files on your computer can use the vault folder directly. Ask it to start with `AGENTS.md`. Your own introduction is in `ABOUT-ME.md`.
 
@@ -122,6 +122,8 @@ Optional local speech recognition: `.venv/bin/pip install faster-whisper==1.2.1`
 Differences from Windows: the cloud transcription key is stored in plain text in `vault/cloud_key.json` (Windows encrypts it for your user account), and the external screen pen program is Windows-only. The in-app pen works everywhere.
 
 ## Voice languages
+
+When speech to text is set up, a microphone appears beside the places you write: tasks, routines, notes, documents, the calendar and more. It adds what you say to the text and keeps no audio. Without speech to text these buttons are hidden, and Stream can still save a voice clip.
 
 Transcription accepts every language Whisper supports (about 100). Pick one under **Settings → Default Language**, or click the language button next to the microphone. **Retry** on a voice entry offers the same list. What **Auto-detect** does depends on the voice engine:
 

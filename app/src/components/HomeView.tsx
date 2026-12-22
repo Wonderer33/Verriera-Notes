@@ -42,6 +42,27 @@ import { localeOf, t, type MessageKey } from '../lib/i18n';
 import { toIsoDate } from '../lib/tts';
 import { plainText, taskSections, toggleTaskLine, type TaskRow } from '../lib/tasks';
 import { HotBadge, TaskInput } from './TodoList';
+import { MicButton, MicField } from './MicButton';
+
+/** The line that adds an item to a list on Home. */
+function InlineAdd({ placeholder, value, onChange, onAdd }: {
+  placeholder: string; value: string; onChange: (text: string) => void; onAdd: (item: string) => void;
+}) {
+  const field = React.useRef<HTMLInputElement | null>(null);
+  const add = () => {
+    if (!value.trim()) return;
+    onAdd(value.trim());
+    onChange('');
+  };
+  return (
+    <div className="hm-inline-add">
+      <input ref={field} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
+      <MicButton value={value} onChange={onChange} field={field} line />
+      <button type="button" aria-label={placeholder} onClick={add}><Plus size={13} /></button>
+    </div>
+  );
+}
 
 export const DEFAULT_HOME_CONFIG: HomeConfig = {
   title: 'Verriera Notes',
@@ -725,29 +746,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             ))}
           </div>
-          <div className="hm-inline-add">
-            <input
-              placeholder={t(lang, 'addRoutinePh')}
-              value={routineInput}
-              onChange={(e) => setRoutineInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && routineInput.trim()) {
-                  patchCfg({ routine: [...cfg.routine, routineInput.trim()] });
-                  setRoutineInput('');
-                }
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (!routineInput.trim()) return;
-                patchCfg({ routine: [...cfg.routine, routineInput.trim()] });
-                setRoutineInput('');
-              }}
-            >
-              <Plus size={13} />
-            </button>
-          </div>
+          <InlineAdd placeholder={t(lang, 'addRoutinePh')} value={routineInput} onChange={setRoutineInput}
+            onAdd={(item) => patchCfg({ routine: [...cfg.routine, item] })} />
         </>
       );
     }
@@ -895,12 +895,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="hm-card-label">
             <span>{custom.title}</span>
           </div>
-          <textarea
-            className="hm-custom-textarea"
-            placeholder={t(lang, 'customNotePh')}
-            value={custom.content || ''}
-            onChange={(e) => updateCustomWidget(custom.id, { content: e.target.value })}
-          />
+          <MicField value={custom.content || ''} onChange={(text) => updateCustomWidget(custom.id, { content: text })}>
+            <textarea
+              className="hm-custom-textarea"
+              placeholder={t(lang, 'customNotePh')}
+              value={custom.content || ''}
+              onChange={(e) => updateCustomWidget(custom.id, { content: e.target.value })}
+            />
+          </MicField>
         </>,
         custom
       );
@@ -951,29 +953,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               );
             })}
           </div>
-          <div className="hm-inline-add">
-            <input
-              placeholder={t(lang, 'addItemPh')}
-              value={itemVal}
-              onChange={(e) => setCustomItemInputs((p) => ({ ...p, [custom.id]: e.target.value }))}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && itemVal.trim()) {
-                  updateCustomWidget(custom.id, { items: [...items, itemVal.trim()] });
-                  setCustomItemInputs((p) => ({ ...p, [custom.id]: '' }));
-                }
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (!itemVal.trim()) return;
-                updateCustomWidget(custom.id, { items: [...items, itemVal.trim()] });
-                setCustomItemInputs((p) => ({ ...p, [custom.id]: '' }));
-              }}
-            >
-              <Plus size={13} />
-            </button>
-          </div>
+          <InlineAdd placeholder={t(lang, 'addItemPh')} value={itemVal}
+            onChange={(text) => setCustomItemInputs((p) => ({ ...p, [custom.id]: text }))}
+            onAdd={(item) => updateCustomWidget(custom.id, { items: [...items, item] })} />
         </>,
         custom
       );
@@ -1117,22 +1099,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {/* Optional Inline Quick Entry */}
           {quickOpen && (
             <div className="hm-popover-card">
-              <textarea
-                autoFocus
-                rows={2}
-                className="field-textarea"
-                placeholder={t(lang, 'quickEntryPh')}
-                disabled={quickSaving}
-                value={quickText}
-                onChange={(e) => setQuickText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleQuickSave();
-                  }
-                  if (e.key === 'Escape') setQuickOpen(false);
-                }}
-              />
+              <MicField value={quickText} onChange={setQuickText} disabled={quickSaving}>
+                <textarea
+                  autoFocus
+                  rows={2}
+                  className="field-textarea"
+                  placeholder={t(lang, 'quickEntryPh')}
+                  disabled={quickSaving}
+                  value={quickText}
+                  onChange={(e) => setQuickText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleQuickSave();
+                    }
+                    if (e.key === 'Escape') setQuickOpen(false);
+                  }}
+                />
+              </MicField>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <select
                   className="field-select"

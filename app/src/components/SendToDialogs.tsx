@@ -7,6 +7,7 @@ import { toIsoDate } from '../lib/tts';
 import { t } from '../lib/i18n';
 import { streamToDocMarkdown } from '../lib/textFormat';
 import { DialogHeading } from './AppDialog';
+import { MicField } from './MicButton';
 
 /** The words of an entry: what was typed, or else the (corrected) transcript of a voice entry. */
 export function entryText(memo: Memo): string {
@@ -119,8 +120,10 @@ export function SendToCalendarDialog({ memo, lang, onClose, onToast }: {
             <input type="date" className="field-input" value={date} required
               onChange={(e) => setDate(e.target.value)} />
           </label>
-          <input className="field-input" aria-label={t(lang, 'calTitle')} placeholder={t(lang, 'calTitle')}
-            value={draft.title} autoFocus onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+          <MicField value={draft.title} onChange={(title) => setDraft((d) => ({ ...d, title }))} line>
+            <input className="field-input" aria-label={t(lang, 'calTitle')} placeholder={t(lang, 'calTitle')}
+              value={draft.title} autoFocus onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+          </MicField>
           {draft.kind !== 'note' && (
             <>
               <label className="cal-row">
@@ -146,9 +149,11 @@ export function SendToCalendarDialog({ memo, lang, onClose, onToast }: {
               {invalidTime && <span role="alert">{t(lang, 'calInvalid')}</span>}
             </>
           )}
-          <textarea className="field-textarea" rows={4} aria-label={t(lang, 'calDetails')}
-            placeholder={t(lang, 'calDetails')} value={draft.body}
-            onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
+          <MicField value={draft.body} onChange={(body) => setDraft((d) => ({ ...d, body }))}>
+            <textarea className="field-textarea" rows={4} aria-label={t(lang, 'calDetails')}
+              placeholder={t(lang, 'calDetails')} value={draft.body}
+              onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
+          </MicField>
           <div className="cal-row" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-ghost" onClick={onClose}>{t(lang, 'cancel')}</button>
             <button type="submit" className="btn btn-primary" disabled={!canSave}>

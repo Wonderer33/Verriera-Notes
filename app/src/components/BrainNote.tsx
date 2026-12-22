@@ -6,6 +6,7 @@ import { appConfirm } from './AppDialog';
 import { EntryContextMenu, type MenuEntry } from './EntryContextMenu';
 import { MarkdownView } from './MarkdownView';
 import { downloadSharePack } from './SharePackModal';
+import { MicButton } from './MicButton';
 import { SaveConflict } from './SaveConflict';
 import { noteBase, saveNoteEdit, type NoteBase } from '../lib/noteSaves';
 import { t } from '../lib/i18n';
@@ -81,6 +82,7 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
   const [choosing, setChoosing] = React.useState(false);
   const [reading, setReading] = React.useState(!start && !!note?.body.trim());
   const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
+  const bodyRef = React.useRef<HTMLTextAreaElement | null>(null);
   const { speakingId, speak } = useTTS();
 
   // What is on screen now, for saves that finish later or run after closing.
@@ -288,6 +290,7 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
         {!conflict && (!note || state === 'failed' || (start && state === 'waiting')) && (
           <button type="button" className="btn btn-primary brain-small" onClick={() => void save()}>{t(lang, 'save')}</button>
         )}
+        {!reading && <MicButton value={body} onChange={(text) => change({ body: text })} field={bodyRef} />}
         {body.trim() && (
           <button type="button" className="icon-btn" title={t(lang, reading ? 'brainEdit' : 'brainRead')} aria-label={t(lang, reading ? 'brainEdit' : 'brainRead')} onClick={() => setReading((r) => !r)}>
             {reading ? <Pencil size={14} /> : <Eye size={14} />}
@@ -322,7 +325,7 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
           <MarkdownView text={body} onWikilink={onWikilink} onTag={onTag} onChannel={onOpenChannel} />
         </div>
       ) : (
-        <textarea className="note-editor-area" placeholder={t(lang, 'brainNotePh')} aria-label={t(lang, 'brainNotePh')} value={body}
+        <textarea ref={bodyRef} className="note-editor-area" placeholder={t(lang, 'brainNotePh')} aria-label={t(lang, 'brainNotePh')} value={body}
           onChange={(e) => change({ body: e.target.value })}
           onKeyDown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); }

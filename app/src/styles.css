@@ -1819,6 +1819,15 @@ dialog.room-editor {
   cursor: default;
 }
 
+/* The microphone beside or inside other writing fields. It only exists when speech to text is set up. */
+.mic-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 1px; }
+.mic-field { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.mic-field > .mic-btn { position: absolute; top: 5px; right: 6px; }
+.mic-field > textarea ~ .mic-btn { right: 14px; }
+.mic-field.has-mic > input { padding-right: 46px; }
+.mic-field.has-mic > textarea { padding-right: 54px; }
+.hb-dialog .mic-btn { align-self: flex-start; }
+
 .composer-send-btn {
   height: 30px;
   padding: 0 11px;
@@ -3360,8 +3369,9 @@ select.lang-chip:focus {
   margin-bottom: 12px;
 }
 .todo-add:focus-within { border-color: var(--border-accent); }
+.todo-write { display: flex; align-items: center; gap: 6px; flex: 1 1 190px; min-width: 0; }
 .todo-add textarea {
-  flex: 1 1 190px;
+  flex: 1 1 auto;
   min-width: 0;
   resize: none;
   border: 0;
