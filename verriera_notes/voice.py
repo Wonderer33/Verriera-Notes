@@ -37,12 +37,17 @@ def _add_cuda_dlls() -> None:
                     os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
 
 
-def auto_languages(ui_language: str) -> Optional[Tuple[str, ...]]:
-    """Languages auto-detect chooses between: English and the interface language, or any (None) for an English UI.
+def auto_languages(ui_language: str, spoken: Any = None) -> Optional[Tuple[str, ...]]:
+    """Languages auto-detect chooses between: the ones the user speaks, when they are set.
+
+    Otherwise English and the interface language, or any (None) for an English UI.
 
     Narrowing the choice keeps short, code-switched clips (for example English and Bulgarian) from being
     mistaken for a close neighbour such as Russian or Macedonian.
     """
+    chosen = [lang for lang in spoken if lang in WHISPER_LANGUAGES] if isinstance(spoken, list) else []
+    if chosen:
+        return tuple(dict.fromkeys(chosen))
     if ui_language in WHISPER_LANGUAGES and ui_language != "en":
         return ("en", ui_language)
     return None
@@ -115,6 +120,8 @@ WINDOW_SECONDS = 29
 LANGUAGE_SECONDS = 10
 SWITCH_COST = 2.0
 SHORT_CLIP_SECONDS = 6.0
+# Below this share the sound of a short clip does not settle its language, so the two likeliest are both tried.
+SURE_SHARE = 0.8
 
 Span = Tuple[int, int]
 
@@ -228,6 +235,12 @@ def _confirmed_runs(model, audio, runs, main: str) -> List[Tuple[str, List[Span]
         else:
             kept.append((lang, list(spans)))
     return kept
+
+
+def _surer_language(model, audio, first: str, second: str) -> str:
+    """The language Whisper writes this clip in with more confidence; `first` when they are equal."""
+    other = _hear(model, audio, second, prompt=False)[2]
+    return second if other > _hear(model, audio, first, prompt=False)[2] else first
 
 
 class WhisperService:
@@ -379,7 +392,7 @@ class WhisperService:
             raise VoiceSettingsError("Unsupported language. Use auto or a Whisper language code such as en, es or de.")
 
         st = load_settings()
-        candidates = auto_languages(str(st.get("uiLanguage") or "en"))
+        candidates = auto_languages(str(st.get("uiLanguage") or "en"), st.get("spokenLanguages"))
         installed = self.installed_models()
         target_model = model_name or st.get("whisperModel") or (installed[0] if installed else detect_hardware()["recommendedModel"])
         english_only = is_english_only(target_model)
@@ -435,6 +448,10 @@ class WhisperService:
                         detected = "en"
                     elif candidates is None and share < 0.35:
                         detected = "en"  # No language stands out at any length: that is a guess, not a detection.
+                    if short and candidates and len(candidates) > 1 and share < SURE_SHARE:
+                        # The wrong choice here would not garble the words but translate them.
+                        second, _ = pick_language(totals.items(), [lang for lang in candidates if lang != detected])
+                        detected = _surer_language(model, audio, detected, second)
                     if mixed:
                         heard = (pick_language(probs.items(), candidates) for _, probs in windows)
                         others = sorted({lang for lang, p in heard if p >= 0.3 and lang != detected})

@@ -397,6 +397,8 @@ export interface Settings {
   whisperModel: string;
   /** 'auto' or a Whisper language code (see lib/languages.ts). */
   whisperLanguage: DictationLanguage;
+  /** Auto-detect chooses only between these. Empty: English and the interface language, or any. */
+  spokenLanguages?: DictationLanguage[];
   whisperMixed: boolean;
   saveAudioClips: boolean;
   streamOrder: 'chat' | 'feed';

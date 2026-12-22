@@ -833,6 +833,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(auto_languages("bg"), ("en", "bg"))
         self.assertEqual(auto_languages("es"), ("en", "es"))
         self.assertIsNone(auto_languages("en"))
+        # The languages the user speaks decide, whatever the interface; unknown values are ignored.
+        self.assertEqual(auto_languages("en", ["bg", "en", "bg", "xx", None]), ("bg", "en"))
+        self.assertEqual(auto_languages("de", ["bg"]), ("bg",))
+        self.assertIsNone(auto_languages("en", ["xx"]))
+        self.assertIsNone(auto_languages("en", "bg"))
+        self.assertEqual(self.app["load_settings"]()["spokenLanguages"], [])
         probs = [("ru", 0.5), ("bg", 0.3), ("en", 0.1), ("es", 0.1)]
         # A Bulgarian interface keeps auto-detect on English/Bulgarian even when Russian scores higher.
         self.assertEqual(pick_language(probs, ("en", "bg"))[0], "bg")
@@ -1719,6 +1725,46 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertFalse(calls[-1]["vad_filter"])
         self.assertNotIn("initial_prompt", calls[-1])
+
+    def test_short_clip_with_spoken_languages(self):
+        from types import SimpleNamespace
+        service = self.app["whisper_service"]
+        heard = []
+        probs, surety = {}, {}
+
+        class FakeModel:
+            def transcribe(self, audio, **kwargs):
+                lang = kwargs.get("language")
+                if lang is None:
+                    return [], SimpleNamespace(all_language_probs=list(probs.items()))
+                heard.append(lang)
+                return [SimpleNamespace(text=lang, avg_logprob=surety.get(lang, -1.0))], SimpleNamespace(language=lang)
+
+        service._model, service._model_name, service._device = FakeModel(), "large-v3", "cuda"
+        samples = [0.0] * int(self.app["SAMPLE_RATE"] * 2.6)
+
+        def run(new_probs, new_surety=None, spoken=("en", "bg"), mixed=True):
+            heard.clear(), probs.clear(), surety.clear()
+            probs.update(new_probs), surety.update(new_surety or {})
+            self.app["save_settings"]({"uiLanguage": "en", "spokenLanguages": list(spoken)})
+            with patch.object(type(service), "available", return_value=True), \
+                    patch.dict(type(service).transcribe.__globals__, {"decode_audio": lambda d: samples}):
+                return service.transcribe(b"audio", "auto", model_name="large-v3", mixed=mixed)["text"]
+
+        # A short Bulgarian phrase that sounds like Portuguese is no longer translated into English.
+        weak = {"pt": 0.35, "bg": 0.2, "en": 0.02}
+        self.assertEqual(run(weak, spoken=()), "en")
+        self.assertEqual(run(weak), "bg")
+        self.assertEqual(heard, ["bg"])
+        # When the sound does not settle it, both are tried and the surer one stays; a tie keeps the likelier one.
+        unsure = {"en": 0.3, "bg": 0.2}
+        self.assertEqual(run(unsure, {"en": -0.9, "bg": -0.3}), "bg")
+        self.assertEqual(run(unsure, {"en": -0.3, "bg": -0.9}, mixed=False), "en")
+        self.assertEqual(run(unsure), "en")
+        # A clear language is not questioned, and one spoken language leaves nothing to choose.
+        self.assertEqual(run({"en": 0.9, "bg": 0.05}, {"en": -0.9, "bg": -0.1}), "en")
+        self.assertEqual(run(unsure, spoken=("bg",)), "bg")
+        self.assertEqual(heard, ["bg"])
 
     def test_voice_windows_and_language_switches(self):
         from types import SimpleNamespace

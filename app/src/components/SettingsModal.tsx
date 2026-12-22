@@ -9,7 +9,7 @@ import { api, type StorageInfo } from '../api';
 import { requestPersistence } from '../lib/sync';
 import { browserSpeechSupported, getBrowserCapabilities, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
 import { t, UI_LANGUAGES } from '../lib/i18n';
-import { sortedLanguages, type DictationLanguage } from '../lib/languages';
+import { languageName, sortedLanguages, type DictationLanguage } from '../lib/languages';
 
 function StoragePanel({ lang, host }: { lang: UILanguage; host: boolean }) {
   const [info, setInfo] = React.useState<StorageInfo>();
@@ -211,6 +211,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const autoBadge = voiceEngineBadge(resolveVoiceEngine({ ...settings, voiceEngine: 'auto' }, whisper), whisper, lang);
   const hasBrowser = browserSpeechSupported();
   const caps = getBrowserCapabilities();
+  const spoken = settings.spokenLanguages || [];
   const isCpuLarge = !whisper.cuda && (settings.whisperModel || '').includes('large');
 
   const handleSaveCloud = async () => {
@@ -410,6 +411,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span style={{ fontSize: 11.2, color: 'var(--text-muted)', lineHeight: 1.45 }}>{t(lang, 'langAutoHint')}</span>
               </label>
             </div>
+
+            {whisper.available && settings.whisperLanguage === 'auto' && (
+              <div className="field-label">
+                {t(lang, 'spokenLanguages')}
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                  {spoken.map((code) => (
+                    <button key={code} type="button" className="pill-tab active"
+                      title={`${t(lang, 'spokenRemove')}: ${languageName(code, lang)}`} aria-label={`${t(lang, 'spokenRemove')}: ${languageName(code, lang)}`}
+                      onClick={() => onSave({ spokenLanguages: spoken.filter((x) => x !== code) })}>
+                      {languageName(code, lang)} <X size={12} />
+                    </button>
+                  ))}
+                  <select className="field-select" style={{ width: 'auto', flex: '1 1 150px' }} value="" aria-label={t(lang, 'spokenAdd')}
+                    onChange={(e) => onSave({ spokenLanguages: [...spoken, e.target.value as DictationLanguage] })}>
+                    <option value="" disabled>{t(lang, 'spokenAdd')}</option>
+                    {sortedLanguages(lang).filter(({ code }) => !spoken.includes(code as DictationLanguage)).map(({ code, name }) => (
+                      <option key={code} value={code}>{name}</option>
+                    ))}
+                  </select>
+                </div>
+                <span style={{ fontSize: 11.2, color: 'var(--text-muted)', lineHeight: 1.45 }}>{t(lang, 'spokenHint')}</span>
+              </div>
+            )}
 
             {whisper.available && (
               <>

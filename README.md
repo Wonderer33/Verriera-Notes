@@ -129,7 +129,7 @@ Transcription accepts every language Whisper supports (about 100). Pick one unde
 
 | Engine | Auto-detect |
 |---|---|
-| Local Whisper | Chooses between English and the interface language, which keeps mixed-language dictation (for example English and Bulgarian) accurate. With an English interface it detects any language. |
+| Local Whisper | Chooses between the languages under **Settings → Languages I speak**, which keeps short phrases and mixed-language dictation (for example English and Bulgarian) accurate. With none added, it chooses between English and the interface language, or any language when the interface is English. |
 | Cloud (Groq or OpenAI) | The provider detects the language. |
 | Browser live dictation | Listens in English. Pick a language to dictate in anything else. |
 

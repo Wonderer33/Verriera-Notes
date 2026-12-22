@@ -42,6 +42,7 @@ def default_settings() -> Dict[str, Any]:
         "voiceEngine": "auto",  # "auto" | "local" | "cloud" | "browser" | "record"
         "whisperModel": preferred,
         "whisperLanguage": "auto",
+        "spokenLanguages": [],  # auto-detect chooses only between these; empty: see voice.auto_languages
         "whisperMixed": True,
         "saveAudioClips": True,
         "streamOrder": "chat",  # "chat" (oldest->newest) or "feed" (newest->oldest)
