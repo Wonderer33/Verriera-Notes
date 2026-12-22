@@ -807,6 +807,56 @@ async function test() {
   assert.equal(c.shown[0].viewport.x, 9);
   assert.equal(c.queue.conflict('b1'), null);
   assert.equal(c.names(), 'other');
+
+  // Changes are saved together on a clock, or at once with flush. Moving the view is never shown as unsaved.
+  pc = makePc(board);
+  const lists = [];
+  const slow = canvasSaves.createCanvasSaves(async (id, d) => ({ canvas: await pc.save(id, d), list: [] }), 200);
+  slow.listen({ onSaved: l => lists.push(l), onError: () => assert.fail('a lost view is not an error') });
+  const slowDoc = await slow.open('b1', async () => pc.stored);
+  slow.schedule({ ...slowDoc, viewport: { x: 1, y: 1, zoom: 1 } });
+  assert.equal(slow.status(), 'saved');
+  await slow.flush();
+  assert.equal(pc.sent.length, 1);
+  assert.equal(lists.length, 0);
+  pc.lose = 'request';
+  slow.schedule({ ...slowDoc, viewport: { x: 2, y: 2, zoom: 1 } });
+  await slow.flush();
+  assert.equal(slow.status(), 'saved');
+  pc.lose = '';
+  for (const names of [['a'], ['a', 'b'], ['a', 'b', 'c']]) {
+    slow.schedule({ ...slowDoc, nodes: names.map(node) });
+    await settle();
+  }
+  assert.equal(slow.status(), 'saving');
+  await new Promise(r => setTimeout(r, 260));
+  assert.equal(pc.sent.length, 3, 'three quick edits are one save');
+  assert.equal(pc.stored.nodes.length, 3);
+  assert.equal(slow.status(), 'saved');
+  // An edit undone while it is being sent still has to be saved back.
+  const opened3 = { ...slowDoc, nodes: ['a', 'b', 'c'].map(node) };
+  slow.schedule(opened3);
+  await slow.flush();
+  slow.schedule({ ...slowDoc, nodes: [node('x')] });
+  const sending = slow.flush();
+  await Promise.resolve();
+  slow.schedule(opened3);
+  assert.equal(slow.status(), 'saving');
+  await sending;
+  await slow.flush();
+  assert.equal(pc.stored.nodes.length, 3);
+  // flush leaves a failed save alone unless asked to retry.
+  slow.listen({});
+  pc.lose = 'request';
+  slow.schedule({ ...slowDoc, nodes: [node('y')] });
+  await slow.flush();
+  assert.equal(slow.status(), 'unsaved');
+  pc.lose = '';
+  await slow.flush();
+  assert.equal(slow.status(), 'unsaved');
+  await slow.flush(true);
+  assert.equal(slow.status(), 'saved');
+  assert.equal(pc.stored.nodes[0].id, 'y');
   console.log('Notes and canvases edited on two devices passed.');
 }
 let frontendTestFinished = false;

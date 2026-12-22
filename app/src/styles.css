@@ -2573,6 +2573,9 @@ select.lang-chip:focus {
   top: 14px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+  overflow-x: auto;
+  scrollbar-width: none;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -2615,23 +2618,89 @@ select.lang-chip:focus {
   margin: 0 3px;
 }
 
-.canvas-style-panel {
+.canvas-view { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
+.canvas-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.canvas-body { flex: 1; min-height: 0; display: flex; }
+.canvas-list .docs-list-head { padding-top: 10px; }
+.canvas-list .docs-item-meta { margin-top: 3px; }
+
+.canvas-bar {
+  position: relative;
+  width: 44px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-right: 1px solid var(--border);
+  background: var(--bg-rail);
+}
+.canvas-bar .cv-tool-btn, .canvas-floating-tools .cv-tool-btn { flex-shrink: 0; }
+.canvas-bar .cv-divider { flex-shrink: 0; width: 20px; height: 1px; margin: 4px 0; }
+.cv-tool-btn.recording, .cv-tool-btn.danger:hover { color: var(--rose); }
+.cv-chip { width: 17px; height: 17px; border-radius: 5px; border: 1px solid var(--text-muted); }
+.cv-chip.stroke { border-width: 3px; border-radius: 50%; }
+.cv-count { font-size: 11px; font-weight: 600; color: var(--accent); }
+
+.canvas-flyout {
   position: absolute;
-  left: 14px;
-  top: 66px;
-  width: 214px;
+  left: 8px;
+  width: 176px;
   padding: 11px 12px;
   border-radius: 12px;
   background: var(--theme-elevated, rgba(19, 23, 31, 0.94));
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-lg);
   backdrop-filter: blur(12px);
-  z-index: 20;
+  z-index: 26;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  font-size: 12px;
+}
+.canvas-flyout-title { font-weight: 600; color: var(--text-secondary); }
+.canvas-flyout .swatch { width: 24px; height: 24px; border-width: 1px; }
+.canvas-flyout input[type="range"] { width: 100%; accent-color: var(--accent); }
+.canvas-flyout .pill-tab { justify-content: center; }
+.canvas-bg-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.canvas-bg-options button {
+  display: grid;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
   font-size: 11.5px;
 }
+.canvas-bg-options button:hover { background: var(--bg-hover); }
+.canvas-bg-options button.active { background: var(--accent-soft); border-color: var(--border-accent); color: var(--text-primary); }
+.canvas-bg-sample { height: 38px; border-radius: 5px; border: 1px solid var(--border-strong); background: #090b0f; }
+.canvas-bg-sample.dots { background: radial-gradient(rgba(255, 255, 255, 0.5) 1px, #090b0f 1.4px) 0 0 / 8px 8px; }
+.canvas-bg-sample.grid {
+  background: linear-gradient(rgba(255, 255, 255, 0.22) 1px, transparent 1px) 0 0 / 9px 9px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.22) 1px, transparent 1px) 0 0 / 9px 9px, #090b0f;
+}
+.canvas-bg-sample.white { background: #f8fafc; }
+
+.canvas-save-state {
+  padding: 2px 6px;
+  border: 0;
+  border-left: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.canvas-save-state:hover { color: var(--text-primary); }
+.canvas-save-state.unsaved { color: var(--rose); }
+
+/* The canvas needs its height more than a title; phones keep the bar for its menu button. */
+@media (min-width: 781px) { .topbar.phone-only { display: none; } }
 
 .swatch-row {
   display: flex;
@@ -4323,15 +4392,7 @@ select.lang-chip:focus {
 
   /* Canvas floating toolbar scroll */
   .canvas-floating-tools {
-    max-width: calc(100vw - 16px);
-    overflow-x: auto;
     top: 8px;
-  }
-
-  .canvas-style-panel {
-    top: 58px;
-    left: 8px;
-    max-width: calc(100vw - 16px);
   }
 
   /* Modals fit phone cleanly */
@@ -5026,6 +5087,14 @@ select.lang-chip:focus {
   .docs-view.has-doc .docs-list { display: none; }
   .docs-view:not(.has-doc) .docs-editor-pane { display: none; }
   .docs-list { border-right: 0; }
+  .canvas-list {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(300px, 86%) !important;
+    z-index: 40;
+    border-right: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+  }
   .docs-back {
     display: inline-flex;
     align-items: center;

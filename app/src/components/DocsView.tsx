@@ -37,7 +37,7 @@ const LIST_COLLAPSED_KEY = 'atrium.docsListCollapsed';
 
 const folderLabel = (folder: string) => folder.split('/').pop() || folder;
 
-function relativeDate(iso: string, lang: UILanguage): string {
+export function relativeDate(iso: string, lang: UILanguage): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const now = new Date();

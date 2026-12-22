@@ -1283,6 +1283,14 @@ class ReleaseTests(unittest.TestCase):
         view = {"x": 5, "y": 6, "zoom": 2}
         moved = save(nodes=box("PC"), viewport=view, expectedUpdated=pc["updated"])["canvas"]
         self.assertEqual((moved["updated"], stored()["viewport"]), (pc["updated"], view))
+        # It rewrites only the canvas file, and saving the same thing again writes nothing.
+        with patch.dict(self.app["save_canvas"].__globals__, {"write_text_atomic": lambda path, _: written.append(path.name)}):
+            written = []
+            save(nodes=box("PC"), viewport={**view, "x": 7}, expectedUpdated=pc["updated"])
+            self.assertEqual(written, [f"{first['id']}.canvas.json"])
+            written.clear()
+            save(nodes=box("PC"), viewport=view, expectedUpdated=pc["updated"])
+            self.assertEqual(written, [])
         versions = [pc["updated"]]
         for n in range(4):
             versions.append(save(nodes=box(str(n)), expectedUpdated=versions[-1])["canvas"]["updated"])

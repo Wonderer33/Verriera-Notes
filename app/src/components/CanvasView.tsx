@@ -1,6 +1,7 @@
 import { starterShape } from '../lib/starter';
 import React from 'react';
 import {
+  ALargeSmall,
   ArrowUpRight,
   Circle,
   Copy,
@@ -15,15 +16,20 @@ import {
   Mic,
   Minus,
   MousePointer2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pen,
   Plus,
   Redo2,
+  Search,
   Share2,
   Square,
   StickyNote,
   Trash2,
   Type,
   Undo2,
+  Wallpaper,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -36,9 +42,18 @@ import { englishOnlyConflict, englishOnlyConflictMessage, liveDictationLanguage 
 import { downloadSharePack } from './SharePackModal';
 import { createCanvasSaves } from '../lib/canvasSaves';
 import { SaveConflict } from './SaveConflict';
+import { relativeDate } from './DocsView';
+import { useColumnResize } from '../lib/useColumnResize';
 
 const saves = createCanvasSaves((id, doc) => api.saveCanvas(id, doc));
+// Save at once whenever the user may be about to leave: the pointer goes to the title bar or
+// another window, or a phone switches apps.
+const flushSaves = () => void saves.flush();
+document.documentElement.addEventListener('mouseleave', flushSaves);
+window.addEventListener('blur', flushSaves);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushSaves(); });
 window.addEventListener('beforeunload', (event) => {
+  flushSaves();
   if (saves.status() !== 'saved') event.preventDefault();
 });
 
@@ -66,6 +81,15 @@ const FILL_SWATCHES = [
   'rgba(248,113,113,0.16)',
   'rgba(167,139,250,0.16)',
 ];
+
+const BACKGROUNDS: CanvasDoc['background'][] = ['dots', 'grid', 'blank', 'white'];
+const NO_FILL = 'repeating-linear-gradient(45deg,#222 0 4px,#111 4px 8px)';
+
+const LIST_COLLAPSED_KEY = 'atrium.canvasListCollapsed';
+const isPhone = () => window.matchMedia('(max-width: 780px)').matches;
+
+/** What the side bar has open next to it. */
+type Panel = 'stroke' | 'fill' | 'width' | 'font' | 'background' | 'entries';
 
 function isBox(n: CanvasNode): boolean {
   return n.type === 'rect' || n.type === 'diamond' || n.type === 'ellipse' || n.type === 'text' || n.type === 'frame' || n.type === 'memo';
@@ -236,7 +260,21 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [redoStack, setRedoStack] = React.useState<CanvasNode[][]>([]);
   const [saveState, setSaveState] = React.useState(saves.status);
   const [conflict, setConflict] = React.useState<CanvasDoc | null>(null);
-  const [showMemoPicker, setShowMemoPicker] = React.useState(false);
+  const [loadError, setLoadError] = React.useState('');
+  const [panel, setPanel] = React.useState<{ id: Panel; top: number } | null>(null);
+  const [query, setQuery] = React.useState('');
+  // On a phone the list lies over the drawing, so it starts closed there.
+  const [listCollapsed, setListCollapsed] = React.useState(() => {
+    if (isPhone()) return true;
+    try { return localStorage.getItem(LIST_COLLAPSED_KEY) === '1'; } catch { return false; }
+  });
+  const toggleList = () => {
+    const next = !listCollapsed;
+    setListCollapsed(next);
+    if (isPhone()) return;
+    try { localStorage.setItem(LIST_COLLAPSED_KEY, next ? '1' : '0'); } catch {}
+  };
+  const listResize = useColumnResize({ storageKey: 'atrium.canvasListWidth', defaultSize: 230, min: 180, max: 420, direction: 'left' });
   const [spaceDown, setSpaceDown] = React.useState(false);
   const [recording, setRecording] = React.useState(false);
   const [transcribing, setTranscribing] = React.useState(false);
@@ -281,6 +319,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   React.useEffect(() => {
     let current = true;
     setDoc(null);
+    setLoadError('');
     if (!currentId) return;
     const load = async () => {
       const canvas = await saves.open(currentId, async (id) => (await api.getCanvas(id)).canvas);
@@ -291,8 +330,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       setSelectedIds([]);
       setEditingId(null);
     };
-    load().catch((err) => { if (current) onToast(err.message); });
-    return () => { current = false; };
+    load().catch((err) => { if (current) { setLoadError(err.message); onToast(err.message); } });
+    return () => { current = false; flushSaves(); };
   }, [currentId]);
 
   // The latest drawing of each board is kept until its own save succeeds.
@@ -309,6 +348,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setRedoStack([]);
     setDoc(next);
   };
+
+  // Another part of the app may read the canvas next, so save when the user turns to it.
+  React.useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target as Element | null)?.closest?.('.canvas-view')) flushSaves();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, []);
 
   const mounted = React.useRef(true);
   React.useEffect(() => {
@@ -451,6 +499,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   // Keyboard shortcuts
   React.useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void saves.flush(true);
+        return;
+      }
       if (editingId || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
       if (e.code === 'Space') setSpaceDown(true);
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && doc) {
@@ -472,6 +525,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       if (e.key === 'Escape') {
         setSelectedIds([]);
         setMarquee(null);
+        setPanel(null);
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -501,6 +555,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   // Pointer interactions
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!doc || editingId) return;
+    setPanel((open) => (open?.id === 'entries' ? open : null)); // several entries can be placed in a row
     const [wx, wy] = toWorld(e.clientX, e.clientY);
 
     if (e.button === 1 || spaceDown || tool === 'hand') {
@@ -964,21 +1019,36 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setDoc(res.canvas);
   };
 
-  const handleDeleteCanvas = async () => {
-    if (!doc) return;
+  const handleDeleteCanvas = async (canvas: CanvasSummary) => {
     const ok = await appConfirm({
       context: <><Frame size={16} aria-hidden />{t(lang, 'canvas')}</>,
-      title: t(lang, 'deleteNamed').replace('{name}', () => doc.title),
+      title: t(lang, 'deleteNamed').replace('{name}', () => canvas.title),
       message: t(lang, 'canvasDeleteImpact'),
       confirmText: t(lang, 'delete'),
       cancelText: t(lang, 'cancel'),
       danger: true,
     });
     if (!ok) return;
-    await saves.discard(doc.id);
-    const res = await api.deleteCanvas(doc.id);
-    onCanvasesChanged(res.list);
-    onSelectCanvas(res.list[0]?.id || '');
+    try {
+      await saves.discard(canvas.id);
+      const res = await api.deleteCanvas(canvas.id);
+      onCanvasesChanged(res.list);
+      if (canvas.id === currentId) onSelectCanvas(res.list[0]?.id || '');
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  const shareCanvas = async () => {
+    if (!doc) return;
+    try {
+      await saves.flush(true); // the pack is made from the saved file
+      const res = await api.shareExport({ title: doc.title, canvases: [doc.id] });
+      if (!await downloadSharePack(res, lang)) return;
+      onToast(`Downloaded ${res.filename}`);
+    } catch (err: any) {
+      onToast(err.message);
+    }
   };
 
   const patchSelected = (patch: Partial<CanvasNode>) => {
@@ -1150,450 +1220,543 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     );
   };
 
-  if (!doc) {
+  // Panning and zooming keep the same shapes, so React can skip all of them.
+  const shapes = React.useMemo(() => {
+    const nodes = doc?.nodes || [];
     return (
-      <div className="empty-state" style={{ flex: 1 }}>
-        <p>{t(lang, 'cv_empty')}</p>
-        <button type="button" className="btn btn-primary" onClick={handleNewCanvas}>
-          <Plus size={14} /> {t(lang, 'newBoard')}
-        </button>
-      </div>
+      <>
+        {nodes.filter((n) => n.type === 'frame').map((n) => renderNode(n))}
+        {nodes.filter((n) => n.type === 'arrow' || n.type === 'line').map((n) => renderNode(n))}
+        {nodes.filter((n) => isBox(n) && n.type !== 'frame').map((n) => renderNode(n))}
+        {nodes.filter((n) => n.type === 'pen' || n.type === 'highlighter').map((n) => renderNode(n))}
+      </>
     );
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.nodes, doc?.id, doc?.background, selectedIds, editingId, tool, lang, memos, onOpenMemoChannel]);
 
-  const vp = doc.viewport;
-  const bgStyle: React.CSSProperties =
-    doc.background === 'white'
-      ? { backgroundColor: '#f8fafc', backgroundImage: 'radial-gradient(rgba(15,23,42,0.14) 1px, transparent 1px)', backgroundSize: `${22 * vp.zoom}px ${22 * vp.zoom}px`, backgroundPosition: `${vp.x}px ${vp.y}px` }
-      : doc.background === 'dots'
-      ? { backgroundColor: '#090b0f', backgroundImage: 'radial-gradient(rgba(255,255,255,0.11) 1px, transparent 1px)', backgroundSize: `${22 * vp.zoom}px ${22 * vp.zoom}px`, backgroundPosition: `${vp.x}px ${vp.y}px` }
-      : doc.background === 'grid'
-      ? {
-          backgroundColor: '#090b0f',
-          backgroundImage: `linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px)`,
-          backgroundSize: `${28 * vp.zoom}px ${28 * vp.zoom}px`,
-          backgroundPosition: `${vp.x}px ${vp.y}px`,
-        }
-      : { backgroundColor: '#090b0f' };
-
-  const editingNode = editingId ? nodeMap.get(editingId) : null;
-  const finishTextEdit = () => {
-    if (editingNode && editingText !== starterShape(lang, doc.id, editingNode.id, editingNode.text || '')) {
-      commitNodes(doc.nodes.map(n => n.id === editingNode.id ? { ...n, text: editingText } : n));
-    }
-    setEditingId(null);
+  const low = query.trim().toLowerCase();
+  const listed = low ? canvases.filter((c) => c.title.toLowerCase().includes(low)) : canvases;
+  const selectCanvas = (id: string) => {
+    onSelectCanvas(id);
+    if (isPhone()) setListCollapsed(true);
   };
 
-  return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
-      {/* Board Selector Strip */}
+  const list = (
+    <>
+      <section className="docs-list canvas-list" style={{ width: listResize.size }} aria-label={t(lang, 'canvases')}>
+        <header className="docs-list-head">
+          <h2>{t(lang, 'canvases')}</h2>
+          <button type="button" className="btn btn-primary docs-new" onClick={handleNewCanvas}>
+            <Plus size={14} /> {t(lang, 'newBoard')}
+          </button>
+          <button type="button" className="icon-btn" title={t(lang, 'hideCanvasList')} aria-label={t(lang, 'hideCanvasList')} onClick={toggleList}>
+            <PanelLeftClose size={15} />
+          </button>
+        </header>
+        <label className="docs-search">
+          <Search size={13} />
+          <input value={query} placeholder={t(lang, 'searchCanvases')} aria-label={t(lang, 'searchCanvases')} onChange={(e) => setQuery(e.target.value)} />
+          {query && <button type="button" aria-label={t(lang, 'clear')} onClick={() => setQuery('')}><X size={12} /></button>}
+        </label>
+        <div className="docs-items">
+          {low && !listed.length && <div className="docs-empty">{t(lang, 'noMatches')}</div>}
+          {listed.map((c) => (
+            <div
+              key={c.id}
+              role="button"
+              tabIndex={0}
+              aria-current={c.id === currentId || undefined}
+              className={`docs-item ${c.id === currentId ? 'active' : ''}`}
+              onClick={() => selectCanvas(c.id)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+                e.preventDefault();
+                selectCanvas(c.id);
+              }}
+            >
+              <div className="docs-item-title" title={c.title}>{c.title}</div>
+              <div className="docs-item-meta">
+                <span>{relativeDate(c.updated, lang)}</span>
+                <span className="docs-item-actions">
+                  <button
+                    type="button"
+                    title={t(lang, 'delete')}
+                    aria-label={`${t(lang, 'delete')}: ${c.title}`}
+                    onClick={(e) => { e.stopPropagation(); void handleDeleteCanvas(c); }}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
       <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '7px 14px',
-          borderBottom: '1px solid var(--border)',
-          background: 'var(--theme-rail, rgba(17,20,28,0.6))',
-          gap: 8,
+        className={`split-handle ${listResize.dragging ? 'dragging' : ''}`}
+        title={t(lang, 'tipResize')}
+        onPointerDown={listResize.onPointerDown}
+        onDoubleClick={listResize.reset}
+      />
+    </>
+  );
+
+  const openListButton = listCollapsed && (
+    <button type="button" className="cv-tool-btn" title={t(lang, 'showCanvasList')} aria-label={t(lang, 'showCanvasList')} onClick={toggleList}>
+      <PanelLeftOpen size={16} />
+    </button>
+  );
+
+  const renderBoard = (doc: CanvasDoc) => {
+    const vp = doc.viewport;
+    const bgStyle: React.CSSProperties =
+      doc.background === 'white'
+        ? { backgroundColor: '#f8fafc', backgroundImage: 'radial-gradient(rgba(15,23,42,0.14) 1px, transparent 1px)', backgroundSize: `${22 * vp.zoom}px ${22 * vp.zoom}px`, backgroundPosition: `${vp.x}px ${vp.y}px` }
+        : doc.background === 'dots'
+        ? { backgroundColor: '#090b0f', backgroundImage: 'radial-gradient(rgba(255,255,255,0.11) 1px, transparent 1px)', backgroundSize: `${22 * vp.zoom}px ${22 * vp.zoom}px`, backgroundPosition: `${vp.x}px ${vp.y}px` }
+        : doc.background === 'grid'
+        ? {
+            backgroundColor: '#090b0f',
+            backgroundImage: `linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px)`,
+            backgroundSize: `${28 * vp.zoom}px ${28 * vp.zoom}px`,
+            backgroundPosition: `${vp.x}px ${vp.y}px`,
+          }
+        : { backgroundColor: '#090b0f' };
+
+    const editingNode = editingId ? nodeMap.get(editingId) : null;
+    const finishTextEdit = () => {
+      if (editingNode && editingText !== starterShape(lang, doc.id, editingNode.id, editingNode.text || '')) {
+        commitNodes(doc.nodes.map(n => n.id === editingNode.id ? { ...n, text: editingText } : n));
+      }
+      setEditingId(null);
+    };
+
+    const shownStroke = sampleSelected?.stroke || stroke;
+    const shownFill = sampleSelected?.fill || fill;
+    const isDashed = sampleSelected?.dashed ?? dashed;
+    const panelButton = (id: Panel, label: string, icon: React.ReactNode) => (
+      <button
+        type="button"
+        className={`cv-tool-btn ${panel?.id === id ? 'active' : ''}`}
+        title={label}
+        aria-label={label}
+        aria-expanded={panel?.id === id}
+        onClick={(e) => {
+          const top = e.currentTarget.offsetTop - (e.currentTarget.parentElement?.scrollTop || 0);
+          setPanel(panel?.id === id ? null : { id, top });
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, overflowX: 'auto' }}>
-          {canvases.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className={`pill-tab ${doc.id === c.id ? 'active' : ''}`}
-              onClick={() => onSelectCanvas(c.id)}
-            >
-              {c.title}
-            </button>
-          ))}
-          <button type="button" className="pill-tab" onClick={handleNewCanvas} title={t(lang, 'newBoard')}>
-            <Plus size={13} /> {t(lang, 'newBoard')}
-          </button>
-        </div>
+        {icon}
+      </button>
+    );
+    const voiceLabel = t(lang, recording ? 'stop' : 'voiceBox');
+    const saveLabel = t(lang, saveState === 'saved' ? 'synced' : 'docUnsaved');
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-            {t(lang, saveState === 'unsaved' ? 'docUnsaved' : saveState === 'saving' ? 'saving' : 'synced')}
-          </span>
-          <button
-            type="button"
-            className={`pill-tab ${recording ? 'active' : ''}`}
-            style={recording ? { color: '#ff8e9b', borderColor: 'rgba(242,104,120,0.4)' } : undefined}
-            title={t(lang, 'voiceBox')}
-            disabled={transcribing}
-            onClick={toggleVoiceBox}
-          >
-            {transcribing ? <Loader2 size={13} /> : <Mic size={13} />}
-            {recording ? t(lang, 'stop') : t(lang, 'voiceBox')}
-          </button>
-          <button
-            type="button"
-            className={`pill-tab ${showMemoPicker ? 'active' : ''}`}
-            title={t(lang, 'dropMemoHint')}
-            onClick={() => setShowMemoPicker((v) => !v)}
-          >
-            <StickyNote size={13} /> {t(lang, 'memosDrawer')}
-          </button>
-          <button type="button" className="pill-tab" title={t(lang, 'shareBtn')} onClick={async () => {
-            try {
-              const res = await api.shareExport({ title: doc.title, canvases: [doc.id] });
-              if (!await downloadSharePack(res, lang)) return;
-              onToast(`Downloaded ${res.filename}`);
-            } catch (err: any) {
-              onToast(err.message);
-            }
-          }}>
-            <Share2 size={13} />
-          </button>
-          <button type="button" className="pill-tab" title={t(lang, 'tipPng')} onClick={exportPNG}>
-            <Download size={13} />
-          </button>
-          <button type="button" className="pill-tab" title={t(lang, 'delete')} onClick={handleDeleteCanvas}>
-            <Trash2 size={13} />
-          </button>
-        </div>
-      </div>
-
-      {conflict && conflict.id === doc.id && (
-        <SaveConflict
-          lang={lang}
-          message={t(lang, 'canvasConflict')}
-          updated={conflict.updated}
-          preview={t(lang, 'canvasItems').replace('{n}', String(conflict.nodes.length))}
-          onMine={() => saves.keepMine(doc.id)}
-          onOther={() => {
-            const other = saves.keepOther(doc.id);
-            // Undo brings the replaced drawing back.
-            if (other) showOther({ ...other, viewport: doc.viewport }, [doc.nodes]);
-          }}
-        />
-      )}
-
-      {/* Main Infinite SVG Canvas */}
-      <div className="canvas-stage" style={bgStyle}>
-        {/* Floating Top Tool Bar */}
-        <div className="canvas-floating-tools">
-          {(
-            [
-              ['select', MousePointer2, '(V) · Ctrl+A'],
-              ['hand', Hand, '(H / Space)'],
-              ['rect', Square, '(R)'],
-              ['diamond', Diamond, '(D)'],
-              ['ellipse', Circle, '(O)'],
-              ['arrow', ArrowUpRight, '(A)'],
-              ['line', Minus, '(L)'],
-              ['pen', Pen, '(P)'],
-              ['highlighter', Highlighter, '(M)'],
-              ['text', Type, '(T)'],
-              ['frame', Frame, '(F)'],
-              ['eraser', Eraser, '(E)'],
-            ] as const
-          ).map(([id, Icon, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`cv-tool-btn ${tool === id ? 'active' : ''}`}
-              title={t(lang, `cv_${id}`) + ' ' + label}
-              onClick={() => setTool(id)}
-            >
-              <Icon size={15} />
-            </button>
-          ))}
-          <div className="cv-divider" />
-          <button type="button" className="cv-tool-btn" title={t(lang, 'cv_undo') + ' (Ctrl+Z)'} onClick={undo}>
-            <Undo2 size={15} />
-          </button>
-          <button type="button" className="cv-tool-btn" title={t(lang, 'cv_redo') + ' (Ctrl+Y)'} onClick={redo}>
-            <Redo2 size={15} />
-          </button>
-        </div>
-
-        {/* Style Inspector Panel */}
-        <div className="canvas-style-panel">
-          <div>
-            <div style={{ color: 'var(--text-muted)', marginBottom: 5, fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-              {t(lang, 'stroke')}
-            </div>
-            <div className="swatch-row">
-              {STROKE_SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  className={`swatch ${(sampleSelected?.stroke || stroke) === c ? 'active' : ''}`}
-                  style={{ background: c }}
-                  onClick={() => {
-                    setStroke(c);
-                    if (anySelected) patchSelected({ stroke: c });
-                  }}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div style={{ color: 'var(--text-muted)', marginBottom: 5, fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-              {t(lang, 'fill')}
-            </div>
-            <div className="swatch-row">
-              {FILL_SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  className={`swatch ${(sampleSelected?.fill || fill) === c ? 'active' : ''}`}
-                  style={{ background: c === 'transparent' ? 'repeating-linear-gradient(45deg,#222 0 4px,#111 4px 8px)' : c }}
-                  onClick={() => {
-                    setFill(c);
-                    if (anySelected) patchSelected({ fill: c });
-                  }}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <span style={{ color: 'var(--text-muted)' }}>{t(lang, 'width')}</span>
-            <input
-              type="range"
-              min={1}
-              max={6}
-              step={0.5}
-              value={sampleSelected?.strokeWidth || strokeWidth}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setStrokeWidth(v);
-                if (anySelected) patchSelected({ strokeWidth: v });
-              }}
-              style={{ width: 110, accentColor: 'var(--accent)' }}
-            />
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <span style={{ color: 'var(--text-muted)' }}>{t(lang, 'font')}</span>
-            <input
-              type="range"
-              min={11}
-              max={34}
-              step={1}
-              value={sampleSelected?.fontSize || fontSize}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setFontSize(v);
-                if (anySelected) patchSelected({ fontSize: v });
-              }}
-              style={{ width: 110, accentColor: 'var(--accent)' }}
-            />
-          </div>
-
-          <div style={{ display: 'flex', gap: 5 }}>
-            <button
-              type="button"
-              className={`pill-tab ${(sampleSelected?.dashed ?? dashed) ? 'active' : ''}`}
-              style={{ flex: 1, justifyContent: 'center' }}
-              onClick={() => {
-                const next = !(sampleSelected?.dashed ?? dashed);
-                setDashed(next);
-                if (anySelected) patchSelected({ dashed: next });
-              }}
-            >
-              {t(lang, 'dashed')}
-            </button>
-            <button
-              type="button"
-              className="pill-tab"
-              style={{ flex: 1, justifyContent: 'center' }}
-              onClick={() => {
-                const order: CanvasDoc['background'][] = ['dots', 'grid', 'blank', 'white'];
-                const next = order[(order.indexOf(doc.background) + 1) % order.length];
-                const updated = { ...doc, background: next };
-                setDoc(updated);
-                scheduleSave(updated);
-              }}
-            >
-              {t(lang, 'bg')}: {t(lang, `cv_${doc.background}`)}
-            </button>
-          </div>
-
-          {anySelected && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 7, borderTop: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--accent)' }}>
-                <span>{selectedIds.length} {t(lang, 'selected')}</span>
-                <button
-                  type="button"
-                  style={{ border: 0, background: 'transparent', color: 'var(--text-muted)', fontSize: 11, padding: 0 }}
-                  onClick={() => setSelectedIds([])}
-                >
-                  {t(lang, 'clear')}
-                </button>
-              </div>
-              <div style={{ display: 'flex', gap: 5 }}>
-                <button type="button" className="btn" style={{ flex: 1, justifyContent: 'center', height: 28, fontSize: 11.5 }} onClick={duplicateSelected}>
-                  <Copy size={12} /> {t(lang, 'copy')}
-                </button>
-                <button type="button" className="btn btn-danger" style={{ flex: 1, justifyContent: 'center', height: 28, fontSize: 11.5 }} onClick={deleteSelected}>
-                  <Trash2 size={12} /> {t(lang, 'del')}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Optional Memo Picker Drawer */}
-        {showMemoPicker && (
-          <div
-            style={{
-              position: 'absolute',
-              right: 14,
-              top: 66,
-              width: 260,
-              maxHeight: 'calc(100% - 96px)',
-              overflowY: 'auto',
-              background: 'var(--theme-rail, rgba(19,23,31,0.96))',
-              border: '1px solid var(--border-strong)',
-              borderRadius: 12,
-              padding: 10,
-              boxShadow: 'var(--shadow-lg)',
-              zIndex: 25,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-            }}
-          >
-            <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 2 }}>
-              {t(lang, 'dropMemoHint')}
-            </div>
-            {memos.slice(-18).reverse().map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                className="ac-item"
-                style={{ flexDirection: 'column', alignItems: 'flex-start', border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', padding: 8 }}
-                onClick={() => {
-                  const node: CanvasNode = {
-                    id: `mc_${Date.now()}`,
-                    type: 'memo',
-                    x: Math.round((-vp.x + 380) / vp.zoom),
-                    y: Math.round((-vp.y + 200) / vp.zoom),
-                    w: 240,
-                    h: 108,
-                    text: m.body.replace(/\s+/g, ' ').slice(0, 140),
-                    memoId: m.id,
-                    stroke: '#e5a94c',
-                    fill: 'rgba(24,28,38,0.95)',
-                    strokeWidth: 1.5,
-                  };
-                  commitNodes([...doc.nodes, node]);
-                  setSelectedIds([node.id]);
-                }}
-              >
-                <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>#{channels.find(c => c.id === m.channel)?.name || m.channel}</span>
-                <span style={{ fontSize: 11.5, color: 'var(--text-primary)', lineHeight: 1.35 }}>
-                  {m.body.slice(0, 75)}{m.body.length > 75 ? '…' : ''}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        <svg
-          ref={svgRef}
-          width="100%"
-          height="100%"
-          style={{
-            display: 'block',
-            cursor: spaceDown || tool === 'hand' ? 'grab' : tool === 'select' ? 'default' : 'crosshair',
-            touchAction: 'none',
-          }}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onWheel={handleWheel}
-        >
-          <g transform={`translate(${vp.x},${vp.y}) scale(${vp.zoom})`}>
-            {doc.nodes.filter((n) => n.type === 'frame').map((n) => renderNode(n))}
-            {doc.nodes.filter((n) => n.type === 'arrow' || n.type === 'line').map((n) => renderNode(n))}
-            {doc.nodes.filter((n) => isBox(n) && n.type !== 'frame').map((n) => renderNode(n))}
-            {doc.nodes.filter((n) => n.type === 'pen' || n.type === 'highlighter').map((n) => renderNode(n))}
-            {previewNode && renderNode(previewNode, true)}
-            {marquee && (
-              <rect
-                x={marquee.x}
-                y={marquee.y}
-                width={marquee.w}
-                height={marquee.h}
-                fill="rgba(229,169,76,0.12)"
-                stroke="#e5a94c"
-                strokeWidth={1.5 / vp.zoom}
-                strokeDasharray={`${5 / vp.zoom} ${4 / vp.zoom}`}
-                rx={3 / vp.zoom}
-                pointerEvents="none"
-              />
-            )}
-          </g>
-        </svg>
-
-        {/* Inline text editor overlay for double-clicked shapes */}
-        {editingNode && (
-          <textarea
-            autoFocus
-            value={editingText}
-            onChange={(e) => setEditingText(e.target.value)}
-            onBlur={finishTextEdit}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                setEditingId(null);
-              }
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                finishTextEdit();
-              }
-            }}
-            style={{
-              position: 'absolute',
-              left: vp.x + editingNode.x * vp.zoom,
-              top: vp.y + editingNode.y * vp.zoom,
-              width: Math.max(110, (editingNode.w || 140) * vp.zoom),
-              height: Math.max(44, (editingNode.h || 56) * vp.zoom),
-              background: 'rgba(13,16,23,0.95)',
-              color: '#fff',
-              border: '1.5px solid #e5a94c',
-              borderRadius: 8,
-              padding: 6,
-              textAlign: 'center',
-              fontSize: Math.max(12, (editingNode.fontSize || 13.5) * vp.zoom),
-              outline: 'none',
-              resize: 'none',
-              zIndex: 40,
+    return (
+      <>
+        {conflict && conflict.id === doc.id && (
+          <SaveConflict
+            lang={lang}
+            message={t(lang, 'canvasConflict')}
+            updated={conflict.updated}
+            preview={t(lang, 'canvasItems').replace('{n}', String(conflict.nodes.length))}
+            onMine={() => saves.keepMine(doc.id)}
+            onOther={() => {
+              const other = saves.keepOther(doc.id);
+              // Undo brings the replaced drawing back.
+              if (other) showOther({ ...other, viewport: doc.viewport }, [doc.nodes]);
             }}
           />
         )}
 
-        {/* Bottom Zoom Bar */}
-        <div className="canvas-bottom-bar">
-          <button
-            type="button"
-            className="cv-tool-btn"
-            style={{ width: 26, height: 26 }}
-            onClick={() => setDoc({ ...doc, viewport: { ...vp, zoom: Math.max(0.25, vp.zoom * 0.88) } })}
-          >
-            <ZoomOut size={13} />
-          </button>
-          <span style={{ minWidth: 44, textAlign: 'center', color: 'var(--text-secondary)' }}>
-            {Math.round(vp.zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            className="cv-tool-btn"
-            style={{ width: 26, height: 26 }}
-            onClick={() => setDoc({ ...doc, viewport: { ...vp, zoom: Math.min(2.6, vp.zoom * 1.12) } })}
-          >
-            <ZoomIn size={13} />
-          </button>
-          <button type="button" className="cv-tool-btn" style={{ width: 26, height: 26 }} title={t(lang, 'cv_fit')} onClick={fitView}>
-            <Maximize2 size={13} />
-          </button>
+        <div className="canvas-body">
+          {/* Side bar: style, then what can be added to or done with the canvas */}
+          <div className="canvas-bar" role="toolbar" aria-orientation="vertical" aria-label={t(lang, 'canvas')}>
+            {openListButton}
+            {openListButton && <div className="cv-divider" />}
+            {panelButton('stroke', t(lang, 'stroke'), <span className="cv-chip stroke" style={{ borderColor: shownStroke }} />)}
+            {panelButton('fill', t(lang, 'fill'), <span className="cv-chip" style={{ background: shownFill === 'transparent' ? NO_FILL : shownFill }} />)}
+            {panelButton('width', t(lang, 'width'), (
+              <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeLinecap="round" aria-hidden>
+                <path d="M2 3h12" strokeWidth="1" /><path d="M2 7.5h12" strokeWidth="2" /><path d="M2 12.5h12" strokeWidth="3.2" />
+              </svg>
+            ))}
+            {panelButton('font', t(lang, 'font'), <ALargeSmall size={17} />)}
+            {panelButton('background', t(lang, 'bg'), <Wallpaper size={16} />)}
+            <div className="cv-divider" />
+            <button
+              type="button"
+              className={`cv-tool-btn ${recording ? 'recording' : ''}`}
+              title={voiceLabel}
+              aria-label={voiceLabel}
+              aria-pressed={recording}
+              disabled={transcribing}
+              onClick={toggleVoiceBox}
+            >
+              {transcribing ? <Loader2 size={16} className="spin" /> : recording ? <Square size={14} fill="currentColor" /> : <Mic size={16} />}
+            </button>
+            {panelButton('entries', t(lang, 'memosDrawer'), <StickyNote size={16} />)}
+            <button type="button" className="cv-tool-btn" title={t(lang, 'shareBtn')} aria-label={t(lang, 'shareBtn')} onClick={() => void shareCanvas()}>
+              <Share2 size={15} />
+            </button>
+            <button type="button" className="cv-tool-btn" title={t(lang, 'tipPng')} aria-label={t(lang, 'tipPng')} onClick={exportPNG}>
+              <Download size={16} />
+            </button>
+            {anySelected && (
+              <>
+                <div className="cv-divider" />
+                <span className="cv-count" title={`${selectedIds.length} ${t(lang, 'selected')}`}>{selectedIds.length}</span>
+                <button type="button" className="cv-tool-btn" title={t(lang, 'copy')} aria-label={t(lang, 'copy')} onClick={duplicateSelected}>
+                  <Copy size={15} />
+                </button>
+                <button type="button" className="cv-tool-btn danger" title={t(lang, 'del')} aria-label={t(lang, 'del')} onClick={deleteSelected}>
+                  <Trash2 size={15} />
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Main Infinite SVG Canvas */}
+          <div className="canvas-stage" style={bgStyle}>
+            {/* Floating Top Tool Bar */}
+            <div className="canvas-floating-tools">
+              {(
+                [
+                  ['select', MousePointer2, '(V) · Ctrl+A'],
+                  ['hand', Hand, '(H / Space)'],
+                  ['rect', Square, '(R)'],
+                  ['diamond', Diamond, '(D)'],
+                  ['ellipse', Circle, '(O)'],
+                  ['arrow', ArrowUpRight, '(A)'],
+                  ['line', Minus, '(L)'],
+                  ['pen', Pen, '(P)'],
+                  ['highlighter', Highlighter, '(M)'],
+                  ['text', Type, '(T)'],
+                  ['frame', Frame, '(F)'],
+                  ['eraser', Eraser, '(E)'],
+                ] as const
+              ).map(([id, Icon, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`cv-tool-btn ${tool === id ? 'active' : ''}`}
+                  title={t(lang, `cv_${id}`) + ' ' + label}
+                  onClick={() => setTool(id)}
+                >
+                  <Icon size={15} />
+                </button>
+              ))}
+              <div className="cv-divider" />
+              <button type="button" className="cv-tool-btn" title={t(lang, 'cv_undo') + ' (Ctrl+Z)'} onClick={undo}>
+                <Undo2 size={15} />
+              </button>
+              <button type="button" className="cv-tool-btn" title={t(lang, 'cv_redo') + ' (Ctrl+Y)'} onClick={redo}>
+                <Redo2 size={15} />
+              </button>
+            </div>
+
+            {/* The options of the button pressed in the side bar */}
+            {panel && panel.id !== 'entries' && (
+              <div className="canvas-flyout" style={{ top: `clamp(8px, ${panel.top}px, calc(100% - 170px))` }}>
+                {panel.id === 'stroke' && (
+                  <>
+                    <div className="canvas-flyout-title">{t(lang, 'stroke')}</div>
+                    <div className="swatch-row">
+                      {STROKE_SWATCHES.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-label={c}
+                          aria-pressed={shownStroke === c}
+                          className={`swatch ${shownStroke === c ? 'active' : ''}`}
+                          style={{ background: c }}
+                          onClick={() => {
+                            setStroke(c);
+                            if (anySelected) patchSelected({ stroke: c });
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+                {panel.id === 'fill' && (
+                  <>
+                    <div className="canvas-flyout-title">{t(lang, 'fill')}</div>
+                    <div className="swatch-row">
+                      {FILL_SWATCHES.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-label={c}
+                          aria-pressed={shownFill === c}
+                          className={`swatch ${shownFill === c ? 'active' : ''}`}
+                          style={{ background: c === 'transparent' ? NO_FILL : c }}
+                          onClick={() => {
+                            setFill(c);
+                            if (anySelected) patchSelected({ fill: c });
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+                {panel.id === 'width' && (
+                  <>
+                    <div className="canvas-flyout-title">{t(lang, 'width')}</div>
+                    <input
+                      type="range"
+                      aria-label={t(lang, 'width')}
+                      min={1}
+                      max={6}
+                      step={0.5}
+                      value={sampleSelected?.strokeWidth || strokeWidth}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setStrokeWidth(v);
+                        if (anySelected) patchSelected({ strokeWidth: v });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className={`pill-tab ${isDashed ? 'active' : ''}`}
+                      aria-pressed={isDashed}
+                      onClick={() => {
+                        setDashed(!isDashed);
+                        if (anySelected) patchSelected({ dashed: !isDashed });
+                      }}
+                    >
+                      {t(lang, 'dashed')}
+                    </button>
+                  </>
+                )}
+                {panel.id === 'font' && (
+                  <>
+                    <div className="canvas-flyout-title">{t(lang, 'font')}</div>
+                    <input
+                      type="range"
+                      aria-label={t(lang, 'font')}
+                      min={11}
+                      max={34}
+                      step={1}
+                      value={sampleSelected?.fontSize || fontSize}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setFontSize(v);
+                        if (anySelected) patchSelected({ fontSize: v });
+                      }}
+                    />
+                  </>
+                )}
+                {panel.id === 'background' && (
+                  <>
+                    <div className="canvas-flyout-title">{t(lang, 'bg')}</div>
+                    <div className="canvas-bg-options">
+                      {BACKGROUNDS.map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          className={doc.background === b ? 'active' : ''}
+                          aria-pressed={doc.background === b}
+                          onClick={() => {
+                            const updated = { ...doc, background: b };
+                            setDoc(updated);
+                            scheduleSave(updated);
+                          }}
+                        >
+                          <span className={`canvas-bg-sample ${b}`} />
+                          {t(lang, `cv_${b}`)}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Optional Memo Picker Drawer */}
+            {panel?.id === 'entries' && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 8,
+                  top: 66,
+                  width: 260,
+                  maxHeight: 'calc(100% - 124px)',
+                  overflowY: 'auto',
+                  background: 'var(--theme-rail, rgba(19,23,31,0.96))',
+                  border: '1px solid var(--border-strong)',
+                  borderRadius: 12,
+                  padding: 10,
+                  boxShadow: 'var(--shadow-lg)',
+                  zIndex: 25,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 2 }}>
+                  {t(lang, 'dropMemoHint')}
+                </div>
+                {memos.slice(-18).reverse().map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="ac-item"
+                    style={{ flexDirection: 'column', alignItems: 'flex-start', border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', padding: 8 }}
+                    onClick={() => {
+                      const node: CanvasNode = {
+                        id: `mc_${Date.now()}`,
+                        type: 'memo',
+                        x: Math.round((-vp.x + 380) / vp.zoom),
+                        y: Math.round((-vp.y + 200) / vp.zoom),
+                        w: 240,
+                        h: 108,
+                        text: m.body.replace(/\s+/g, ' ').slice(0, 140),
+                        memoId: m.id,
+                        stroke: '#e5a94c',
+                        fill: 'rgba(24,28,38,0.95)',
+                        strokeWidth: 1.5,
+                      };
+                      commitNodes([...doc.nodes, node]);
+                      setSelectedIds([node.id]);
+                    }}
+                  >
+                    <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>#{channels.find(c => c.id === m.channel)?.name || m.channel}</span>
+                    <span style={{ fontSize: 11.5, color: 'var(--text-primary)', lineHeight: 1.35 }}>
+                      {m.body.slice(0, 75)}{m.body.length > 75 ? '…' : ''}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <svg
+              ref={svgRef}
+              width="100%"
+              height="100%"
+              style={{
+                display: 'block',
+                cursor: spaceDown || tool === 'hand' ? 'grab' : tool === 'select' ? 'default' : 'crosshair',
+                touchAction: 'none',
+              }}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onWheel={handleWheel}
+            >
+              <g transform={`translate(${vp.x},${vp.y}) scale(${vp.zoom})`}>
+                {shapes}
+                {previewNode && renderNode(previewNode, true)}
+                {marquee && (
+                  <rect
+                    x={marquee.x}
+                    y={marquee.y}
+                    width={marquee.w}
+                    height={marquee.h}
+                    fill="rgba(229,169,76,0.12)"
+                    stroke="#e5a94c"
+                    strokeWidth={1.5 / vp.zoom}
+                    strokeDasharray={`${5 / vp.zoom} ${4 / vp.zoom}`}
+                    rx={3 / vp.zoom}
+                    pointerEvents="none"
+                  />
+                )}
+              </g>
+            </svg>
+
+            {/* Inline text editor overlay for double-clicked shapes */}
+            {editingNode && (
+              <textarea
+                autoFocus
+                value={editingText}
+                onChange={(e) => setEditingText(e.target.value)}
+                onBlur={finishTextEdit}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setEditingId(null);
+                  }
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    finishTextEdit();
+                  }
+                }}
+                style={{
+                  position: 'absolute',
+                  left: vp.x + editingNode.x * vp.zoom,
+                  top: vp.y + editingNode.y * vp.zoom,
+                  width: Math.max(110, (editingNode.w || 140) * vp.zoom),
+                  height: Math.max(44, (editingNode.h || 56) * vp.zoom),
+                  background: 'rgba(13,16,23,0.95)',
+                  color: '#fff',
+                  border: '1.5px solid #e5a94c',
+                  borderRadius: 8,
+                  padding: 6,
+                  textAlign: 'center',
+                  fontSize: Math.max(12, (editingNode.fontSize || 13.5) * vp.zoom),
+                  outline: 'none',
+                  resize: 'none',
+                  zIndex: 40,
+                }}
+              />
+            )}
+
+            {/* Bottom Zoom Bar */}
+            <div className="canvas-bottom-bar">
+              <button
+                type="button"
+                className="cv-tool-btn"
+                style={{ width: 26, height: 26 }}
+                onClick={() => setDoc({ ...doc, viewport: { ...vp, zoom: Math.max(0.25, vp.zoom * 0.88) } })}
+              >
+                <ZoomOut size={13} />
+              </button>
+              <span style={{ minWidth: 44, textAlign: 'center', color: 'var(--text-secondary)' }}>
+                {Math.round(vp.zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                className="cv-tool-btn"
+                style={{ width: 26, height: 26 }}
+                onClick={() => setDoc({ ...doc, viewport: { ...vp, zoom: Math.min(2.6, vp.zoom * 1.12) } })}
+              >
+                <ZoomIn size={13} />
+              </button>
+              <button type="button" className="cv-tool-btn" style={{ width: 26, height: 26 }} title={t(lang, 'cv_fit')} onClick={fitView}>
+                <Maximize2 size={13} />
+              </button>
+              <button
+                type="button"
+                className={`canvas-save-state ${saveState}`}
+                title={t(lang, 'canvasSaveHint')}
+                onClick={() => void saves.flush(true)}
+              >
+                {saveLabel}
+              </button>
+            </div>
+          </div>
         </div>
+      </>
+    );
+  };
+
+  return (
+    <div className="canvas-view">
+      {!listCollapsed && list}
+      <div className="canvas-main">
+        {doc ? renderBoard(doc) : (
+          <div className="canvas-body">
+            <div className="canvas-bar">{openListButton}</div>
+            <div className="empty-state" style={{ flex: 1 }}>
+              {!canvases.length ? (
+                <>
+                  <p>{t(lang, 'cv_empty')}</p>
+                  <button type="button" className="btn btn-primary" onClick={handleNewCanvas}>
+                    <Plus size={14} /> {t(lang, 'newBoard')}
+                  </button>
+                </>
+              ) : loadError ? <p>{loadError}</p> : <Loader2 size={18} className="spin" />}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
