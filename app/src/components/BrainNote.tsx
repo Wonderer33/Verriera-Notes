@@ -6,6 +6,8 @@ import { appConfirm } from './AppDialog';
 import { EntryContextMenu, type MenuEntry } from './EntryContextMenu';
 import { MarkdownView } from './MarkdownView';
 import { downloadSharePack } from './SharePackModal';
+import { SaveConflict } from './SaveConflict';
+import { noteBase, saveNoteEdit, type NoteBase } from '../lib/noteSaves';
 import { t } from '../lib/i18n';
 import { useTTS } from '../lib/tts';
 
@@ -51,53 +53,97 @@ const writeDraft = (key: string, draft: Draft | null) => {
   } catch { /* the note still saves on its own */ }
 };
 
+const isNewer = (a: string, b: string) => Date.parse(a) > Date.parse(b);
+/** What to open: a draft kept on this device, and the saved note when that changed after the draft was written. */
+const openDraft = (key: string, note: Note | null, raw?: Note): { draft: Draft | null; conflict: Note | null } => {
+  const draft = readDraft(key);
+  if (!draft || !note || (draft.base && !isNewer(note.updated, draft.base))) return { draft, conflict: null };
+  if (draft.title.trim() === note.title.trim() && draft.body.trim() === note.body.trim() && draft.channel === note.channel) {
+    writeDraft(key, null);
+    return { draft: null, conflict: null };
+  }
+  return { draft, conflict: raw || note };
+};
+
 /** Reads and writes one note. Give it a key per note: closing it saves what is waiting. */
 export const BrainNote: React.FC<BrainNoteProps> = ({
   note, raw, channels, settings, scopeId, flushRef, onBack, onChanged, onCreated, onWikilink, onTag, onOpenChannel, onToast, children,
 }) => {
   const lang = settings.uiLanguage || 'en';
   const draftKey = `verriera.noteDraft:${scopeId}:${note?.id || 'new'}`;
-  const [start] = React.useState(() => readDraft(draftKey));
+  const [{ draft: start, conflict: startConflict }] = React.useState(() => openDraft(draftKey, note, raw));
   const [title, setTitle] = React.useState(start?.title ?? note?.title ?? '');
   const [body, setBody] = React.useState(start?.body ?? note?.body ?? '');
   const [channel, setChannel] = React.useState(start?.channel || note?.channel || channels[0]?.id || 'ideas');
-  const [state, setState] = React.useState<'saved' | 'waiting' | 'failed'>(start ? 'waiting' : 'saved');
+  const [state, setState] = React.useState<'saved' | 'waiting' | 'failed'>(startConflict ? 'failed' : start ? 'waiting' : 'saved');
+  // The other device's version, while the user has to choose. Nothing is saved until then.
+  const [conflict, setConflict] = React.useState<Note | null>(startConflict);
+  const [choosing, setChoosing] = React.useState(false);
   const [reading, setReading] = React.useState(!start && !!note?.body.trim());
   const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
   const { speakingId, speak } = useTTS();
 
   // What is on screen now, for saves that finish later or run after closing.
-  const live = React.useRef({ title, body, channel, note, raw, dirty: !!start, gone: false,
-    /** A draft from an older version of the note waits for the user to press Save or go on writing. */
-    hold: !!start && !!note && start.base !== note.updated });
-  Object.assign(live.current, { title, body, channel, note, raw });
+  const live = React.useRef({ title, body, channel, note, dirty: !!start, gone: false, closed: false, saving: 0, conflict: startConflict });
+  Object.assign(live.current, { title, body, channel, note });
+  // The version the text on screen started from. Each save sends it, so another device's edit is never silently replaced.
+  const baseRef = React.useRef<NoteBase | null>(null);
+  if (!baseRef.current && note) {
+    baseRef.current = noteBase(raw || note, note);
+    if (start?.base) baseRef.current.updated = start.base;
+  }
+  const keepDraft = (key = draftKey) => {
+    const { title, body, channel } = live.current;
+    writeDraft(key, { title, body, channel, base: baseRef.current?.updated || '' });
+  };
 
   const save = React.useCallback(async () => {
     const now = live.current;
-    if (!now.dirty || now.gone) return;
+    if (!now.dirty || now.gone || now.conflict) return;
     const sent = { title: now.title, body: now.body, channel: now.channel };
     if (!now.note && !sent.title.trim() && !sent.body.trim()) {
       writeDraft(draftKey, null);
       now.dirty = false;
       return;
     }
-    const { note: before, raw: source } = now;
+    const before = now.note;
     const heading = sent.body.trim().split('\n')[0].replace(/^#+\s*|[*_`[\]]+/g, '').trim().slice(0, 60);
     now.dirty = false;
-    now.hold = false;
+    now.saving++;
     try {
-      const res = await inOrder(() => api.saveNote(before?.id || null, {
+      const res = await inOrder(async () => {
+        if (now.conflict) return null;
+        const base = baseRef.current;
         // An untouched starter text is stored in its original language.
-        title: source && sent.title === before?.title ? source.title : sent.title.trim() || heading || t(lang, 'newConcept'),
-        body: source && sent.body === before?.body ? source.body : sent.body,
-        channel: sent.channel,
-      }));
+        const title = base && sent.title === base.shownTitle ? sent.title : sent.title.trim() || heading || t(lang, 'newConcept');
+        const done = await saveNoteEdit(base, { ...sent, title }, api.saveNote);
+        if ('conflict' in done) now.conflict = done.conflict;
+        else baseRef.current = noteBase(done.note, sent);
+        return done;
+      }).finally(() => { now.saving--; });
+      if (!res || 'conflict' in res) {
+        // The text stays in the draft, also when the note was closed meanwhile.
+        now.dirty = true;
+        setConflict(now.conflict);
+        setState('failed');
+        if (res && now.closed) onToast(`${sent.title}: ${t(lang, 'noteConflict')}`);
+        // Loads the other version, so opening the note again asks at once.
+        if (res) await onChanged().catch(() => {});
+        return;
+      }
       if (!now.dirty) { writeDraft(draftKey, null); setState('saved'); }
+      else if (before && !now.closed) keepDraft();
       await onChanged().catch(() => {});
-      if (!before && !now.gone) { now.gone = true; writeDraft(draftKey, null); onCreated(res.note.id); }
+      if (!before && !now.gone) {
+        now.gone = true;
+        writeDraft(draftKey, null);
+        // Text typed while the new note was being created goes on in it.
+        if (now.dirty) keepDraft(draftKey.replace(/new$/, res.note.id));
+        onCreated(res.note.id);
+      }
     } catch (err: any) {
       now.dirty = true;
-      writeDraft(draftKey, { ...sent, base: before?.updated || '' });
+      keepDraft();
       setState('failed');
       onToast(t(lang, 'brainSaveFailed'));
     }
@@ -106,46 +152,87 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
   saveRef.current = save;
 
   React.useEffect(() => {
-    flushRef.current = async () => { if (!live.current.hold) await saveRef.current(); };
+    flushRef.current = () => saveRef.current();
     const mine = flushRef.current;
-    if (live.current.hold) onToast(t(lang, 'brainDraftBack'));
+    live.current.closed = false;
     return () => {
       if (flushRef.current === mine) flushRef.current = null;
       // Closing: a note that was never saved is created without opening it.
       const now = live.current;
+      now.closed = true;
       if (!now.note && now.dirty) {
         writeDraft(draftKey, null);
         void saveRef.current();
         now.gone = true;
-      } else if (!now.hold) void saveRef.current();
+      } else void saveRef.current();
     };
   }, []);
 
   const change = (patch: Partial<{ title: string; body: string; channel: string }>) => {
-    const next = { title, body, channel, ...patch };
     if (patch.title !== undefined) setTitle(patch.title);
     if (patch.body !== undefined) setBody(patch.body);
     if (patch.channel !== undefined) setChannel(patch.channel);
-    live.current.dirty = true;
-    live.current.hold = false;
-    setState('waiting');
-    writeDraft(draftKey, { ...next, base: note?.updated || '' });
+    Object.assign(live.current, patch, { dirty: true });
+    setState(live.current.conflict ? 'failed' : 'waiting');
+    keepDraft();
   };
 
   // An existing note saves itself shortly after the last change.
   React.useEffect(() => {
-    if (!note || state !== 'waiting' || live.current.hold) return;
+    if (!note || state !== 'waiting' || conflict) return;
     const timer = window.setTimeout(() => void saveRef.current(), 1200);
     return () => window.clearTimeout(timer);
-  }, [title, body, channel, state, note]);
+  }, [title, body, channel, state, note, conflict]);
 
   // The note changed elsewhere, or the language did, and nothing here is waiting.
   React.useEffect(() => {
-    if (!note || live.current.dirty) return;
+    if (!note || live.current.dirty || live.current.saving) return;
+    // A list that was requested before the last save still has the older text.
+    if (baseRef.current && isNewer(baseRef.current.updated, note.updated)) return;
+    baseRef.current = noteBase(raw || note, note);
     if (note.title.trim() !== title.trim()) setTitle(note.title);
     if (note.body.trim() !== body.trim()) setBody(note.body);
     if (note.channel !== channel) setChannel(note.channel);
   }, [note]);
+
+  const settle = () => { live.current.conflict = null; setConflict(null); };
+
+  const keepMine = async () => {
+    if (!conflict || !baseRef.current) return;
+    baseRef.current = { ...baseRef.current, updated: conflict.updated, unconfirmed: [] };
+    settle();
+    live.current.dirty = true;
+    setState('waiting');
+    await save();
+  };
+
+  const keepOther = async () => {
+    if (!conflict) return;
+    const other = { title: conflict.title, body: conflict.body, channel: conflict.channel };
+    baseRef.current = noteBase(conflict);
+    Object.assign(live.current, other, { dirty: false });
+    setTitle(other.title);
+    setBody(other.body);
+    setChannel(other.channel);
+    settle();
+    setState('saved');
+    writeDraft(draftKey, null);
+    await onChanged().catch(() => {});
+  };
+
+  const keepBoth = async () => {
+    const mine = { ...live.current };
+    await inOrder(() => api.saveNote(null, {
+      title: t(lang, 'noteMyCopy').replace('{title}', () => mine.title.trim() || t(lang, 'newConcept')), body: mine.body, channel: mine.channel,
+    }));
+    await keepOther();
+  };
+
+  const choose = async (action: () => Promise<void>) => {
+    if (choosing) return;
+    setChoosing(true);
+    try { await action(); } catch { onToast(t(lang, 'brainSaveFailed')); } finally { setChoosing(false); }
+  };
 
   const remove = async () => {
     if (!note) return;
@@ -198,7 +285,7 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
         <span className="brain-state" role="status">
           {state === 'saved' ? (note ? t(lang, 'saved') : '') : state === 'failed' ? t(lang, 'brainNotSaved') : note ? '…' : ''}
         </span>
-        {(!note || state === 'failed' || (start && state === 'waiting')) && (
+        {!conflict && (!note || state === 'failed' || (start && state === 'waiting')) && (
           <button type="button" className="btn btn-primary brain-small" onClick={() => void save()}>{t(lang, 'save')}</button>
         )}
         {body.trim() && (
@@ -218,6 +305,18 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
           {channels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
         </select>
       </div>
+      {conflict && (
+        <SaveConflict
+          lang={lang}
+          message={t(lang, 'noteConflict')}
+          updated={conflict.updated}
+          preview={[conflict.title !== title && conflict.title, conflict.body.slice(0, 220)].filter(Boolean).join('\n')}
+          busy={choosing}
+          onMine={() => void choose(keepMine)}
+          onOther={() => void choose(keepOther)}
+          onBoth={() => void choose(keepBoth)}
+        />
+      )}
       {reading ? (
         <div className="note-preview">
           <MarkdownView text={body} onWikilink={onWikilink} onTag={onTag} onChannel={onOpenChannel} />

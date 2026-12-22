@@ -191,7 +191,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
       await flushRef.current?.();
       const now = (await api.listNotes()).notes.find((x) => x.id === id);
       if (now && edit(now.body) !== now.body) {
-        await api.saveNote(id, { title: now.title, body: edit(now.body), channel: now.channel });
+        await api.saveNote(id, { title: now.title, body: edit(now.body), channel: now.channel, expectedUpdated: now.updated });
         await onNotesChanged();
       }
     } else if (n.type === 'doc') {

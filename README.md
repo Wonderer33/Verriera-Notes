@@ -207,7 +207,7 @@ On Android Chrome/Brave and iOS Safari over ordinary HTTP LAN addresses:
 
 ### When the PC is off
 
-You can keep reading and writing entries on the phone while the page is open. They are saved on the phone, sent when the PC answers again, and shown as waiting until then. If the same entry changed on both devices, you choose which version to keep. Notes, canvases and documents need the PC to save. If a canvas or document was changed on another device after you opened it, your save does not replace that change: you choose your version or the other one. If a note is open on two devices at once, the last save wins, so edit a note on one device at a time.
+You can keep reading and writing entries on the phone while the page is open. They are saved on the phone, sent when the PC answers again, and shown as waiting until then. If the same entry changed on both devices, you choose which version to keep. Notes, canvases and documents need the PC to save. If one of them was changed on another device after you opened it, your save does not replace that change: you choose your version or the other one, and for notes you can keep both.
 
 ### Private HTTPS for phone recording (optional Tailscale mode)
 

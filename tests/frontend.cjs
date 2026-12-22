@@ -683,7 +683,7 @@ async function test() {
   console.log('Edits made during a sync are kept passed.');
   if (typeof syncEngine.closeSyncTabChannel === 'function') syncEngine.closeSyncTabChannel();
 
-  // A stand-in for the PC with the same version rules as save_canvas.
+  // A stand-in for the PC with the same version rules as save_note and save_canvas.
   const makePc = (stored) => {
     const pc = { stored: { ...stored, updated: 'v0' }, count: 0, sent: [], lose: '' };
     pc.write = (data) => { pc.stored = { ...pc.stored, ...data, updated: 'v' + ++pc.count }; return pc.stored; };
@@ -703,12 +703,34 @@ async function test() {
     return pc;
   };
 
+  // Notes: a stale save returns the other version; a lost reply is recognised as our own save.
+  const noteSaves = load('lib/noteSaves.ts');
+  const note0 = { id: 'n1', title: 'Plan', body: 'Start', channel: 'ideas', updated: 'v0' };
+  let pc = makePc(note0);
+  const saveNote = async (id, payload) => ({ note: await pc.save(id, payload) });
+  let base = noteSaves.noteBase(note0);
+  const text = (body, title = 'Plan') => ({ title, body, channel: 'ideas' });
+  pc.write({ body: 'PC text' });
+  const stale = await noteSaves.saveNoteEdit(base, text('Phone text'), saveNote);
+  assert.equal(stale.conflict.body, 'PC text');
+  assert.equal(pc.stored.body, 'PC text');
+  assert.equal((await noteSaves.saveNoteEdit({ ...base, updated: stale.conflict.updated }, text('Phone text'), saveNote)).note.body, 'Phone text');
+  pc = makePc(note0);
+  base = noteSaves.noteBase(note0);
+  pc.lose = 'reply';
+  await assert.rejects(noteSaves.saveNoteEdit(base, text('One'), saveNote), /fetch/);
+  pc.lose = '';
+  assert.equal((await noteSaves.saveNoteEdit(base, text('One two'), saveNote)).note.body, 'One two');
+  // A starter guide shown translated keeps its stored title when only the text changed.
+  pc = makePc(note0);
+  base = noteSaves.noteBase(note0, { title: 'План', body: 'Начало' });
+  assert.equal((await noteSaves.saveNoteEdit(base, text('Ново', 'План'), saveNote)).note.title, 'Plan');
+
   // Canvases save by themselves, so one device's own saves must never conflict with each other.
   const canvasSaves = load('lib/canvasSaves.ts');
   const board = { id: 'b1', title: 'Board', channel: 'projects', description: '', background: 'dots', viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], updated: 'v0' };
   const node = (id) => ({ id, type: 'rect', x: 0, y: 0 });
   const settle = () => new Promise(r => setTimeout(r, 15));
-  let pc;
   const start = async () => {
     pc = makePc(board);
     const shown = [];
@@ -777,7 +799,7 @@ async function test() {
   assert.equal(c.shown[0].viewport.x, 9);
   assert.equal(c.queue.conflict('b1'), null);
   assert.equal(c.names(), 'other');
-  console.log('Canvases edited on two devices passed.');
+  console.log('Notes and canvases edited on two devices passed.');
 }
 let frontendTestFinished = false;
 process.on('beforeExit', () => {

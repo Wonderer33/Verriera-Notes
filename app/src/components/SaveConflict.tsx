@@ -7,12 +7,14 @@ interface SaveConflictProps {
   message: string;
   updated?: string;
   preview: string;
+  busy?: boolean;
   onMine: () => void;
   onOther: () => void;
+  onBoth?: () => void;
 }
 
-/** Shown when a canvas was also changed on another device. Nothing is replaced until the user chooses. */
-export const SaveConflict: React.FC<SaveConflictProps> = ({ lang, message, updated, preview, onMine, onOther }) => (
+/** Shown when a note or canvas was also changed on another device. Nothing is replaced until the user chooses. */
+export const SaveConflict: React.FC<SaveConflictProps> = ({ lang, message, updated, preview, busy, onMine, onOther, onBoth }) => (
   <div className="doc-conflict save-conflict" role="alert">
     <span>{message}</span>
     <div className="conflict-server-preview">
@@ -23,8 +25,9 @@ export const SaveConflict: React.FC<SaveConflictProps> = ({ lang, message, updat
       {'\n' + preview}
     </div>
     <div className="conflict-actions">
-      <button type="button" className="btn" onClick={onMine}>{t(lang, 'keepMine')}</button>
-      <button type="button" className="btn" onClick={onOther}>{t(lang, 'keepOther')}</button>
+      <button type="button" className="btn" disabled={busy} onClick={onMine}>{t(lang, 'keepMine')}</button>
+      <button type="button" className="btn" disabled={busy} onClick={onOther}>{t(lang, 'keepOther')}</button>
+      {onBoth && <button type="button" className="btn" disabled={busy} onClick={onBoth}>{t(lang, 'saveBoth')}</button>}
     </div>
   </div>
 );
