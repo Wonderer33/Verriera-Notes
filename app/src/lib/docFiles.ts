@@ -1,7 +1,7 @@
 // Upload and download for Docs: turns .md, .txt, .html and Word files into docs, and docs into
 // Markdown, plain text, a standalone web page or (through the server) a Word file.
 import { api } from '../api';
-import { escHtml, htmlToMarkdown, markdownToHtml, plainTextToHtml } from './docMarkdown';
+import { escHtml, footnoteToHtml, htmlToMarkdown, markdownToHtml, numberFootnotes, plainTextToHtml, splitFootnotes } from './docMarkdown';
 
 export const DOC_UPLOAD_ACCEPT = '.md,.markdown,.txt,.html,.htm,.docx';
 export const MAX_DOC_UPLOAD_BYTES = 25_000_000;
@@ -92,11 +92,15 @@ export function docToMarkdownFile(title: string, body: string): Blob {
 
 /** Readable plain text: bullets, numbers and checkboxes kept, formatting marks dropped. */
 export function docToPlainText(title: string, body: string): string {
-  const root = new DOMParser().parseFromString(`<div>${markdownToHtml(body)}</div>`, 'text/html').body.firstElementChild!;
+  const { body: text, notes } = splitFootnotes(body);
+  const parse = (html: string) => new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html').body.firstElementChild!;
+  const root = parse(markdownToHtml(text, notes));
+  const labels = numberFootnotes(root);
   const inline = (node: Node): string => {
-    if (node.nodeType === Node.TEXT_NODE) return (node.textContent || '').replace(/\u00a0/g, ' ');
+    if (node.nodeType === Node.TEXT_NODE) return (node.textContent || '').replace(/\u00a0/g, ' ').replace(/[\u200b\ufeff]/g, '');
     if (!(node instanceof Element)) return '';
     if (node.tagName === 'BR') return '\n';
+    if (node.classList.contains('doc-fnref')) return `[${node.textContent}]`;
     if (node.tagName === 'IMG') return `[Image${node.getAttribute('alt') ? `: ${node.getAttribute('alt')}` : ''}]`;
     const text = Array.from(node.childNodes).map(inline).join('');
     if (node.tagName === 'A') {
@@ -145,7 +149,8 @@ export function docToPlainText(title: string, body: string): string {
     });
     return out;
   };
-  return `${title}\n${'='.repeat(Math.min(Math.max(title.length, 3), 60))}\n\n${blocks(root).join('\n\n')}\n`;
+  return `${title}\n${'='.repeat(Math.min(Math.max(title.length, 3), 60))}\n\n${blocks(root).join('\n\n')}\n${
+    labels.length ? `\n────────────\n${labels.map((l, i) => `[${i + 1}] ${inline(parse(footnoteToHtml(notes.get(l) || ''))).trim()}`).join('\n')}\n` : ''}`;
 }
 
 async function inlineImages(html: string): Promise<string> {
@@ -167,6 +172,7 @@ async function inlineImages(html: string): Promise<string> {
   }));
   holder.querySelectorAll('[contenteditable]').forEach((el) => el.removeAttribute('contenteditable'));
   holder.querySelectorAll('[data-raw]').forEach((el) => el.removeAttribute('data-raw'));
+  holder.querySelectorAll('span[spellcheck]').forEach((el) => el.replaceWith(...Array.from(el.childNodes)));
   return holder.innerHTML;
 }
 
@@ -188,13 +194,31 @@ const PAGE_CSS = `
   li[data-task][data-checked="true"]::before { content: '☑'; }
   li[data-task][data-checked="true"] { color: #888; text-decoration: line-through; }
   .doc-wikilink { color: #6d4fc2; }
+  .doc-fnref { line-height: 0; } .doc-fnref a { text-decoration: none; padding: 0 .1em; }
+  .footnotes { margin-top: 3em; padding-top: 1em; border-top: 1px solid #ddd; font-size: .86em; color: #444; }
+  .footnotes ol { margin: 0; padding-left: 1.6em; } .footnotes li { margin: 0 0 .4em; } .footnotes .back { text-decoration: none; }
   @media (max-width: 760px) { main { margin: 0; padding: 24px 20px; box-shadow: none; border-radius: 0; } }
   @media print { body { background: #fff; } main { margin: 0; padding: 0; max-width: none; box-shadow: none; } }
 `;
 
+/** The body as HTML, with footnote marks that link to a numbered list at the end. */
+function bodyWithFootnotes(body: string): string {
+  const { body: text, notes } = splitFootnotes(body);
+  if (!notes.size) return markdownToHtml(text);
+  const root = new DOMParser().parseFromString(`<div>${markdownToHtml(text, notes)}</div>`, 'text/html').body.firstElementChild!;
+  const labels = numberFootnotes(root);
+  root.querySelectorAll<HTMLElement>('sup.doc-fnref').forEach((mark) => {
+    const n = mark.textContent;
+    if (!root.querySelector(`#ref-${n}`)) mark.id = `ref-${n}`;
+    mark.innerHTML = `<a href="#note-${n}">${n}</a>`;
+  });
+  return `${root.innerHTML}<section class="footnotes"><ol>${labels
+    .map((l, i) => `<li id="note-${i + 1}">${footnoteToHtml(notes.get(l) || '')} <a class="back" href="#ref-${i + 1}">↩</a></li>`).join('')}</ol></section>`;
+}
+
 /** A standalone web page; pictures are embedded so it opens anywhere. */
 export async function docToHtmlFile(title: string, body: string, lang: string): Promise<Blob> {
-  const content = await inlineImages(markdownToHtml(body));
+  const content = await inlineImages(bodyWithFootnotes(body));
   const html = `<!doctype html>
 <html lang="${escHtml(lang)}">
 <head>

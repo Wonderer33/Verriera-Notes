@@ -216,7 +216,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSaveCloud = async () => {
     if (!cloudKeyInput.trim() && (!whisper.cloud?.configured || cloudProvider !== whisper.cloud.provider)) {
-      onToast('Paste a Groq or OpenAI API key first');
+      onToast(t(lang, 'keyMissing'));
       return;
     }
     setSavingCloud(true);
@@ -225,9 +225,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const fresh = await api.whisperStatus();
       onWhisperStatusChange(fresh);
       setCloudKeyInput('');
-      onToast(`Saved ${cloudProvider.toUpperCase()} cloud Whisper config`);
+      onToast(t(lang, 'keySavedToast').replace('{name}', cloudProvider === 'groq' ? 'Groq' : 'OpenAI'));
     } catch (err: any) {
-      onToast(err.message || 'Could not save cloud key');
+      onToast(err.message || t(lang, 'actionFailed'));
     } finally {
       setSavingCloud(false);
     }
@@ -237,7 +237,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     await api.cloudClearConfig();
     const fresh = await api.whisperStatus();
     onWhisperStatusChange(fresh);
-    onToast('Removed cloud Whisper API key');
+    onToast(t(lang, 'keyRemoved'));
   };
 
   const isHttps = Boolean(phoneInfo?.url.startsWith('https://'));
@@ -262,7 +262,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setPhoneInfo((prev) => (prev ? { ...prev, pin: res.pin, pairUrl: res.pairUrl } : prev));
       onToast(t(lang, 'pinRotated'));
     } catch (err: any) {
-      onToast(err.message || 'Could not regenerate PIN');
+      onToast(err.message || t(lang, 'actionFailed'));
     } finally {
       setRotatingPin(false);
     }
@@ -312,7 +312,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     {UI_LANGUAGES.map((opt) => (
                       <option key={opt.code} value={opt.code}>
-                        {opt.nativeName} ({opt.englishName})
+                        {opt.nativeName} · {opt.englishName}
                       </option>
                     ))}
                   </select>
@@ -471,7 +471,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="btn"
                     style={{ alignSelf: 'flex-start', height: 28, fontSize: 12 }}
                     onClick={() => {
-                      api.whisperWarm(settings.whisperModel).then(() => onToast(`Warming ${settings.whisperModel} on GPU…`));
+                      api.whisperWarm(settings.whisperModel).then(() => onToast(t(lang, 'whisperWarming').replace('{model}', settings.whisperModel)));
                     }}
                   >
                     {t(lang, 'preloadGpu')}
@@ -595,7 +595,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="settings-sec-title">{t(lang, 'phoneAccess')}</span>
                 {phoneInfo && (
                   <span className={`memo-badge ${phoneReady ? 'voice' : ''}`}>
-                    {!phoneReady ? 'PC Only' : phoneInfo.url.startsWith('https://') ? 'HTTPS ON' : 'Wi-Fi HTTP'}
+                    {!phoneReady ? t(lang, 'pcOnly') : phoneInfo.url.startsWith('https://') ? 'HTTPS ON' : 'Wi-Fi HTTP'}
                   </span>
                 )}
               </button>
@@ -758,7 +758,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="button"
                       className="btn"
                       style={{ height: 30, fontSize: 12 }}
-                      onClick={() => api.launchScreenPen().then(() => onToast('Launched desktop ScreenPen.exe'))}
+                      onClick={() => api.launchScreenPen().then(() => onToast(t(lang, 'toastPenLaunched')))}
                     >
                       <ExternalLink size={13} /> {t(lang, 'launchDesktopPen')}
                     </button>

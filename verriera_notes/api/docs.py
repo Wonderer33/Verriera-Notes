@@ -176,13 +176,15 @@ def _read_attachment(fname: str) -> Optional[bytes]:
 
 
 async def api_doc_export(request: Request):
-    """Downloads a doc as a Word file (?format=docx)."""
+    """Downloads a doc as a Word file (?format=docx), with page numbers where ?numbers= says."""
     doc = get_doc(request.path_params["doc_id"])
     if not doc:
         return _bad("Doc not found", 404)
     if request.query_params.get("format", "docx") != "docx":
         return _bad("Unknown format")
-    data = markdown_to_docx(doc["title"], doc.get("body", ""), _read_attachment)
+    query = request.query_params
+    data = markdown_to_docx(doc["title"], doc.get("body", ""), _read_attachment, numbers=query.get("numbers", "none"),
+                            total=query.get("total") == "1", first=query.get("first") != "0")
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", doc["title"]).strip()[:80] or "document"
     ascii_name = re.sub(r"[^A-Za-z0-9 ._-]+", "", stem).strip() or "document"
     return Response(data, media_type=DOCX_MIME, headers={

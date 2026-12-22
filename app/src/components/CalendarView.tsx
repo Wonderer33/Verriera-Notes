@@ -294,7 +294,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       );
       setClearModal(null);
     } catch (err: any) {
-      onToast(err.message || 'Could not clear schedule');
+      onToast(err.message || t(lang, 'actionFailed'));
     } finally {
       setClearing(false);
     }
@@ -597,7 +597,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             )}
             <MicField value={draft.body} onChange={(body) => setDraft((d) => ({ ...d, body }))}>
               <textarea className="field-textarea" rows={3} aria-label={t(lang, 'calDetails')}
-                placeholder={t(lang, 'calDetails') + ' · Markdown / [[links]]'} value={draft.body}
+                placeholder={t(lang, 'calDetails') + ' · Markdown, [[…]]'} value={draft.body}
                 onChange={e => setDraft({ ...draft, body: e.target.value })} />
             </MicField>
             <div className="cal-row" style={{ justifyContent: 'flex-end' }}>
@@ -631,7 +631,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   includeAttachments: includeEntries,
                 });
                 if (!await downloadSharePack(res, lang)) return;
-                onToast(`Downloaded ${res.filename}`);
+                onToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
               } catch (err: any) {
                 onToast(err.message);
               }

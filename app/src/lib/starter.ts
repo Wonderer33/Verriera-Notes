@@ -1,13 +1,14 @@
 import type { ChannelsDoc, Memo, Note, CanvasSummary, UILanguage, GraphNode } from '../types';
-import { en, bg, es, ru, de, oldBrainGuide } from './starterText';
+import { en, bg, es, ru, de, fr, it, pt, pl, oldBrainGuide } from './starterText';
 
-const catalogs = { en, bg, es, ru, de };
+const catalogs = { en, bg, es, ru, de, fr, it, pt, pl };
 const boards = ['verriera-notes-overview-map', 'idea-to-action-template'];
 const guides = ['verriera-notes-overview', 'knowledge-graph-guide', 'visual-thinking-and-canvas'];
 
 // Starter texts from before Brain was redesigned, brought up to date.
 const updated = (value: string) => value === oldBrainGuide ? en['body_knowledge-graph-guide']
-  : value.replaceAll('**Note Studio**', '**note panel**').replace('Graph & Note Studio', 'Graph & Notes').replace('(LLM Bundle)', '(For your AI)');
+  : value.replaceAll('**Note Studio**', '**note panel**').replace('Graph & Note Studio', 'Graph & Notes').replace('(LLM Bundle)', '(For your AI)')
+    .replace('(EN / BG / ES / RU / DE)', '(EN / BG / ES / RU / DE / FR / IT / PT / PL)');
 
 // The vault stays in its original language. A renamed or rewritten field is user content.
 function field(lang: UILanguage, key: string, value: string) {

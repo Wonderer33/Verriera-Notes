@@ -117,7 +117,7 @@ export const DisabledLinkCard: React.FC<DisabledLinkCardProps> = ({
           <div className="rl-meta">
             <span className={`rl-badge ${meta.provider}`}>{meta.site}</span>
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              Previews are off for privacy
+              {t(lang, 'previewsPrivate')}
             </span>
           </div>
           <a
@@ -137,7 +137,7 @@ export const DisabledLinkCard: React.FC<DisabledLinkCardProps> = ({
               onClick={onEnablePreviews}
               title={t(lang, 'tipPreview')}
             >
-              <ImageIcon size={12} /> {isYt ? 'Show thumbnail' : 'Show preview'}
+              <ImageIcon size={12} /> {t(lang, isYt ? 'showThumbnail' : 'showPreview')}
             </button>
             <button
               type="button"
@@ -392,7 +392,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
       {showAdd && (
         <div className="hl-editor">
           <div className="hl-field">
-            <label className="hl-field-lbl">Quote / sentence (optional)</label>
+            <label className="hl-field-lbl">{t(lang, 'hlQuote')}</label>
             <textarea
               autoFocus
               rows={2}
@@ -407,11 +407,11 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
             />
           </div>
           <div className="hl-field">
-            <label className="hl-field-lbl">Your note / thoughts</label>
+            <label className="hl-field-lbl">{t(lang, 'hlNote')}</label>
             <textarea
               rows={3}
               className="field-textarea"
-              placeholder="Write your thoughts, takeaways, or why this mattered… (Ctrl+Enter to save)"
+              placeholder={t(lang, 'highlightNotePh')}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               onKeyDown={(e) => {
@@ -486,7 +486,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
                 rows={3}
                 className="field-textarea"
                 style={{ fontSize: 11.8 }}
-                placeholder="Paste copied transcript here (Ctrl+V auto-parses & saves locally for this video)…"
+                placeholder={t(lang, 'pasteTranscriptPh')}
                 value={txPaste}
                 onPaste={(e) => {
                   const pasted = e.clipboardData.getData('text');
@@ -505,7 +505,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
                   className="rl-act-btn"
                   style={{ textDecoration: 'none' }}
                 >
-                  <ExternalLink size={11} /> Open video
+                  <ExternalLink size={11} /> {t(lang, 'openVideo')}
                 </a>
                 <button
                   type="button"
@@ -514,7 +514,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
                   disabled={txSaving || !txPaste.trim()}
                   onClick={() => void saveTranscript(txPaste)}
                 >
-                  Save & Parse Lines
+                  {t(lang, 'saveTranscript')}
                 </button>
               </div>
             </div>
@@ -586,7 +586,7 @@ export const HighlightList: React.FC<HighlightListProps> = ({ highlights, lang, 
           return (
             <div key={h.id} className="hl-editor" style={{ borderRadius: 9, border: '1px solid rgba(229, 169, 76, 0.35)' }}>
               <div className="hl-field">
-                <label className="hl-field-lbl">Quote / sentence (optional)</label>
+                <label className="hl-field-lbl">{t(lang, 'hlQuote')}</label>
                 <textarea
                   autoFocus
                   rows={2}
@@ -601,11 +601,11 @@ export const HighlightList: React.FC<HighlightListProps> = ({ highlights, lang, 
                 />
               </div>
               <div className="hl-field">
-                <label className="hl-field-lbl">Your note / thoughts</label>
+                <label className="hl-field-lbl">{t(lang, 'hlNote')}</label>
                 <textarea
                   rows={3}
                   className="field-textarea"
-                  placeholder="Write your thoughts, takeaways, or why this mattered…"
+                  placeholder={t(lang, 'highlightNotePh')}
                   value={eNote}
                   onChange={(e) => setENote(e.target.value)}
                   onKeyDown={(e) => {

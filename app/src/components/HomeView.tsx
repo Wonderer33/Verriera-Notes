@@ -507,7 +507,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       const saved = await onCreateMemo({ channel: quickCh, body: quickText.trim() }, 'verriera.quickDraft');
       setQuickText('');
       setQuickOpen(false);
-      if (saved) onToast(`Saved to #${quickCh}`);
+      if (saved) onToast(t(lang, 'savedToRoom').replace('{room}', quickCh));
     } catch (err: any) { onToast(err.message); }
     finally { setQuickSaving(false); }
   };
@@ -967,7 +967,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       const addLink = () => {
         const clean = sanitizeUrl(draft.url);
         if (!clean) {
-          onToast('Enter a valid http(s) URL');
+          onToast(t(lang, 'invalidUrl'));
           return;
         }
         let host = clean;

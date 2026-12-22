@@ -1762,23 +1762,16 @@ dialog.room-editor {
   flex-wrap: wrap;
 }
 
-.stream-filter-bar {
+/* The Stream's filters, as symbols in the top bar */
+.stream-filters {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 24px;
-  border-bottom: 1px solid var(--border);
-  background: var(--theme-rail, rgba(17, 20, 28, 0.45));
-  gap: 10px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
+  gap: 2px;
+  min-width: 0;
 }
-
-.stream-filter-pills {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
+.stream-filters:not(:empty) + .icon-btn { margin-left: 4px; }
+.stream-filters .icon-btn.active { background: var(--accent-soft); color: var(--accent); }
+.stream-filters .tag-chip { max-width: 160px; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .composer-tools-left {
   display: flex;
@@ -1848,6 +1841,18 @@ dialog.room-editor {
   cursor: default;
 }
 
+/* What of a recording is already stored on this device */
+.recording-saved {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.recording-saved svg { flex-shrink: 0; margin-top: 2px; color: var(--emerald); }
 .staged-clips {
   display: flex;
   flex-direction: column;
@@ -2624,6 +2629,47 @@ select.lang-chip:focus {
 .canvas-list .docs-list-head { padding-top: 10px; }
 .canvas-list .docs-item-meta { margin-top: 3px; }
 
+/* Canvas: choose an entry to place */
+.canvas-entries {
+  position: absolute;
+  left: 8px;
+  top: 66px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  width: min(300px, calc(100% - 16px));
+  max-height: calc(100% - 124px);
+  padding: 10px 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--theme-rail, rgba(19, 23, 31, 0.96));
+  box-shadow: var(--shadow-lg);
+}
+.canvas-entries .docs-search { margin: 0 10px 8px; flex-shrink: 0; }
+.canvas-entries-hint { padding: 0 12px 6px; font-size: 11.5px; color: var(--text-muted); }
+.canvas-entries-list { overflow-y: auto; padding: 0 10px 4px; display: flex; flex-direction: column; gap: 6px; }
+.canvas-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex-shrink: 0;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.canvas-entry:hover, .canvas-entry.on { background: var(--bg-hover); border-color: var(--accent); }
+.canvas-entry-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--text-muted); }
+.canvas-entry-meta span:first-child { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-entry-meta span:last-child { flex-shrink: 0; }
+
 .canvas-bar {
   position: relative;
   width: 44px;
@@ -2985,6 +3031,8 @@ select.lang-chip:focus {
 
 .hm-search {
   flex: 1;
+  min-width: 0;
+  text-align: left;
   height: 36px;
   padding: 0 13px;
   border-radius: 99px;
@@ -2997,6 +3045,9 @@ select.lang-chip:focus {
   font-size: 13px;
   transition: border-color 0.14s, color 0.14s;
 }
+
+.hm-search > span:not(.kbd) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-new-btn { flex-shrink: 0; white-space: nowrap; }
 
 .hm-search:hover {
   border-color: rgba(255, 255, 255, 0.22);
@@ -4134,26 +4185,23 @@ select.lang-chip:focus {
     overflow: hidden;
   }
 
-  .stream-filter-bar {
-    padding: 6px 10px;
-    gap: 6px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+  .topbar-title h1 {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  .stream-filter-bar::-webkit-scrollbar {
-    display: none;
+  .stream-filters {
+    gap: 0;
   }
 
-  .stream-filter-pills {
-    flex-wrap: nowrap;
-    flex-shrink: 0;
+  .stream-filters .icon-btn {
+    width: 31px;
+    height: 36px;
   }
 
-  .stream-filter-pills .pill-tab {
-    flex-shrink: 0;
-    white-space: nowrap;
+  .stream-filters .tag-chip {
+    max-width: 88px;
+    margin-right: 2px;
   }
 
   .queue-warning,
@@ -4236,7 +4284,7 @@ select.lang-chip:focus {
   }
 
   .topbar-actions {
-    gap: 5px;
+    gap: 2px;
     flex-shrink: 0;
   }
 
@@ -4614,6 +4662,8 @@ select.lang-chip:focus {
 }
 
 .transcript-retry-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
   height: 22px;
   padding: 0 7px;
   font-size: 11px;
@@ -4625,10 +4675,7 @@ select.lang-chip:focus {
 
 @media (max-width: 780px) {
   .mobile-only-install {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 11.5px;
+    display: grid;
   }
 }
 
@@ -4733,10 +4780,11 @@ select.lang-chip:focus {
 .docs-list-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 14px 14px 8px;
 }
-.docs-collapse-btn { flex-shrink: 0; margin-right: -4px; }
+.docs-collapse-btn { flex-shrink: 0; margin: 0 -4px 0 auto; }
 .docs-view.list-collapsed .docs-list,
 .docs-view.list-collapsed .docs-split-handle { display: none; }
 /* Slim strip left when the doc list is hidden, so the page can be the focus. */
@@ -4752,8 +4800,9 @@ select.lang-chip:focus {
   background: var(--bg-rail);
 }
 .docs-list-head h2 {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: 100%;
   margin: 0;
   font-size: 15px;
   font-weight: 650;
@@ -4791,6 +4840,8 @@ select.lang-chip:focus {
   color: var(--text-primary);
   font-size: 12.5px;
 }
+[data-theme] .docs-search input:focus-visible { outline: 0; }
+.docs-search:focus-within { border-color: var(--border-accent); }
 .docs-items {
   flex: 1;
   overflow-y: auto;
@@ -4881,9 +4932,8 @@ select.lang-chip:focus {
 }
 .doc-toolbar {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
+  align-items: flex-start;
+  gap: 10px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-rail);
@@ -4910,7 +4960,10 @@ select.lang-chip:focus {
   margin: 0 5px;
   background: var(--border-strong);
 }
-.doc-toolbar-spacer { flex: 1; }
+/* Formatting wraps on its own, so page settings stay at the top right. */
+.doc-tools, .doc-actions { display: flex; align-items: center; gap: 2px; }
+.doc-tools { flex: 1; min-width: 0; flex-wrap: wrap; }
+.doc-actions { flex-shrink: 0; }
 .doc-move select {
   position: absolute;
   inset: 0;
@@ -4969,7 +5022,7 @@ select.lang-chip:focus {
   outline: 0;
   min-height: 50vh;
   color: var(--text-primary);
-  font-size: 16px;
+  font-size: calc(16px * var(--doc-scale, 1));
   line-height: 1.72;
   overflow-wrap: break-word;
   white-space: pre-wrap;
@@ -5107,12 +5160,16 @@ select.lang-chip:focus {
     align-self: flex-start;
   }
   .doc-toolbar {
-    flex-wrap: nowrap;
+    gap: 2px;
     overflow-x: auto;
     scrollbar-width: none;
   }
   .doc-toolbar::-webkit-scrollbar { display: none; }
+  .doc-tools { flex: none; flex-wrap: nowrap; }
+  .doc-actions { display: contents; }
   .doc-tool { flex-shrink: 0; width: 34px; height: 34px; }
+  .doc-gear { position: sticky; right: -4px; background: var(--bg-rail); box-shadow: -8px 0 8px var(--bg-rail), 12px 0 0 var(--bg-rail); }
+  .doc-gear.active { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-rail); }
   .doc-scroll { padding: 0; background: var(--bg-surface); }
   .doc-page {
     border: 0;
@@ -5121,24 +5178,102 @@ select.lang-chip:focus {
     padding: 20px 18px 48px;
   }
   .doc-title { font-size: 24px; margin-bottom: 12px; }
-  .doc-body { font-size: 16.5px; }
+  .doc-body { font-size: calc(16.5px * var(--doc-scale, 1)); }
   .doc-status { gap: 10px; }
   .doc-status-folder { display: none; }
 }
 [data-theme] .doc-body:focus-visible, [data-theme] .doc-title:focus-visible, .doc-body:focus, .doc-title:focus { outline: 0; }
 
-/* Docs: two pages side by side, continuing in rows below like in Word. DocEditor sets the page size. */
+/* Docs: footnotes. Under the text on one wide page, at the foot of each page otherwise. */
+.doc-body sup.doc-fnref {
+  padding: 0 0.12em;
+  border-radius: 3px;
+  color: var(--accent);
+  font-size: 0.72em;
+  font-weight: 600;
+  line-height: 0;
+  cursor: pointer;
+}
+.doc-body sup.doc-fnref:hover { text-decoration: underline; }
+.doc-notes {
+  position: relative;
+  margin-top: 40px;
+  padding-top: 14px;
+}
+.doc-notes::before, .doc-note.first::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: 0;
+  width: min(180px, 40%);
+  border-top: 1px solid var(--border-strong);
+}
+.doc-note {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 1px 0 3px;
+  color: var(--text-secondary);
+  font-size: calc(13px * var(--doc-scale, 1));
+  line-height: 1.5;
+  cursor: text;
+}
+.doc-note-num {
+  flex: none;
+  min-width: 1.1em;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.82em;
+  font-weight: 600;
+  text-align: right;
+  cursor: pointer;
+}
+.doc-note-text { flex: 1; min-width: 0; outline: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.doc-note-text:empty::before { content: attr(data-placeholder); color: var(--text-muted); }
+.doc-note-text a { color: var(--accent); }
+[data-theme] .doc-note-text:focus-visible { outline: 0; }
+.doc-page.serif :is(.doc-body, .doc-note-text), .doc-page.serif .doc-title { font-family: Georgia, 'Iowan Old Style', 'Times New Roman', serif; }
+
+/* Docs: the settings button's menu */
+.doc-settings {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: min(300px, calc(100vw - 16px));
+  max-height: calc(100dvh - 120px);
+  overflow-y: auto;
+  padding: 13px 14px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  font-size: 12.5px;
+}
+.doc-settings h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.doc-settings p { margin: 0; color: var(--text-muted); font-size: 11.5px; line-height: 1.45; }
+.doc-settings hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--border); }
+.doc-setting { display: flex; flex-direction: column; gap: 4px; color: var(--text-secondary); }
+.doc-setting .field-select { width: 100%; }
+.doc-setting-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.doc-setting-check input { margin: 0; accent-color: var(--accent); flex: none; }
+
+/* Docs: separate pages, one or two in a row, like in Word. DocEditor sets the page size. */
+.doc-notes-print { display: none; }
 @media screen {
-  .doc-scroll.two-pages { scrollbar-gutter: stable; }
-  .two-pages .doc-page {
-    --page-gap: 24px;
-    --page-margin: calc(var(--page-w) * 0.1);
+  .doc-scroll.paged { padding: 28px 24px 60px; scrollbar-gutter: stable; }
+  .paged .doc-page {
     --sheet: linear-gradient(var(--bg-surface) var(--page-h), transparent var(--page-h));
+    position: relative;
     box-sizing: border-box;
-    width: calc(var(--page-w) * 2 + var(--page-gap));
+    width: calc(var(--page-w) * var(--page-cols) + var(--page-gap) * (var(--page-cols) - 1));
     min-height: var(--page-h);
     padding: var(--page-margin);
-    column-count: 2;
+    column-count: var(--page-cols);
     column-gap: calc(var(--page-margin) * 2 + var(--page-gap));
     column-fill: auto;
     column-height: calc(var(--page-h) - var(--page-margin) * 2);
@@ -5150,11 +5285,37 @@ select.lang-chip:focus {
     background: var(--sheet) left top / var(--page-w) calc(var(--page-h) + var(--page-gap)) repeat-y,
       var(--sheet) right top / var(--page-w) calc(var(--page-h) + var(--page-gap)) repeat-y;
   }
-  .two-pages .doc-body { min-height: 0; }
-  .two-pages .doc-body :is(h1, h2, h3) { break-after: avoid; }
-  .two-pages .doc-body img { max-height: calc(var(--page-h) - var(--page-margin) * 2); object-fit: contain; }
+  .paged .doc-body { min-height: 0; }
+  .paged .doc-body :is(h1, h2, h3) { break-after: avoid; }
+  .paged .doc-body img { max-height: calc(var(--page-h) - var(--page-margin) * 2); object-fit: contain; }
   /* A scrolling box cannot continue on the next page, so long code lines wrap here. */
-  .two-pages .doc-body pre { overflow: visible; white-space: pre-wrap; }
+  .paged .doc-body pre { overflow: visible; white-space: pre-wrap; }
+  /* See layoutPages: the empty float holds the note down at the foot of its page. */
+  .doc-note-space { float: left; clear: left; width: 0; }
+  .doc-note.paged {
+    position: relative;
+    float: left;
+    clear: left;
+    box-sizing: border-box;
+    width: 100%;
+    overflow-y: auto;
+    break-inside: avoid;
+    background: var(--bg-surface);
+  }
+  .doc-note.paged.first { padding-top: 16px; }
+  .doc-page-numbers span {
+    position: absolute;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    color: var(--text-muted);
+    font: 12px/1 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    user-select: none;
+  }
+  .doc-page-numbers :is(.bottom-center, .top-center) { justify-content: center; }
+  .doc-page-numbers :is(.bottom-right, .top-right) { justify-content: flex-end; }
 }
 
 /* Docs: delete button on a doc in the list, shown under the mouse */
@@ -5242,7 +5403,10 @@ select.lang-chip:focus {
     overflow-wrap: anywhere;
     break-after: avoid;
   }
-  .doc-body { min-height: 0; font-size: 11pt; }
+  .doc-body { min-height: 0; font-size: calc(11pt * var(--doc-scale, 1)); }
+  .doc-page > :is(.doc-notes-paged, .doc-page-numbers) { display: none !important; }
+  .doc-page > .doc-notes { display: block !important; margin-top: 24pt !important; padding-top: 10pt !important; }
+  .doc-page .doc-note { font-size: calc(9pt * var(--doc-scale, 1)); break-inside: avoid; }
   .doc-body:empty::before, .doc-body > p:only-child:has(> br:only-child)::before { content: none; }
   .doc-body :is(h1, h2, h3) { break-after: avoid; }
   .doc-body :is(img, tr) { break-inside: avoid; }

@@ -31,7 +31,9 @@ import {
   RemoveFormatting,
   RotateCcw,
   Scissors,
+  Settings,
   Strikethrough,
+  Superscript,
   TextSelect,
   Trash2,
   Type,
@@ -40,11 +42,15 @@ import {
 } from 'lucide-react';
 import { ApiError, api } from '../api';
 import { docToHtmlFile, docToMarkdownFile, docToPlainText, downloadBlob, fileNameFor } from '../lib/docFiles';
-import { htmlToMarkdown, markdownToHtml, plainTextToHtml, safeHref, sanitizePastedHtml } from '../lib/docMarkdown';
+import {
+  afterFootnoteMark, footnoteMark, footnoteMarkBefore, htmlToMarkdown, joinFootnotes, markdownToHtml, numberFootnotes, plainTextToHtml, safeHref, sanitizePastedHtml, splitFootnotes,
+} from '../lib/docMarkdown';
+import { TEXT_SCALE, layoutPages, printNumbersCss, readDocPrefs, writeDocPrefs, type DocPrefs, type PageBox } from '../lib/docPages';
 import { localeOf, t } from '../lib/i18n';
 import { openExternalLink } from '../lib/openLink';
 import type { Doc, UILanguage } from '../types';
 import { appPrompt } from './AppDialog';
+import { DocNotes, DocSettings, PageNumbers, PrintedNotes } from './DocPage';
 import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 import { MicButton } from './MicButton';
 import { fieldMenuItems, menuPoint, readClipboard } from './textMenu';
@@ -72,10 +78,11 @@ interface Props {
 
 const SAVE_DELAY_MS = 900;
 
-// Two pages side by side need a browser that can start a new row of columns, and room for both.
-const TWO_PAGES_KEY = 'atrium.docsTwoPages';
-const TWO_PAGES_SUPPORTED = typeof CSS !== 'undefined' && CSS.supports('column-wrap', 'wrap') && CSS.supports('column-height', '100px');
+// Separate pages need a browser that can start a new row of columns, and room for them.
+const PAGES_SUPPORTED = typeof CSS !== 'undefined' && CSS.supports('column-wrap', 'wrap') && CSS.supports('column-height', '100px');
 const TWO_PAGES_MIN_WIDTH = 1040;
+const ONE_PAGE_MIN_WIDTH = 620;
+const PAGE_GAP = 24;
 const PAGE_MAX_WIDTH = 900;
 const A4_RATIO = 297 / 210;
 
@@ -106,7 +113,13 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   const [state, setState] = React.useState<SaveState>('saved');
   const [conflictDoc, setConflictDoc] = React.useState<Doc | null>(null);
   const [counts, setCounts] = React.useState({ words: doc.words, chars: 0 });
-  const [active, setActive] = React.useState<{ marks: Record<string, boolean>; block: BlockKind | null }>({ marks: {}, block: null });
+  const [active, setActive] = React.useState<{ marks: Record<string, boolean>; block: BlockKind | null; inNote?: boolean }>({ marks: {}, block: null });
+
+  // Footnote texts by label. One whose mark was deleted stays here, so Undo brings it back whole.
+  const notesRef = React.useRef(new Map<string, string>());
+  // The labels in the order their marks appear, which gives each footnote its number.
+  const [noteLabels, setNoteLabels] = React.useState<string[]>([]);
+  const [, redrawNotes] = React.useReducer((n: number) => n + 1, 0);
 
   // What the server has: the editor saves only when the content differs, and sends the version
   // it started from so an edit made meanwhile on another device is never silently overwritten.
@@ -122,11 +135,34 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     setCounts({ words: countWords(text), chars: text.replace(/\n/g, '').length });
   }, []);
 
-  React.useEffect(() => {
+  /** Renumbers the footnotes after a change, and keeps each text with its mark for copying to another doc. */
+  const refreshNotes = React.useCallback(() => {
     const el = editorRef.current;
     if (!el) return;
-    el.innerHTML = markdownToHtml(doc.body);
+    const labels = numberFootnotes(el);
+    el.querySelectorAll<HTMLElement>('sup.doc-fnref').forEach((mark) => {
+      const label = mark.dataset.fn || '';
+      if (!notesRef.current.has(label)) notesRef.current.set(label, mark.dataset.note || '');
+      const text = notesRef.current.get(label)!;
+      if (mark.dataset.note !== text) mark.dataset.note = text;
+      if (mark.dataset.doc !== doc.id) mark.dataset.doc = doc.id;
+      if (mark.title !== text) mark.title = text;
+    });
+    setNoteLabels((old) => (old.join('\n') === labels.join('\n') ? old : labels));
+  }, [doc.id]);
+
+  const showBody = (md: string) => {
+    const { body, notes } = splitFootnotes(md);
+    notesRef.current = notes;
+    if (editorRef.current) editorRef.current.innerHTML = markdownToHtml(body, notes);
+    refreshNotes();
+    redrawNotes();
     refreshCounts();
+  };
+
+  React.useEffect(() => {
+    if (!editorRef.current) return;
+    showBody(doc.body);
     try {
       document.execCommand('defaultParagraphSeparator', false, 'p');
       document.execCommand('styleWithCSS', false, 'false');
@@ -135,7 +171,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const currentBody = () => (editorRef.current ? htmlToMarkdown(editorRef.current) : savedRef.current.body);
+  const currentBody = () => (editorRef.current ? joinFootnotes(htmlToMarkdown(editorRef.current), notesRef.current) : savedRef.current.body);
 
   const save = React.useCallback(async (force = false): Promise<void> => {
     if (trashed || conflictRef.current) return;
@@ -215,11 +251,18 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
 
   // Last caret position inside the page, so dialogs (link, image) insert where the user was.
   const lastRangeRef = React.useRef<Range | null>(null);
+  /** The text a node is in: the doc itself or one of its footnotes. */
+  const textOf = (node: Node | null | undefined): HTMLElement | null => {
+    if (!node || !pageRef.current?.contains(node)) return null;
+    if (editorRef.current?.contains(node)) return editorRef.current;
+    return (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.doc-note-text') || null;
+  };
+  const pageRef = React.useRef<HTMLElement | null>(null);
   const restoreSelection = () => {
-    const el = editorRef.current;
+    const range = lastRangeRef.current;
+    const el = textOf(range?.startContainer) || editorRef.current;
     if (!el) return;
     el.focus();
-    const range = lastRangeRef.current;
     const sel = document.getSelection();
     if (range && sel && el.contains(range.startContainer)) {
       sel.removeAllRanges();
@@ -235,15 +278,16 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   };
 
   const updateActive = React.useCallback(() => {
-    const el = editorRef.current;
     const sel = document.getSelection();
-    if (!el || !sel || !sel.anchorNode || !el.contains(sel.anchorNode)) return;
+    const el = textOf(sel?.anchorNode);
+    if (!el || !sel) return;
     if (sel.rangeCount) lastRangeRef.current = sel.getRangeAt(0).cloneRange();
     const marks: Record<string, boolean> = {};
     for (const cmd of ['bold', 'italic', 'underline', 'strikeThrough', 'insertUnorderedList', 'insertOrderedList']) {
       try { marks[cmd] = document.queryCommandState(cmd); } catch { marks[cmd] = false; }
     }
-    const block = closestBlock(sel.anchorNode, el);
+    const inNote = el !== editorRef.current;
+    const block = inNote ? null : closestBlock(sel.anchorNode, el);
     let kind: BlockKind | null = null;
     if (block) {
       const tag = block.tagName.toLowerCase();
@@ -251,7 +295,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       if (block.closest('blockquote') && kind === 'p') kind = 'blockquote';
       marks.checklist = !!block.closest('li[data-task="true"]');
     }
-    setActive({ marks, block: kind });
+    setActive({ marks, block: kind, inNote });
   }, []);
 
   React.useEffect(() => {
@@ -259,15 +303,21 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     return () => document.removeEventListener('selectionchange', updateActive);
   }, [updateActive]);
 
+  /** Keeps writing where the caret is: in a footnote, or else in the doc. */
+  const focusText = () => {
+    if (!textOf(document.activeElement)) editorRef.current?.focus();
+  };
+
   const afterCommand = () => {
-    editorRef.current?.focus();
+    focusText();
+    refreshNotes();
     refreshCounts();
     updateActive();
     schedule();
   };
 
   const run = (command: string, value?: string) => {
-    editorRef.current?.focus();
+    focusText();
     exec(command, value);
     afterCommand();
   };
@@ -353,8 +403,116 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     afterCommand();
   };
 
-  const insertSpoken = (spoken: string) => {
+  /** Adds a footnote at the caret and puts the caret in its text. */
+  const insertFootnote = () => {
     const el = editorRef.current;
+    if (!el || trashed) return;
+    if (textOf(document.getSelection()?.anchorNode) !== el) {
+      if (textOf(lastRangeRef.current?.startContainer) === el) restoreSelection();
+      else caretToEnd();
+    }
+    const sel = document.getSelection();
+    if (!sel?.rangeCount) return;
+    sel.collapseToEnd();
+    // Code keeps its text as it is, so the mark goes after it.
+    const code = sel.anchorNode?.parentElement?.closest<HTMLElement>('pre, code');
+    if (code && el.contains(code)) {
+      const outer = code.closest<HTMLElement>('pre');
+      if (outer) {
+        const p = document.createElement('p');
+        p.innerHTML = '<br>';
+        outer.after(p);
+        placeCaretIn(p, false);
+      } else sel.collapse(code.parentNode, Array.from(code.parentNode!.childNodes).indexOf(code) + 1);
+    }
+    const text = el.textContent || '';
+    let n = 1;
+    while (notesRef.current.has(String(n)) || text.includes(`[^${n}]`)) n++;
+    const label = String(n);
+    const paragraph = sel.anchorNode?.parentElement?.closest('p');
+    exec('insertHTML', footnoteMark(label));
+    let mark = markOf(label)[0];
+    if (mark && paragraph && el.contains(paragraph) && !paragraph.contains(mark)) {
+      // At the end of a quote Chrome puts the mark below the text. With a character after the caret it stays in the line.
+      exec('undo');
+      exec('insertText', '\ufeff');
+      sel.modify('move', 'backward', 'character');
+      exec('insertHTML', footnoteMark(label).slice(0, -1));
+      mark = markOf(label)[0];
+    }
+    if (!mark) return; // a table, for example, cannot be written in
+    notesRef.current.set(label, '');
+    refreshNotes();
+    refreshCounts();
+    schedule();
+    setNoteToFocus(label);
+  };
+
+  const markOf = (label: string) => Array.from(editorRef.current?.querySelectorAll<HTMLElement>('sup.doc-fnref') || []).filter((m) => m.dataset.fn === label);
+
+  const [noteToFocus, setNoteToFocus] = React.useState<string | null>(null);
+  const goToNote = (label: string) => {
+    const field = Array.from(pageRef.current?.querySelectorAll<HTMLElement>('.doc-note') || []).find((n) => n.dataset.fn === label)?.querySelector<HTMLElement>('.doc-note-text');
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    placeCaretIn(field);
+    field.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+  React.useEffect(() => {
+    if (!noteToFocus) return;
+    layoutRef.current();
+    goToNote(noteToFocus);
+    setNoteToFocus(null);
+  }, [noteToFocus]);
+
+  /** From a footnote to its mark in the text. */
+  const backToText = React.useCallback((label: string) => {
+    const mark = markOf(label)[0];
+    const sel = document.getSelection();
+    if (!mark || !sel) return;
+    editorRef.current?.focus({ preventScroll: true });
+    const range = document.createRange();
+    const after = afterFootnoteMark(mark);
+    if (after) range.setStart(after, 1);
+    else range.setStartAfter(mark);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    mark.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, []);
+
+  /** Deletes the marks of a footnote, and with them the footnote. Undo brings both back. */
+  const removeNote = (label: string) => {
+    editorRef.current?.focus({ preventScroll: true });
+    markOf(label).forEach((mark) => {
+      const range = document.createRange();
+      range.selectNode(mark);
+      const after = afterFootnoteMark(mark);
+      if (after) range.setEnd(after, 1);
+      const sel = document.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      exec('delete');
+    });
+    afterCommand();
+  };
+
+  const setNoteText = (label: string, text: string) => {
+    notesRef.current.set(label, text);
+    refreshNotes();
+    updateActive();
+    schedule();
+    requestLayout();
+  };
+  // The footnotes are not drawn again on every key, so they get functions that never change.
+  const noteActions = React.useRef({ setNoteText, removeNote });
+  noteActions.current = { setNoteText, removeNote };
+  const onNoteText = React.useCallback((label: string, text: string) => noteActions.current.setNoteText(label, text), []);
+  const onNoteRemove = React.useCallback((label: string) => noteActions.current.removeNote(label), []);
+  const onNoteLeave = React.useCallback(() => void saveRef.current(), []);
+
+  const insertSpoken = (spoken: string) => {
+    const el = textOf(document.activeElement) || editorRef.current;
     if (!el || conflictRef.current) return;
     const selection = window.getSelection();
     if (!selection?.anchorNode || !el.contains(selection.anchorNode)) {
@@ -397,8 +555,23 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     insertPasted(html, text);
   };
 
+  /** A pasted footnote mark: moved within this doc it keeps its footnote, from another doc it brings a copy. */
+  const adoptMark = (mark: HTMLElement): string => {
+    const { fn = '', doc: from, note = '' } = mark.dataset;
+    if (from === doc.id && notesRef.current.has(fn)) return fn;
+    if (!from) return '';
+    let n = 1;
+    while (notesRef.current.has(String(n))) n++;
+    notesRef.current.set(String(n), note);
+    return String(n);
+  };
+
   const insertPasted = (html: string, text: string) => {
-    if (html) exec('insertHTML', sanitizePastedHtml(html));
+    if (textOf(document.getSelection()?.anchorNode) !== editorRef.current) {
+      exec('insertText', text.trim().replace(/\s*\n\s*/g, ' '));
+      return;
+    }
+    if (html) exec('insertHTML', sanitizePastedHtml(html, notesRef.current, adoptMark));
     else if (text.includes('\n')) exec('insertHTML', plainTextToHtml(text));
     else exec('insertText', text);
     afterCommand();
@@ -450,7 +623,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   const applyTypedShortcut = (): boolean => {
     const block = currentBlock();
     if (!block || block.tagName === 'PRE') return false;
-    const text = (block.textContent || '').replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
+    const text = (block.textContent || '').replace(/[\u200b\ufeff]/g, '').replace(/\u00a0/g, ' ');
     const m = /^(#{1,3}|[-*]|1\.|\[ ?\]|>) $/.exec(text);
     if (!m) return false;
     const mark = m[1];
@@ -511,10 +684,26 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     const el = editorRef.current;
     if (!el) return;
     const onBeforeInput = (e: InputEvent) => {
+      if (e.inputType === 'deleteContentBackward') {
+        // The hidden character after a footnote mark goes together with the mark.
+        const sel = document.getSelection();
+        const node = sel?.anchorNode;
+        const mark = footnoteMarkBefore(node);
+        if (sel?.isCollapsed && node && mark && sel.anchorOffset === 1) {
+          e.preventDefault();
+          const range = document.createRange();
+          range.setStartBefore(mark);
+          range.setEnd(node, 1);
+          sel.removeAllRanges();
+          sel.addRange(range);
+          exec('delete');
+        }
+        return;
+      }
       if (e.inputType !== 'insertParagraph') return;
       const block = currentBlock();
       if (!block) return;
-      const text = (block.textContent || '').replace(/\u200b/g, '').trim();
+      const text = (block.textContent || '').replace(/[\u200b\ufeff]/g, '').trim();
       if (block.tagName !== 'PRE' && block.tagName !== 'LI' && (text === '```' || text === '---')) {
         e.preventDefault();
         convertBlock(block, () => (text === '```' ? exec('formatBlock', '<pre>') : exec('insertHorizontalRule')));
@@ -554,6 +743,12 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       void save();
       return;
     }
+    // Ctrl+Alt+F, as in Word. AltGr is left alone: it types letters on some keyboards.
+    if (e.ctrlKey && e.altKey && e.code === 'KeyF' && !e.getModifierState('AltGraph')) {
+      e.preventDefault();
+      insertFootnote();
+      return;
+    }
     if (e.key === 'Tab') {
       e.preventDefault();
       const block = currentBlock();
@@ -569,6 +764,12 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     if (wiki?.dataset.target) {
       e.preventDefault();
       void save().then(() => onWikilink(wiki.dataset.target!));
+      return;
+    }
+    const note = target.closest<HTMLElement>('.doc-fnref')?.dataset.fn;
+    if (note) {
+      e.preventDefault();
+      goToNote(note);
       return;
     }
     const link = target.closest('a') as HTMLAnchorElement | null;
@@ -591,13 +792,12 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
 
   const loadLatest = () => {
     if (!conflictDoc || !editorRef.current) return;
-    editorRef.current.innerHTML = markdownToHtml(conflictDoc.body);
+    showBody(conflictDoc.body);
     setTitle(conflictDoc.title);
     savedRef.current = { title: conflictDoc.title, body: conflictDoc.body, updated: conflictDoc.updated };
     conflictRef.current = false;
     setConflictDoc(null);
     setState('saved');
-    refreshCounts();
     onSaved(conflictDoc);
   };
 
@@ -626,7 +826,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     return () => { moveRef.current = null; };
   });
 
-  // One wide page, or two pages side by side when the window has room for them.
+  // Separate pages, two side by side when the window has room for them, or one wide page.
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const [scrollWidth, setScrollWidth] = React.useState(0);
   React.useLayoutEffect(() => {
@@ -638,23 +838,59 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const [wantTwoPages, setWantTwoPages] = React.useState(() => {
-    try { return localStorage.getItem(TWO_PAGES_KEY) !== '0'; } catch { return true; }
-  });
-  const roomForTwo = TWO_PAGES_SUPPORTED && scrollWidth >= TWO_PAGES_MIN_WIDTH;
-  const twoPages = roomForTwo && wantTwoPages;
-  // 24px on each side and 24px between the pages.
-  const pageWidth = Math.min(PAGE_MAX_WIDTH, Math.floor((scrollWidth - 72) / 2));
-  const pageStyle = twoPages
-    ? { '--page-w': `${pageWidth}px`, '--page-h': `${Math.round(pageWidth * A4_RATIO)}px` } as React.CSSProperties
-    : undefined;
-  const togglePages = () => {
-    try { localStorage.setItem(TWO_PAGES_KEY, wantTwoPages ? '0' : '1'); } catch {}
-    setWantTwoPages(!wantTwoPages);
+  const [prefs, setPrefs] = React.useState(readDocPrefs);
+  const changePrefs = (patch: Partial<DocPrefs>) => {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    writeDocPrefs(next);
   };
+  const roomForPage = PAGES_SUPPORTED && scrollWidth >= ONE_PAGE_MIN_WIDTH;
+  const roomForTwo = PAGES_SUPPORTED && scrollWidth >= TWO_PAGES_MIN_WIDTH;
+  const twoPages = roomForTwo && prefs.layout === 'two';
+  const paged = roomForPage && prefs.layout !== 'wide';
+  const box = React.useMemo<PageBox | null>(() => {
+    if (!paged) return null;
+    // 24px on each side and 24px between the pages. Whole pixels, so the pages do not drift apart.
+    const cols = twoPages ? 2 : 1;
+    const width = Math.min(PAGE_MAX_WIDTH, Math.floor((scrollWidth - 48 - PAGE_GAP * (cols - 1)) / cols));
+    return { cols, width, height: Math.round(width * A4_RATIO), margin: Math.round(width * 0.1), gap: PAGE_GAP };
+  }, [paged, twoPages, scrollWidth]);
+  const pageStyle = {
+    '--doc-scale': TEXT_SCALE[prefs.size],
+    ...(box && { '--page-cols': box.cols, '--page-w': `${box.width}px`, '--page-h': `${box.height}px`, '--page-margin': `${box.margin}px`, '--page-gap': `${box.gap}px` }),
+  } as React.CSSProperties;
+  const togglePages = () => changePrefs({ layout: twoPages ? 'wide' : 'two' });
+
+  // Page numbers and footnotes follow the text: worked out again after each change, once per frame.
+  const [pages, setPages] = React.useState(1);
+  const layoutRef = React.useRef(() => {});
+  layoutRef.current = () => {
+    if (box && pageRef.current && editorRef.current) setPages(layoutPages(pageRef.current, editorRef.current, box));
+  };
+  const frameRef = React.useRef(0);
+  const requestLayout = React.useCallback(() => {
+    if (frameRef.current) return;
+    frameRef.current = requestAnimationFrame(() => { frameRef.current = 0; layoutRef.current(); });
+  }, []);
+  React.useLayoutEffect(() => { layoutRef.current(); }, [box, noteLabels, prefs.size, prefs.font]);
+  React.useEffect(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    // Any change to the text, also through a menu or Undo, and pictures that finish loading.
+    const changes = new MutationObserver(requestLayout);
+    changes.observe(el, { childList: true, characterData: true, subtree: true });
+    el.addEventListener('load', requestLayout, true);
+    void document.fonts?.ready.then(requestLayout);
+    return () => {
+      changes.disconnect();
+      el.removeEventListener('load', requestLayout, true);
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
+    };
+  }, [requestLayout]);
 
   // Right-click on the page: the app's own menu, working on the text selected when it opened.
-  const [menu, setMenu] = React.useState<{ x: number; y: number; field?: HTMLInputElement; selected: boolean; href: string; wiki: string } | null>(null);
+  const [menu, setMenu] = React.useState<{ x: number; y: number; field?: HTMLInputElement; selected: boolean; href: string; wiki: string; note?: string; inNote?: boolean } | null>(null);
   const closeMenu = React.useCallback(() => setMenu(null), []);
   const openMenu = (e: React.MouseEvent<HTMLElement>) => {
     const at = menuPoint(e);
@@ -665,13 +901,15 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     setMenu({
       ...at,
       field: target instanceof HTMLInputElement ? target : undefined,
-      selected: !!sel && !sel.isCollapsed && !!editorRef.current?.contains(sel.anchorNode),
+      selected: !!sel && !sel.isCollapsed && !!textOf(sel.anchorNode),
+      note: target.closest<HTMLElement>('.doc-fnref, .doc-note')?.dataset.fn,
+      inNote: !!target.closest('.doc-note'),
       href: safeHref(target.closest('a')?.getAttribute('href') || '') || '',
       wiki: (target.closest('.doc-wikilink') as HTMLElement | null)?.dataset.target || '',
     });
   };
   const onText = (action: () => void) => () => {
-    if (lastRangeRef.current && editorRef.current?.contains(lastRangeRef.current.startContainer)) restoreSelection();
+    if (textOf(lastRangeRef.current?.startContainer)) restoreSelection();
     else caretToEnd();
     action();
   };
@@ -697,12 +935,26 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         'sep',
       );
     }
+    if (menu.note) {
+      const label = menu.note;
+      items.push(
+        menu.inNote
+          ? { key: 'back', label: t(lang, 'docFootnoteBack'), icon: <Superscript size={14} />, run: () => backToText(label) }
+          : { key: 'note', label: t(lang, 'docFootnoteGo'), icon: <Superscript size={14} />, run: () => goToNote(label) },
+        ...(trashed ? [] : [{ key: 'delNote', label: t(lang, 'docFootnoteDelete'), icon: <Trash2 size={14} />, danger: true, run: () => removeNote(label) }]),
+        'sep',
+      );
+    }
     const copy: MenuEntry = { key: 'copy', label: t(lang, 'copySelection'), icon: <Copy size={14} />, disabled: !menu.selected, run: () => { if (!trashed) restoreSelection(); exec('copy'); } };
     const selectAll: MenuEntry = {
       key: 'all',
       label: t(lang, 'selectAllText'),
       icon: <TextSelect size={14} />,
-      run: () => { editorRef.current?.focus(); if (editorRef.current) document.getSelection()?.selectAllChildren(editorRef.current); },
+      run: () => {
+        const el = (menu.inNote && textOf(lastRangeRef.current?.startContainer)) || editorRef.current;
+        el?.focus();
+        if (el) document.getSelection()?.selectAllChildren(el);
+      },
     };
     const print: MenuEntry = { key: 'print', label: t(lang, 'dlPrint'), icon: <Printer size={14} />, run: () => window.print() };
     if (trashed) {
@@ -714,6 +966,16 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       { key: 'paste', label: t(lang, 'pasteText'), icon: <ClipboardPaste size={14} />, run: () => void pasteFromMenu() },
       selectAll,
       'sep',
+    );
+    if (menu.inNote) {
+      items.push(
+        item('bold', t(lang, 'fmtBold'), <Bold size={14} />, () => run('bold')),
+        item('italic', t(lang, 'fmtItalic'), <Italic size={14} />, () => run('italic')),
+        item('link', t(lang, 'fmtLink'), <Link2 size={14} />, () => void insertLink()),
+      );
+      return items;
+    }
+    items.push(
       {
         key: 'format',
         label: t(lang, 'docFormatting'),
@@ -752,6 +1014,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         icon: <ImagePlus size={14} />,
         submenu: [
           item('link', t(lang, 'fmtLink'), <Link2 size={14} />, () => void insertLink()),
+          item('footnote', t(lang, 'docFootnote'), <Superscript size={14} />, insertFootnote),
           item('image', t(lang, 'fmtImage'), <ImagePlus size={14} />, () => imageInputRef.current?.click()),
           item('hr', t(lang, 'fmtDivider'), <Minus size={14} />, () => run('insertHorizontalRule')),
         ],
@@ -772,20 +1035,23 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
 
   // Download menu: Markdown, plain text and web page are made here; Word comes from the server
   // (after saving, so it has the latest text); PDF goes through the browser's print dialog.
-  const [exportOpen, setExportOpen] = React.useState(false);
+  const [openMenuName, setOpenMenuName] = React.useState<'export' | 'settings' | null>(null);
+  const exportOpen = openMenuName === 'export';
+  const settingsOpen = openMenuName === 'settings';
   const [exporting, setExporting] = React.useState(false);
   const exportBtnRef = React.useRef<HTMLButtonElement | null>(null);
-  const exportMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const settingsBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const popRef = React.useRef<HTMLDivElement | null>(null);
   const [menuPos, setMenuPos] = React.useState<{ top: number; right: number }>({ top: 0, right: 0 });
 
   React.useEffect(() => {
-    if (!exportOpen) return;
+    if (!openMenuName) return;
     const close = (e: Event) => {
       const target = e.target as Node;
-      if (exportMenuRef.current?.contains(target) || exportBtnRef.current?.contains(target)) return;
-      setExportOpen(false);
+      if (e.type !== 'resize' && [popRef, exportBtnRef, settingsBtnRef].some((r) => r.current?.contains(target))) return;
+      setOpenMenuName(null);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setExportOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenMenuName(null); };
     document.addEventListener('pointerdown', close, true);
     document.addEventListener('keydown', onKey);
     window.addEventListener('resize', close);
@@ -794,16 +1060,16 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', close);
     };
-  }, [exportOpen]);
+  }, [openMenuName]);
 
-  const toggleExportMenu = () => {
-    const rect = exportBtnRef.current?.getBoundingClientRect();
+  const toggleMenu = (name: 'export' | 'settings') => {
+    const rect = (name === 'export' ? exportBtnRef : settingsBtnRef).current?.getBoundingClientRect();
     if (rect) setMenuPos({ top: rect.bottom + 4, right: Math.max(8, window.innerWidth - rect.right) });
-    setExportOpen((open) => !open);
+    setOpenMenuName((open) => (open === name ? null : name));
   };
 
   const exportAs = async (format: 'md' | 'txt' | 'docx' | 'html' | 'pdf') => {
-    setExportOpen(false);
+    setOpenMenuName(null);
     const body = currentBody();
     const titleText = title.trim() || t(lang, 'untitledDoc');
     setExporting(true);
@@ -813,7 +1079,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       else if (format === 'html') downloadBlob(await docToHtmlFile(titleText, body, lang), fileNameFor(titleText, 'html'));
       else if (format === 'docx') {
         await save();
-        downloadBlob(await api.exportDocx(doc.id), fileNameFor(titleText, 'docx'));
+        downloadBlob(await api.exportDocx(doc.id, { numbers: prefs.numbers, total: prefs.total ? '1' : '0', first: prefs.first ? '1' : '0' }), fileNameFor(titleText, 'docx'));
       } else {
         window.print();
       }
@@ -824,6 +1090,13 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     }
   };
 
+  const notes = (onPages: boolean) => (
+    <DocNotes
+      labels={noteLabels} notes={notesRef.current} paged={onPages} readOnly={!!trashed} spelling={prefs.spelling} lang={lang}
+      onText={onNoteText} onBack={backToText} onRemove={onNoteRemove} onLeave={onNoteLeave}
+    />
+  );
+
   const statusText =
     state === 'saving' ? t(lang, 'docSaving')
     : state === 'dirty' ? t(lang, 'docUnsaved')
@@ -832,14 +1105,15 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     : t(lang, 'docSaved');
 
   const updatedLabel = new Date(savedRef.current.updated).toLocaleString(localeOf(lang), { dateStyle: 'medium', timeStyle: 'short' });
-  const tool = (label: string, icon: React.ReactNode, onClick: () => void, on = false) => (
+  /** `block` marks what works on whole paragraphs, which a footnote does not have. */
+  const tool = (label: string, icon: React.ReactNode, onClick: () => void, on = false, block = false) => (
     <button
       type="button"
       className={`doc-tool ${on ? 'active' : ''}`}
       title={label}
       aria-label={label}
       aria-pressed={on}
-      disabled={trashed}
+      disabled={trashed || (block && active.inNote)}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
     >
@@ -850,13 +1124,14 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   return (
     <div className="doc-editor">
       <div className="doc-toolbar" role="toolbar" aria-label={t(lang, 'docFormatting')}>
+        <div className="doc-tools">
         {tool(t(lang, 'fmtUndo'), <Undo2 size={15} />, () => run('undo'))}
         {tool(t(lang, 'fmtRedo'), <Redo2 size={15} />, () => run('redo'))}
         <span className="doc-tool-sep" />
-        {tool(t(lang, 'fmtParagraph'), <Pilcrow size={15} />, () => setBlock('p'), active.block === 'p')}
-        {tool(t(lang, 'fmtHeading1'), <Heading1 size={16} />, () => setBlock('h1'), active.block === 'h1')}
-        {tool(t(lang, 'fmtHeading2'), <Heading2 size={16} />, () => setBlock('h2'), active.block === 'h2')}
-        {tool(t(lang, 'fmtHeading3'), <Heading3 size={16} />, () => setBlock('h3'), active.block === 'h3')}
+        {tool(t(lang, 'fmtParagraph'), <Pilcrow size={15} />, () => setBlock('p'), active.block === 'p', true)}
+        {tool(t(lang, 'fmtHeading1'), <Heading1 size={16} />, () => setBlock('h1'), active.block === 'h1', true)}
+        {tool(t(lang, 'fmtHeading2'), <Heading2 size={16} />, () => setBlock('h2'), active.block === 'h2', true)}
+        {tool(t(lang, 'fmtHeading3'), <Heading3 size={16} />, () => setBlock('h3'), active.block === 'h3', true)}
         <span className="doc-tool-sep" />
         {tool(t(lang, 'fmtBold'), <Bold size={15} />, () => run('bold'), active.marks.bold)}
         {tool(t(lang, 'fmtItalic'), <Italic size={15} />, () => run('italic'), active.marks.italic)}
@@ -864,18 +1139,20 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         {tool(t(lang, 'fmtStrike'), <Strikethrough size={15} />, () => run('strikeThrough'), active.marks.strikeThrough)}
         {tool(t(lang, 'fmtCode'), <Code size={15} />, insertInlineCode)}
         <span className="doc-tool-sep" />
-        {tool(t(lang, 'fmtBullets'), <List size={15} />, () => run('insertUnorderedList'), active.marks.insertUnorderedList && !active.marks.checklist)}
-        {tool(t(lang, 'fmtNumbers'), <ListOrdered size={15} />, () => run('insertOrderedList'), active.marks.insertOrderedList)}
-        {tool(t(lang, 'fmtChecklist'), <CheckSquare size={15} />, toggleChecklist, active.marks.checklist)}
+        {tool(t(lang, 'fmtBullets'), <List size={15} />, () => run('insertUnorderedList'), active.marks.insertUnorderedList && !active.marks.checklist, true)}
+        {tool(t(lang, 'fmtNumbers'), <ListOrdered size={15} />, () => run('insertOrderedList'), active.marks.insertOrderedList, true)}
+        {tool(t(lang, 'fmtChecklist'), <CheckSquare size={15} />, toggleChecklist, active.marks.checklist, true)}
         <span className="doc-tool-sep" />
-        {tool(t(lang, 'fmtQuote'), <Quote size={15} />, () => setBlock('blockquote'), active.block === 'blockquote')}
-        {tool(t(lang, 'fmtCodeBlock'), <Code2 size={15} />, () => setBlock('pre'), active.block === 'pre')}
-        {tool(t(lang, 'fmtDivider'), <Minus size={15} />, () => run('insertHorizontalRule'))}
+        {tool(t(lang, 'fmtQuote'), <Quote size={15} />, () => setBlock('blockquote'), active.block === 'blockquote', true)}
+        {tool(t(lang, 'fmtCodeBlock'), <Code2 size={15} />, () => setBlock('pre'), active.block === 'pre', true)}
+        {tool(t(lang, 'fmtDivider'), <Minus size={15} />, () => run('insertHorizontalRule'), false, true)}
         {tool(t(lang, 'fmtLink'), <Link2 size={15} />, () => void insertLink())}
-        {tool(t(lang, 'fmtImage'), <ImagePlus size={15} />, () => imageInputRef.current?.click())}
+        {tool(`${t(lang, 'docFootnote')} (Ctrl+Alt+F)`, <Superscript size={15} />, insertFootnote, false, true)}
+        {tool(t(lang, 'fmtImage'), <ImagePlus size={15} />, () => imageInputRef.current?.click(), false, true)}
         {tool(t(lang, 'fmtClear'), <RemoveFormatting size={15} />, () => { run('removeFormat'); setBlock('p'); })}
         {!trashed && <MicButton className="doc-mic" onText={insertSpoken} />}
-        <span className="doc-toolbar-spacer" />
+        </div>
+        <div className="doc-actions">
         {roomForTwo && (
           <button
             type="button"
@@ -918,12 +1195,12 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
               aria-haspopup="menu"
               aria-expanded={exportOpen}
               disabled={exporting}
-              onClick={toggleExportMenu}
+              onClick={() => toggleMenu('export')}
             >
               {exporting ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
             </button>
             {exportOpen && (
-              <div ref={exportMenuRef} className="doc-export-menu" role="menu" style={{ top: menuPos.top, right: menuPos.right }}>
+              <div ref={popRef} className="doc-export-menu" role="menu" style={{ top: menuPos.top, right: menuPos.right }}>
                 {([
                   ['docx', <FileType2 size={14} key="i" />, 'dlWord'],
                   ['pdf', <Printer size={14} key="i" />, 'dlPrint'],
@@ -955,6 +1232,24 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
             </button>
           </>
         )}
+        <button
+          ref={settingsBtnRef}
+          type="button"
+          className={`doc-tool doc-gear ${settingsOpen ? 'active' : ''}`}
+          title={t(lang, 'docSettings')}
+          aria-label={t(lang, 'docSettings')}
+          aria-haspopup="dialog"
+          aria-expanded={settingsOpen}
+          onClick={() => toggleMenu('settings')}
+        >
+          <Settings size={15} />
+        </button>
+        {settingsOpen && (
+          <div ref={popRef} className="doc-settings" role="dialog" aria-label={t(lang, 'docSettings')} style={{ top: menuPos.top, right: menuPos.right }}>
+            <DocSettings prefs={prefs} onChange={changePrefs} lang={lang} paged={paged} canPage={roomForPage} />
+          </div>
+        )}
+        </div>
       </div>
 
       {conflictDoc && (
@@ -966,9 +1261,11 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       )}
       {trashed && <div className="doc-trash-note">{t(lang, 'inTrashReadOnly')}</div>}
 
-      <div ref={scrollRef} className={`doc-scroll ${twoPages ? 'two-pages' : ''}`}>
+      <style>{printNumbersCss(prefs)}</style>
+      <div ref={scrollRef} className={`doc-scroll ${paged ? 'paged' : ''}`}>
         <article
-          className="doc-page"
+          ref={pageRef}
+          className={`doc-page ${prefs.font === 'serif' ? 'serif' : ''}`}
           style={pageStyle}
           data-print-title={title.trim() || t(lang, 'untitledDoc')}
           onContextMenu={openMenu}
@@ -979,6 +1276,8 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
             caretToEnd();
           }}
         >
+          {paged && notes(true)}
+          {box && <PageNumbers pages={pages} box={box} prefs={prefs} />}
           <input
             className="doc-title"
             value={title}
@@ -1002,9 +1301,10 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
             aria-multiline="true"
             aria-label={t(lang, 'docBody')}
             data-placeholder={t(lang, 'docBodyPlaceholder')}
-            spellCheck
+            spellCheck={prefs.spelling}
             onInput={() => {
               if (applyTypedShortcut() || applyTypedWikilink()) return;
+              refreshNotes();
               refreshCounts();
               schedule();
             }}
@@ -1014,6 +1314,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
             onClick={onEditorClick}
             onBlur={() => void save()}
           />
+          {paged ? <PrintedNotes labels={noteLabels} notes={notesRef.current} /> : notes(false)}
         </article>
       </div>
 

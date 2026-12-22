@@ -38,7 +38,7 @@ export function sortedLanguages(uiLang: UILanguage): { code: string; name: strin
 
 /** First page of the composer's language menu: auto, the interface language, common picks and the current one. */
 export function quickLanguages(current: DictationLanguage, uiLang: UILanguage): DictationLanguage[] {
-  return Array.from(new Set<DictationLanguage>(['auto', uiLang, 'en', 'bg', 'es', 'ru', 'de', 'fr', current]));
+  return Array.from(new Set<DictationLanguage>(['auto', uiLang, 'en', 'bg', 'es', 'ru', 'de', 'fr', 'it', 'pt', 'pl', current]));
 }
 
 /** True when an English-only Whisper model (base.en, small.en) is asked for another language. */

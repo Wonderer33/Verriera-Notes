@@ -25,7 +25,7 @@ def default_settings() -> Dict[str, Any]:
     else:
         preferred = hw["recommendedModel"]
     return {
-        "uiLanguage": "en",  # "en" | "bg" | "es" | "ru" | "de"
+        "uiLanguage": "en",  # "en" | "bg" | "es" | "ru" | "de" | "fr" | "it" | "pt" | "pl"
         "richLinkPreviews": False,
         "startupScreen": "home",
         "lanAccess": False,  # opt-in OFF by default; restart Verriera Notes after toggling

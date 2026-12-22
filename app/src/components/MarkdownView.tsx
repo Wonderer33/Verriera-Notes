@@ -42,9 +42,9 @@ export function renderInline(
   keyPrefix: string
 ): React.ReactNode[] {
   // Match wikilinks, inline code, spoilers, bold italic, bold, italic, underline (__x__ or <u>x</u>),
-  // strikethrough, URLs, #tags (Unicode + Cyrillic aware)
+  // strikethrough, URLs, #tags (any alphabet, as in offlineStore)
   const tokenRe =
-    /(\[\[[^\]]+\]\]|`[^`]+`|\|\|(?!\s)[^\n]*?[^\s|]\|\||\*\*\*[^\s*](?:[^*\n]*?[^\s*])?\*\*\*|\*\*[^\s*](?:(?:[^*\n]|\*(?!\*))*?[^\s*])?\*\*|\*[^\s*](?:[^*\n]*?[^\s*])?\*|(?<!\w)__[^\s_](?:[^\n]*?[^\s_])?__(?!\w)|<u>[^\n]+?<\/u>|~~[^\s~](?:[^\n]*?[^\s~])?~~|https?:\/\/[^\s<>()]+|(?<![\w&/])#[\w\u0400-\u04FF][\w\u0400-\u04FF/-]*)/g;
+    /(\[\[[^\]]+\]\]|\[\^[^\]\s]+\](?!:)|`[^`]+`|\|\|(?!\s)[^\n]*?[^\s|]\|\||\*\*\*[^\s*](?:[^*\n]*?[^\s*])?\*\*\*|\*\*[^\s*](?:(?:[^*\n]|\*(?!\*))*?[^\s*])?\*\*|\*[^\s*](?:[^*\n]*?[^\s*])?\*|(?<!\w)__[^\s_](?:[^\n]*?[^\s_])?__(?!\w)|<u>[^\n]+?<\/u>|~~[^\s~](?:[^\n]*?[^\s~])?~~|https?:\/\/[^\s<>()]+|(?<![\p{L}\p{N}_&/])#[\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu;
   const parts: React.ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
@@ -74,6 +74,8 @@ export function renderInline(
           {alias || target}
         </button>
       );
+    } else if (tok.startsWith('[^')) {
+      parts.push(<sup key={k}>{tok.slice(2, -1)}</sup>);
     } else if (tok.startsWith('`')) {
       parts.push(<code key={k}>{tok.slice(1, -1)}</code>);
     } else if (tok.startsWith('||')) {

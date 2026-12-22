@@ -43,8 +43,14 @@ export async function readClipboard(): Promise<ClipboardContent | null> {
   }
 }
 
-/** Cut, Copy, Paste and Select all for a one-line field such as a title or a search box. */
-export function fieldMenuItems(field: HTMLInputElement, lang: UILanguage, onToast: (msg: string) => void): MenuEntry[] {
+/** The writing field under the pointer, for fieldMenuItems. Sliders, checkboxes and the like have no text. */
+export function textField(target: EventTarget | null): HTMLInputElement | HTMLTextAreaElement | null {
+  if (target instanceof HTMLTextAreaElement) return target;
+  return target instanceof HTMLInputElement && /^(text|search|url|tel|)$/.test(target.type) ? target : null;
+}
+
+/** Cut, Copy, Paste and Select all for a writing field such as a title, a search box or a note. */
+export function fieldMenuItems(field: HTMLInputElement | HTMLTextAreaElement, lang: UILanguage, onToast: (msg: string) => void): MenuEntry[] {
   const start = field.selectionStart ?? 0;
   const end = field.selectionEnd ?? 0;
   const back = () => { field.focus(); field.setSelectionRange(start, end); };
@@ -60,7 +66,7 @@ export function fieldMenuItems(field: HTMLInputElement, lang: UILanguage, onToas
       run: () => void readClipboard().then((clip) => {
         back();
         if (!clip) onToast(t(lang, 'pasteBlocked'));
-        else if (clip.text) document.execCommand('insertText', false, clip.text.trim().replace(/\s*\n\s*/g, ' '));
+        else if (clip.text) document.execCommand('insertText', false, field instanceof HTMLTextAreaElement ? clip.text.replace(/\r\n?/g, '\n') : clip.text.trim().replace(/\s*\n\s*/g, ' '));
       }),
     },
     'sep',

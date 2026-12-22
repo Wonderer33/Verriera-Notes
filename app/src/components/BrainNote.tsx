@@ -264,7 +264,7 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
     try {
       await saveRef.current();
       const res = await api.shareExport({ title: note.title, notes: [note.id] });
-      if (await downloadSharePack(res, lang)) onToast(`Downloaded ${res.filename}`);
+      if (await downloadSharePack(res, lang)) onToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
     } catch (err: any) { onToast(err.message); }
   };
 

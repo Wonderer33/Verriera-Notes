@@ -13,6 +13,7 @@ import tempfile
 import unittest
 import zipfile
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 
 class Request:
@@ -498,6 +499,54 @@ class ReleaseTests(unittest.TestCase):
                 return {"file": BadUpload()}
 
         self.assertEqual(asyncio.run(self.app["api_doc_convert"](BadRequest(None))).status_code, 400)
+
+    def test_docs_word_footnotes_and_page_numbers(self):
+        body = ("First[^b] and *second*[^1], first again[^b], code `[^1]`, unknown[^9].\n\n| a[^1] | b |\n| --- | --- |\n| 1 | 2 |\n\n"
+                "[^1]: Plain note\n    second line\n[^b]: See [site](https://example.com) & **more**.\n[^c]: Nothing points here.\n")
+        made = self.api("docs", {"title": "Notes", "body": body}, status=201)["doc"]
+        self.assertNotIn("[^", made["excerpt"])
+
+        def export(**query):
+            req = Request(None, method="GET", params={"doc_id": made["id"]})
+            req.query_params = {"format": "docx", **query}
+            return zipfile.ZipFile(io.BytesIO(asyncio.run(self.app["api_doc_export"](req)).body))
+
+        plain = export()
+        self.assertFalse([n for n in plain.namelist() if "footer" in n or "header" in n])
+        z = export(numbers="bottom-right", total="1", first="0")
+        for name in z.namelist():
+            if name.endswith((".xml", ".rels")):
+                ElementTree.fromstring(z.read(name))
+        types = z.read("[Content_Types].xml").decode()
+        for part in ("word/footnotes.xml", "word/settings.xml", "word/footer1.xml"):
+            self.assertIn(part, z.namelist())
+            self.assertIn(f'PartName="/{part}"', types)
+        footer, document = z.read("word/footer1.xml").decode(), z.read("word/document.xml").decode()
+        self.assertIn('<w:jc w:val="right"/>', footer)
+        self.assertIn(" NUMPAGES ", footer)
+        self.assertIn("<w:titlePg/>", document)
+        self.assertEqual(document.count("<w:footnoteReference "), 4)
+        self.assertIn("unknown[^9]", re.sub(r"<[^>]+>", "", document))
+        self.assertIn("https://example.com", z.read("word/_rels/footnotes.xml.rels").decode())
+        self.assertNotIn("https://example.com", z.read("word/_rels/document.xml.rels").decode())
+        self.assertIn("word/header1.xml", export(numbers="top-left").namelist())
+        self.assertNotIn("word/footer1.xml", export(numbers="../x").namelist())
+
+        docx = sys.modules["verriera_notes.docx_io"]
+        _, back = docx.docx_to_markdown(z.fp.getvalue(), self.app["ATTACHMENTS_DIR"])
+        self.assertIn("First[^1] and *second*[^2], first again[^3]", back)
+        self.assertIn("[^1]: See [site](https://example.com) & **more**.", back)
+        self.assertIn("[^2]: Plain note\n    second line", back)
+
+        # A broken file whose footnote points at itself still opens.
+        looped = io.BytesIO()
+        with zipfile.ZipFile(looped, "w") as out:
+            for name in z.namelist():
+                data = z.read(name)
+                if name == "word/footnotes.xml":
+                    data = data.replace(b"Plain note", b'</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:t>Plain note')
+                out.writestr(name, data)
+        self.assertIn("Plain note", docx.docx_to_markdown(looped.getvalue(), self.app["ATTACHMENTS_DIR"])[1])
 
     def test_home_checks_migrate_without_replacing_newer_changes(self):
         day = "2026-03-01"

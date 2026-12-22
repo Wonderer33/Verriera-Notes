@@ -29,6 +29,7 @@ import {
   Settings as SettingsIcon,
   Trash2,
   X,
+  MonitorDown,
 } from 'lucide-react';
 import type {
   ActiveView,
@@ -276,7 +277,8 @@ export function App() {
   // Add / Edit / Context menu state for channels
   const [roomTarget, setRoomTarget] = React.useState<RoomTarget | null>(null);
 
-  const supportsRefreshMenu = view === 'home' || view === 'stream';
+  // The Stream shows its filters in the top bar, so both share one line.
+  const [streamBar, setStreamBar] = React.useState<HTMLDivElement | null>(null);
   const [refreshMenu, setRefreshMenu] = React.useState<{ x: number; y: number } | null>(null);
   const refreshButton = React.useRef<HTMLButtonElement>(null);
 
@@ -363,7 +365,7 @@ export function App() {
       setStorageAlert(null);
       return { entries, edits, activeCount };
     } catch (err: any) {
-      setStorageAlert(err?.message || 'Browser offline storage is unavailable.');
+      setStorageAlert(err?.message || t(lang, 'queueError'));
       return { entries: [] as OfflineEntry[], edits: [] as PendingEdit[], activeCount: -1 };
     }
   }, []);
@@ -577,7 +579,7 @@ export function App() {
           }
         }
       } catch (err: any) {
-        setStorageAlert(err?.message || 'Browser offline storage is unavailable.');
+        setStorageAlert(err?.message || t(lang, 'queueError'));
       }
     }
 
@@ -628,7 +630,7 @@ export function App() {
         setIsOffline(true);
         if (!showedSnapshot) showToast(t(settings.uiLanguage || 'en', 'noSnapshotYet'));
       } else if (!showedSnapshot) {
-        showToast(`Backend error: ${err.message}`);
+        showToast(t(lang, 'toastBackend').replace('{error}', err.message));
       }
     } finally {
       setLoaded(true);
@@ -709,7 +711,7 @@ export function App() {
           setIsOffline(true);
           if (!opts?.silent) showToast(t(settings.uiLanguage || 'en', 'offlineNow'));
         } else if (!opts?.silent) {
-          showToast(`Sync failed: ${err.message}`);
+          showToast(t(lang, 'toastSyncFailed').replace('{error}', err.message));
         }
       } finally {
         await refreshLocalState().catch(() => {});
@@ -1184,7 +1186,7 @@ export function App() {
         rawServerMemosRef.current = rawServerMemosRef.current.map((m) => (m.id === memoId ? err.data.memo : m));
         await refreshLocalState();
       }
-      showToast(err?.message || 'Could not retry transcription');
+      showToast(err?.message || t(lang, 'transcribeFailed'));
     }
   };
 
@@ -1288,7 +1290,7 @@ export function App() {
     const res = await api.updateChannel(ch.id, { category: categoryId, archived: false });
     setChannelsDoc(res.channelsDoc);
     const catName = channelsDoc.categories.find((c) => c.id === categoryId)?.name || categoryId;
-    showToast(`Moved #${ch.name} → ${catName}`);
+    showToast(t(lang, 'toastMovedRoom').replace('{room}', ch.name).replace('{category}', catName));
   };
 
   // To-do lists: a room at the top of a section, and whether the section's tasks show on Home.
@@ -1406,7 +1408,7 @@ export function App() {
     setStats(res.stats);
     setActiveChannelId(res.channel.id);
     setView('stream');
-    showToast(`Forked #${ch.name} → #${res.channel.name} (${res.memos.length} entries copied)`);
+    showToast(t(lang, 'toastForked').replace('{room}', ch.name).replace('{copy}', res.channel.name).replace('{n}', String(res.memos.length)));
   };
 
   const handleToggleArchiveChannel = async (ch: Channel) => {
@@ -1436,13 +1438,13 @@ export function App() {
     rawServerMemosRef.current = rawServerMemosRef.current.filter((m) => !delSet.has(m.id));
     void refreshLocalState();
     setStats(res.stats);
-    showToast(`Cleared #${ch.name}`);
+    showToast(t(lang, 'toastCleared').replace('{room}', ch.name));
   };
 
   const handleCopyChannelMarkdown = async (ch: Channel) => {
     const res = await api.exportChannel(ch.id);
     await navigator.clipboard.writeText(res.markdown);
-    showToast(`Copied #${ch.name} as Markdown`);
+    showToast(t(lang, 'toastCopiedMd').replace('{room}', ch.name));
   };
 
   const handleDownloadChannelMarkdown = async (ch: Channel) => {
@@ -1452,7 +1454,7 @@ export function App() {
     a.href = URL.createObjectURL(blob);
     a.download = res.filename;
     a.click();
-    showToast(`Exported ${res.filename}`);
+    showToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
   };
 
   const handleConfirmDeleteChannel = async (purge: boolean) => {
@@ -1506,7 +1508,7 @@ export function App() {
         : t(lang, 'deletedCategoryToast').replace('{name}', cat.name);
       showToast(toastMsg);
     } catch (err: any) {
-      showToast(err?.message || 'Could not delete category');
+      showToast(err?.message || t(lang, 'actionFailed'));
     }
   }, [channelsDoc.categories, channelsDoc.channels, lang, showToast]);
 
@@ -1654,7 +1656,7 @@ export function App() {
     await refreshNotes();
     setActiveNoteId(created.note.id);
     setView('brain');
-    showToast(`Created [[${target}]]`);
+    showToast(t(lang, 'toastCreatedNote').replace('{name}', target));
   };
 
   const handlePromoteToNote = async (memo: Memo) => {
@@ -1670,7 +1672,7 @@ export function App() {
     await refreshNotes();
     setActiveNoteId(res.note.id);
     setView('brain');
-    showToast(`Promoted to [[${res.note.title}]]`);
+    showToast(t(lang, 'toastPromoted').replace('{name}', res.note.title));
   };
 
   const handleSendToCanvas = (memo: Memo) => {
@@ -1691,9 +1693,9 @@ export function App() {
       });
       setPenActive(false);
       setView('stream');
-      if (saved) showToast(`Saved Screen Pen snapshot to #${ch}`);
+      if (saved) showToast(t(lang, 'toastPenSaved').replace('{room}', ch));
     } catch (err: any) {
-      showToast(err.message || 'Snapshot failed');
+      showToast(err.message || t(lang, 'actionFailed'));
     }
   };
 
@@ -1705,9 +1707,9 @@ export function App() {
         includeAttachments: true,
       });
       if (!await downloadSharePack(res, lang)) return;
-      showToast(`Downloaded ${res.filename}`);
+      showToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
     } catch (err: any) {
-      showToast(err.message || 'Export failed');
+      showToast(err.message || t(lang, 'exportFailed'));
     }
   };
 
@@ -1865,12 +1867,11 @@ export function App() {
     <div
       className={`app-shell ${railCollapsed ? 'rail-collapsed' : ''}`}
       onContextMenu={e => {
-        if (!supportsRefreshMenu || e.defaultPrevented || !(e.target instanceof Element)) return;
+        if (e.defaultPrevented || !(e.target instanceof Element)) return;
         // Leave room menus, message content, links and editing controls alone.
-        const background = view === 'home'
-          ? '.hm-wrap, .hm-inner, .hm-hero, .hm-grid, .hm-card, .hm-search-row, .hm-icons'
-          : '.stream-scroll, .stream-inner, .stream-wrap, .composer-dock, .stream-inner > .empty-state';
-        if (!e.target.matches(background) && !e.target.matches('.split-handle')) return;
+        const background = '.hm-wrap, .hm-inner, .hm-hero, .hm-grid, .hm-card, .hm-search-row, .hm-icons, '
+          + '.stream-scroll, .stream-inner, .stream-wrap, .composer-dock, .stream-inner > .empty-state, .split-handle';
+        if (!e.target.matches(background) && !e.target.closest('.topbar, .mode-nav, .brand-row')) return;
         e.preventDefault();
         setCtxMenu(null);
         setCatCtxMenu(null);
@@ -1891,7 +1892,7 @@ export function App() {
                 setShareOpen(true);
               }
             } catch {
-              showToast('Could not parse .verriera-notes.json file');
+              showToast(t(lang, 'importUnreadable'));
             }
           });
         }
@@ -2286,13 +2287,16 @@ export function App() {
             </div>
 
             <div className="topbar-actions">
+              {view === 'stream' && <div ref={setStreamBar} className="stream-filters" />}
               {!isStandalone && installPrompt && (
                 <button
                   type="button"
-                  className="pill-tab mobile-only-install"
+                  className="icon-btn mobile-only-install"
+                  title={t(lang, 'installApp')}
+                  aria-label={t(lang, 'installApp')}
                   onClick={() => void handleInstallPwa()}
                 >
-                  {t(lang, 'installApp')}
+                  <MonitorDown size={16} />
                 </button>
               )}
               {view === 'stream' && (
@@ -2351,6 +2355,7 @@ export function App() {
 
         {view === 'stream' && (
           <StreamView
+            filterBar={streamBar}
             key={JSON.stringify([activeChannel?.id, filterByDate && streamDay?.date])}
             channel={activeChannel}
             channels={channelsDoc.channels}
@@ -2609,7 +2614,7 @@ export function App() {
       />}
 
       {/* Channel Context Menu */}
-      {refreshMenu && supportsRefreshMenu && (
+      {refreshMenu && (
         <div className="ctx-menu" role="menu" style={{ minWidth: 148 }} onContextMenu={e => e.preventDefault()}>
           <button
             ref={refreshButton}
@@ -2731,7 +2736,7 @@ export function App() {
         onClose={() => setPenActive(false)}
         onSaveSnapshot={handleSavePenSnapshot}
         onLaunchDesktopPen={() =>
-          api.launchScreenPen().then(() => showToast('Launched desktop ScreenPen.exe')).catch((e) => showToast(e.message))
+          api.launchScreenPen().then(() => showToast(t(lang, 'toastPenLaunched'))).catch((e) => showToast(e.message))
         }
       />
 

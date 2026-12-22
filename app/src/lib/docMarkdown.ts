@@ -7,8 +7,11 @@
 //
 // Supported: # headings, paragraphs (line breaks kept), **bold**, *italic*, ~~strike~~,
 // <u>underline</u>, `code`, ``` code blocks, - / 1. / - [ ] lists (nested), > quotes, ---,
-// [links](https://…), ![images](…), [[wikilinks|alias]]. Tables and other blocks the editor
-// cannot show are kept verbatim as "raw" blocks so saving never loses them.
+// [links](https://…), ![images](…), [[wikilinks|alias]], footnotes ([^1] in the text and
+// "[^1]: note" on a line of its own). Tables and other blocks the editor cannot show are kept
+// verbatim as "raw" blocks so saving never loses them.
+
+import { APP_NAME_RE } from './spelling';
 
 const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unescHtml = (s: string) => s.replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
@@ -25,7 +28,104 @@ function safeImageSrc(url: string): string | null {
   return null;
 }
 
+// ---------------------------------------------------------------- footnotes
+
+/** Footnote texts (Markdown) by their label: { "1": "See *page 4*." } for [^1]. */
+export type DocNotes = ReadonlyMap<string, string>;
+
+const NOTE_DEF_RE = /^\[\^([^\]\s]+)\]:[ \t]*(.*)$/;
+const NOTE_REF_RE = /\[\^([^\]\s]+)\]/g;
+// The caret needs a place to stand after a footnote mark that ends its line.
+const AFTER_MARK = '\ufeff'; // No line break here, so punctuation stays with the mark
+
+/** Takes the footnote texts out of a doc. A text that nothing in the doc points to stays where it is. */
+export function splitFootnotes(md: string): { body: string; notes: Map<string, string> } {
+  const lines = (md || '').replace(/\r\n?/g, '\n').split('\n');
+  const notes = new Map<string, string>();
+  if (!lines.some((l) => NOTE_DEF_RE.test(l))) return { body: md || '', notes };
+  const found: { label: string; text: string; from: number; to: number }[] = [];
+  let fence = '';
+  for (let i = 0; i < lines.length; i++) {
+    const mark = FENCE_RE.exec(lines[i]);
+    if (fence) { if (lines[i].trim().startsWith(fence)) fence = ''; continue; }
+    if (mark) { fence = mark[1]; continue; }
+    const def = NOTE_DEF_RE.exec(lines[i]);
+    if (!def) continue;
+    const text = [def[2]];
+    let end = i + 1;
+    // The note goes on until a blank line, and after one on lines that are set in.
+    while (end < lines.length) {
+      if (!lines[end].trim()) {
+        let next = end;
+        while (next < lines.length && !lines[next].trim()) next++;
+        if (next >= lines.length || !/^( {4}|\t)/.test(lines[next])) break;
+        while (end < next) { text.push(''); end++; }
+      } else if (NOTE_DEF_RE.test(lines[end]) || (!/^( {4}|\t)/.test(lines[end]) && startsBlock(lines[end]))) break;
+      text.push(lines[end++].trim());
+    }
+    found.push({ label: def[1], text: text.join('\n').trim(), from: i, to: end });
+    i = end - 1;
+  }
+  const inNote = new Set<number>();
+  for (const f of found) for (let i = f.from; i < f.to; i++) inNote.add(i);
+  const used = new Set(Array.from(lines.filter((_l, i) => !inNote.has(i)).join('\n').matchAll(NOTE_REF_RE), (m) => m[1]));
+  const drop = new Set<number>();
+  for (const f of found) {
+    if (!used.has(f.label) || notes.has(f.label)) continue;
+    notes.set(f.label, f.text);
+    for (let i = f.from; i < f.to; i++) drop.add(i);
+  }
+  return { body: lines.filter((_l, i) => !drop.has(i)).join('\n').replace(/\n+$/, '\n'), notes };
+}
+
+/** Puts the texts of the footnotes that the body uses at its end, in the order they appear. */
+export function joinFootnotes(body: string, notes: DocNotes): string {
+  const labels = Array.from(new Set(Array.from(body.matchAll(NOTE_REF_RE), (m) => m[1]))).filter((l) => notes.has(l));
+  if (!labels.length) return body;
+  const defs = labels.map((l) => `[^${l}]: ${notes.get(l)!.trim().replace(/\n/g, '\n    ').replace(/\n +(?=\n)/g, '\n')}`.trimEnd());
+  return `${body.trimEnd()}\n\n${defs.join('\n')}\n`;
+}
+
+/** Numbers the footnote marks in the order they appear and returns their labels in that order. */
+export function numberFootnotes(root: ParentNode): string[] {
+  const order: string[] = [];
+  root.querySelectorAll<HTMLElement>('sup.doc-fnref').forEach((mark) => {
+    const label = mark.dataset.fn || '';
+    if (!order.includes(label)) order.push(label);
+    const n = String(order.indexOf(label) + 1);
+    if (mark.textContent !== n) mark.textContent = n;
+    // Set here and not in the inserted HTML: Chrome loses text when it inserts a mark that has it.
+    if (mark.contentEditable !== 'false') mark.contentEditable = 'false';
+    // In a heading, Chrome gives the character after the mark the small size of the mark.
+    if (mark.nextSibling instanceof HTMLSpanElement) mark.nextSibling.removeAttribute('style');
+  });
+  return order;
+}
+
+export const footnoteMark = (label: string) => `<sup class="doc-fnref" data-fn="${escHtml(label)}">${escHtml(label)}</sup>${AFTER_MARK}`;
+
+/** The hidden character that follows a footnote mark, so the caret can stand there. */
+export function afterFootnoteMark(mark: Element): Text | null {
+  let next = mark.nextSibling;
+  if (next instanceof HTMLSpanElement) next = next.firstChild;
+  return next instanceof Text && next.data.startsWith(AFTER_MARK) ? next : null;
+}
+
+/** The footnote mark whose hidden character this text starts with. */
+export function footnoteMarkBefore(text: Node | null | undefined): HTMLElement | null {
+  if (!(text instanceof Text)) return null;
+  const before = text.previousSibling || (text.parentNode instanceof HTMLSpanElement ? text.parentNode.previousSibling : null);
+  return before instanceof HTMLElement && before.classList.contains('doc-fnref') && afterFootnoteMark(before) === text ? before : null;
+}
+
+export const footnoteToHtml = (text: string) => text.split('\n').map((l) => inlineToHtml(l)).join('<br>');
+
+export const footnoteToMarkdown = (el: Node) => inlineMd(el).split('\n').map((l) => l.trimEnd()).join('\n').trim();
+
 // ---------------------------------------------------------------- Markdown → HTML
+
+// The footnotes of the doc being turned into HTML: only marks that have a text become footnotes.
+let knownNotes: DocNotes | undefined;
 
 function inlineToHtml(src: string): string {
   const tokens: string[] = [];
@@ -43,11 +143,12 @@ function inlineToHtml(src: string): string {
   });
   s = s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_m, target, alias) =>
     hold(`<span class="doc-wikilink" contenteditable="false" data-target="${escHtml(target.trim())}">${escHtml((alias || target).trim())}</span>`));
+  if (knownNotes?.size) s = s.replace(NOTE_REF_RE, (m, label) => (knownNotes!.has(label) ? hold(footnoteMark(label)) : m));
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (m, text, url) => {
     const ok = safeHref(url);
     return ok ? hold(`<a href="${escHtml(ok)}">${formatEmphasis(escHtml(text))}</a>`) : hold(escHtml(m));
   });
-  s = formatEmphasis(escHtml(s));
+  s = formatEmphasis(escHtml(s).replace(APP_NAME_RE, '<span spellcheck="false">$&</span>'));
   // Restore tokens (they can nest, so repeat until none are left).
   for (let guard = 0; guard < 5 && s.includes('\u0000'); guard++) {
     s = s.replace(/\u0000(\d+)\u0000/g, (_m, i) => tokens[Number(i)]);
@@ -185,9 +286,14 @@ function parseList(lines: string[], start: number, base: number): { html: string
   return { html: `<${tag}${ordered && startNum !== 1 ? ` start="${startNum}"` : ''}>${lis}</${tag}>`, next: i };
 }
 
-export function markdownToHtml(md: string): string {
-  const html = parseBlocks((md || '').replace(/\r\n?/g, '\n').split('\n'));
-  return html || '<p><br></p>';
+/** For a doc with footnotes, pass the parts from splitFootnotes. */
+export function markdownToHtml(md: string, notes?: DocNotes): string {
+  knownNotes = notes;
+  try {
+    return parseBlocks((md || '').replace(/\r\n?/g, '\n').split('\n')) || '<p><br></p>';
+  } finally {
+    knownNotes = undefined;
+  }
 }
 
 // ---------------------------------------------------------------- HTML → Markdown
@@ -222,7 +328,10 @@ function inlineMd(node: Node): string {
 }
 
 function inlineNode(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return escapeText(node.textContent || '');
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = node.textContent || '';
+    return escapeText(footnoteMarkBefore(node) ? text.slice(1) : text);
+  }
   if (!(node instanceof HTMLElement)) return '';
   const tag = node.tagName;
   if (node.classList.contains('doc-wikilink')) {
@@ -230,6 +339,7 @@ function inlineNode(node: Node): string {
     const label = (node.textContent || '').trim();
     return label && label !== target ? `[[${target}|${label}]]` : `[[${target}]]`;
   }
+  if (node.classList.contains('doc-fnref')) return node.dataset.fn ? `[^${node.dataset.fn}]` : '';
   switch (tag) {
     case 'BR': return '\n';
     case 'STRONG': case 'B': return wrap(inlineMd(node), '**');
@@ -363,10 +473,16 @@ export function htmlToMarkdown(root: Node): string {
   return md ? md + '\n' : '';
 }
 
-/** Turns pasted HTML into editor-safe HTML (formatting kept, everything else dropped). */
-export function sanitizePastedHtml(html: string): string {
+/** Turns pasted HTML into editor-safe HTML (formatting kept, everything else dropped).
+ *  `adopt` gives the label for each footnote mark in it. */
+export function sanitizePastedHtml(html: string, notes?: DocNotes, adopt?: (mark: HTMLElement) => string): string {
   const parsed = new DOMParser().parseFromString(html, 'text/html');
-  return markdownToHtml(htmlToMarkdown(parsed.body));
+  parsed.querySelectorAll<HTMLElement>('sup.doc-fnref').forEach((mark) => {
+    const label = adopt?.(mark);
+    if (label) mark.dataset.fn = label;
+    else mark.remove();
+  });
+  return markdownToHtml(htmlToMarkdown(parsed.body), notes);
 }
 
 /** Plain text pasted into the editor: each line kept, blank lines start new paragraphs. */

@@ -38,6 +38,13 @@ Any section can have its own to-do list, and none has to. Right-click a section 
 
 Tasks are ordinary Markdown checkboxes, such as `- [ ] Do backtest #hot`, so checkboxes in the section's other rooms are in the list too.
 
+## Docs
+
+**Docs** is for longer writing. The gear at the top right of a document holds its page settings, saved on each device: where the page numbers go (bottom center to begin with, or none), whether they show the total or skip the first page, one page or two side by side, text size, typeface and the spelling check.
+
+- **Footnotes:** press **Ctrl+Alt+F**, use the toolbar button, or right-click and choose **Insert**. The note opens at the foot of the page and the numbers follow the text by themselves. **Esc** goes back to where you were.
+- Footnotes and page numbers are kept in Word files. When you print or save as PDF, the footnotes are listed at the end of the document. In the Markdown file they use the common `[^1]` form.
+
 ## Second Brain
 
 **Brain** puts everything you write on one map. Each colour is a section, each dot is something you wrote, and a bright line joins two ideas you connected.
@@ -120,6 +127,12 @@ Then open http://127.0.0.1:4177. Stop the server with Ctrl+C. Notes are saved in
 Optional local speech recognition: `.venv/bin/pip install faster-whisper==1.2.1`. It runs on the CPU (NVIDIA GPUs are used on Linux when CUDA is installed). Voice clips, browser dictation and cloud transcription work without it.
 
 Differences from Windows: the cloud transcription key is stored in plain text in `vault/cloud_key.json` (Windows encrypts it for your user account), and the external screen pen program is Windows-only. The in-app pen works everywhere.
+
+## Interface languages
+
+English, Bulgarian, Spanish, Russian, German, French, Italian, Brazilian Portuguese and Polish. Choose one under **Settings → General → Interface Language**. Your own writing is never translated.
+
+**The translations are made with AI, and corrections are welcome.** If you are a native speaker and something sounds wrong or unnatural, please [open an issue](https://github.com/Wonderer33/Verriera-Notes/issues) with the text you see and what it should say, or edit the file and send a pull request. French, Italian, Portuguese and Polish are in `app/src/lib/locales/`, the other languages in `app/src/lib/i18n.ts`, and the starter guide in `app/src/lib/starterText.ts`.
 
 ## Voice languages
 

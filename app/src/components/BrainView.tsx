@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ArrowLeft, BookOpen, Calendar, ExternalLink, FilePlus2, FileText, FolderInput, Hash, HelpCircle, Layers, Link2, MessageSquare,
+  ArrowLeft, BookOpen, Calendar, Check, Copy, ExternalLink, Eye, FilePlus2, FileText, FolderInput, Hash, HelpCircle, Layers, Link2, Maximize, MessageSquare,
   PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, SlidersHorizontal, Sparkles, Tag, Workflow, X,
 } from 'lucide-react';
 import type { CanvasSummary, Category, Channel, Doc, GraphData, GraphNode, Memo, Note, Settings } from '../types';
@@ -10,11 +10,14 @@ import {
   type Look, type MapView,
 } from '../lib/brain';
 import { t, type MessageKey } from '../lib/i18n';
+import { openExternalLink } from '../lib/openLink';
 import { starterGraphLabel } from '../lib/starter';
 import { useColumnResize } from '../lib/useColumnResize';
 import { BrainMap, type BrainMapHandle } from './BrainMap';
 import { BrainNote } from './BrainNote';
+import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 import { MarkdownView } from './MarkdownView';
+import { fieldMenuItems, menuPoint, textField } from './textMenu';
 import { Modal, entryText } from './SendToDialogs';
 
 interface BrainViewProps {
@@ -225,8 +228,75 @@ export const BrainView: React.FC<BrainViewProps> = ({
     try { await changeText(holder, (body) => removeLink(body, namesOf(target))); } catch (e: any) { onToast(e.message); }
   };
 
+  // Right-click: the app's own menu for a dot or row, a writing field, a link, or the view itself.
+  const [menu, setMenu] = React.useState<{ x: number; y: number; id?: string; field?: HTMLInputElement | HTMLTextAreaElement; text?: string; href?: string } | null>(null);
+  const closeMenu = React.useCallback(() => setMenu(null), []);
+  const openMenu = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.defaultPrevented) return;
+    const at = menuPoint(e);
+    if (!at) return;
+    e.preventDefault();
+    const target = e.target as HTMLElement;
+    setMenu({
+      ...at,
+      field: textField(target) || undefined,
+      id: target.closest<HTMLElement>('[data-node]')?.dataset.node,
+      href: target.closest<HTMLAnchorElement>('a[href^="http"]')?.href,
+      text: window.getSelection()?.toString().trim(),
+    });
+  };
+  const menuNode = menu?.id ? byId.get(menu.id) : undefined;
+  const menuItems = (): MenuEntry[] => {
+    if (!menu) return [];
+    if (menu.field) return fieldMenuItems(menu.field, lang, onToast);
+    const items: MenuEntry[] = [];
+    if (menu.href) {
+      const href = menu.href;
+      items.push(
+        { key: 'openLink', label: t(lang, 'openLink'), icon: <ExternalLink size={14} />, run: () => openExternalLink(href) },
+        { key: 'copyLink', label: t(lang, 'copyLink'), icon: <Link2 size={14} />, run: () => void copyToClipboard(href) },
+      );
+    }
+    if (menu.text) {
+      const text = menu.text;
+      items.push({ key: 'copy', label: t(lang, 'copyText'), icon: <Copy size={14} />, run: () => void copyToClipboard(text) });
+    }
+    if (items.length) items.push('sep');
+    if (menuNode) {
+      const n = menuNode;
+      items.push({ key: 'read', label: t(lang, 'brainRead'), icon: <Eye size={14} />, run: () => select(n.id, true) });
+      if (n.type !== 'section') {
+        items.push({
+          key: 'open', label: t(lang, n.type === 'concept' ? 'brainMakePage' : 'brainOpen'),
+          icon: n.type === 'concept' ? <Plus size={14} /> : <ExternalLink size={14} />, run: () => open(n),
+        });
+      }
+      if (canLink(n)) items.push({ key: 'connect', label: t(lang, 'brainConnect'), icon: <Link2 size={14} />, run: () => setConnecting(n) });
+      return items;
+    }
+    const tick = (key: string, label: MessageKey, on: boolean, run: () => void) => ({ key, label: t(lang, label), icon: on ? <Check size={14} /> : <span />, run });
+    items.push(
+      { key: 'new', label: t(lang, 'newNote'), icon: <FilePlus2 size={14} />, run: () => select(NEW) },
+      'sep',
+      { key: 'fit', label: t(lang, 'brainFit'), icon: <Maximize size={14} />, run: () => mapRef.current?.fit() },
+      {
+        key: 'view', label: t(lang, 'brainViewMenu'), icon: <SlidersHorizontal size={14} />, submenu: [
+          tick('entries', 'memos', view.entries, () => setMap({ entries: !view.entries })),
+          tick('tags', 'tags', view.tags, () => setMap({ tags: !view.tags })),
+          tick('dates', 'brainDates', view.dates, () => setMap({ dates: !view.dates })),
+          'sep',
+          ...LOOKS.map((l) => tick(l, LOOK_NAME[l], view.look === l, () => setMap({ look: l }))),
+        ],
+      },
+      { key: 'panel', label: t(lang, paneOpen ? 'brainHidePanel' : 'brainShowPanel'), icon: paneOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />, run: () => setPaneOpen(!paneOpen) },
+      'sep',
+      { key: 'refresh', label: t(lang, 'refreshStream'), icon: <RefreshCw size={14} />, run: () => void onNotesChanged().then(reload) },
+    );
+    return items;
+  };
+
   const row = (n: GraphNode, extra?: React.ReactNode) => (
-    <div key={n.id} className="brain-row">
+    <div key={n.id} className="brain-row" data-node={n.id}>
       <button type="button" className="brain-link" onClick={() => select(n.id, true)}>
         <span className="brain-dot" style={{ background: colorOf(n) }} aria-hidden />
         <span className="brain-name">{nameOf(n)}</span>
@@ -335,7 +405,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
   );
 
   return (
-    <div ref={boxRef} className="brain-layout">
+    <div ref={boxRef} className="brain-layout" onContextMenu={openMenu}>
       <div className={`graph-stage look-${view.look}`}>
         <div className="graph-hud">
           <FindBox nodes={graph.nodes} placeholder={t(lang, 'brainFind')} none={t(lang, 'brainFindNone')} render={(n) => (
@@ -384,7 +454,7 @@ export const BrainView: React.FC<BrainViewProps> = ({
           )}
         </div>
 
-        <BrainMap ref={mapRef} graph={shown} sections={sections} colors={colors} selected={selected} look={view.look} spacing={view.spacing} lang={lang} onSelect={(id) => select(id)} />
+        <BrainMap ref={mapRef} graph={shown} sections={sections} colors={colors} selected={selected} look={view.look} spacing={view.spacing} lang={lang} onSelect={(id) => select(id)} onMenu={(id, at) => setMenu({ ...at, id: id || undefined })} />
 
         {graphError && (
           <div className="brain-error" role="alert">
@@ -435,6 +505,9 @@ export const BrainView: React.FC<BrainViewProps> = ({
           onPick={(n) => void connect(connecting, n)}
           onClose={() => setConnecting(null)}
         />
+      )}
+      {menu && (
+        <EntryContextMenu key={`${menu.x},${menu.y}`} x={menu.x} y={menu.y} items={menuItems()} label={menuNode ? nameOf(menuNode) : t(lang, 'secondBrain')} backLabel={t(lang, 'menuBack')} onClose={closeMenu} />
       )}
       {importing && (
         <ImportDialog lang={lang} channels={channels} onClose={() => setImporting(false)} onToast={onToast}

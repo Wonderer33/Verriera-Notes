@@ -195,7 +195,8 @@ async function test() {
   const checklist = { id: 'm_tour_checklist', body: en.m_tour_checklist, tasks: [{ line: 2, done: false }] };
   const rooms = { categories: [{ id: 'ideas-work', name: en['ideas-work'] }],
     channels: [{ id: 'ideas', name: 'My ideas', description: en.desc_ideas }] };
-  for (const lang of ['bg', 'es', 'ru', 'de']) {
+  for (const lang of ['bg', 'es', 'ru', 'de', 'fr', 'it', 'pt', 'pl']) {
+    assert.deepEqual(Object.keys(catalog[lang]).sort(), Object.keys(en).sort(), lang + ' starter texts');
     const translated = starter.starterRooms(lang, rooms);
     assert.equal(translated.channels[0].name, 'My ideas');
     assert.equal(translated.channels[0].description, catalog[lang].desc_ideas);
@@ -377,7 +378,44 @@ async function test() {
   assert.deepEqual(appearance.readAppearance(), appearance.defaults);
   console.log('Appearance preferences and recovery passed.');
 
-  const i18n = load('lib/i18n.ts');
+  // Every language has every text, with the same {placeholders} as English.
+  const locales = Object.fromEntries(['fr', 'it', 'pl', 'pt'].map(code => ['./locales/' + code, load(`lib/locales/${code}.ts`)]));
+  const i18n = load('lib/i18n.ts', locales);
+  const english = locales['./locales/fr'].FR;
+  const marks = text => (text.match(/\{\w+\}/g) || []).sort().join();
+  assert.equal(i18n.UI_LANGUAGES.length, 9);
+  for (const { code, locale } of i18n.UI_LANGUAGES) {
+    assert.equal(new Intl.Locale(locale).language, code);
+    assert.equal(i18n.weekdaysShort(code).length, 7);
+    assert.equal(i18n.weekdaysNarrow(code).length, 7);
+    for (const key of Object.keys(english)) {
+      assert.ok(i18n.t(code, key).trim(), code + ' ' + key);
+      assert.equal(marks(i18n.t(code, key)), marks(i18n.t('en', key)), code + ' ' + key);
+    }
+  }
+  console.log('Interface languages are complete.');
+
+  // Footnotes: texts leave the doc for the editor and come back in the order they are used.
+  const footnotes = load('lib/docMarkdown.ts', { './spelling': load('lib/spelling.ts') });
+  const noteDoc = 'One[^b] two[^a].\n\n[^a]: First *note*\n    second line\n[^b]: Other\n[^lost]: Nothing points here\n';
+  const split = footnotes.splitFootnotes(noteDoc);
+  assert.deepEqual([...split.notes], [['a', 'First *note*\nsecond line'], ['b', 'Other']]);
+  assert.match(split.body, /^One\[\^b\] two\[\^a\]\./);
+  assert.match(split.body, /\[\^lost\]: Nothing points here/);
+  const joined = footnotes.joinFootnotes(split.body, split.notes);
+  assert.ok(joined.indexOf('[^b]: Other') < joined.indexOf('[^a]: First'));
+  assert.deepEqual(new Map(footnotes.splitFootnotes(joined).notes), split.notes);
+  const fenced = '```\n[^1]: code\n```\nText[^1]\n';
+  assert.equal(footnotes.splitFootnotes(fenced).notes.size, 0);
+  assert.equal(footnotes.joinFootnotes('No notes', new Map([['1', 'x']])), 'No notes');
+  console.log('Footnotes keep their texts and order.');
+
+  // Tags in any alphabet are found, shown and suggested whole.
+  const token = /const tokenRe =\s*(\/.*\/gu);/.exec(fs.readFileSync(path.join(sourceDir, 'components/MarkdownView.tsx'), 'utf8'))[1];
+  const tokens = text => text.match(new Function('return ' + token)()) || [];
+  assert.deepEqual(tokens('w #do-uporządkowania, #à-trier #идеи #ok a#no é#no'), ['#do-uporządkowania', '#à-trier', '#идеи', '#ok']);
+  console.log('Tags with accented letters passed.');
+
   const languages = load('lib/languages.ts', { './i18n': i18n });
   assert.equal(languages.englishOnlyConflict('base.en', 'es'), true);
   assert.equal(languages.englishOnlyConflict('base.en', 'auto'), false);

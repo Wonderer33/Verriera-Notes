@@ -13,6 +13,7 @@ import {
   type ScopeIdentity,
 } from '../lib/offlineStore';
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowDownUp,
@@ -36,6 +37,7 @@ import {
   Link2,
   ListTodo,
   Loader2,
+  MessagesSquare,
   Mic,
   MicOff,
   Network,
@@ -92,6 +94,8 @@ export interface VoiceMemoDraftMeta {
 }
 
 interface StreamViewProps {
+  /** The place in the app's top bar for the filter buttons. */
+  filterBar: HTMLElement | null;
   channel: Channel | null; // null = All channels
   channels: Channel[];
   categories: Category[];
@@ -129,7 +133,11 @@ interface StreamViewProps {
   onToast: (msg: string) => void;
 }
 
+/** 75 → "1:15" */
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
 export const StreamView: React.FC<StreamViewProps> = ({
+  filterBar,
   channel,
   channels,
   categories,
@@ -247,6 +255,10 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const [recording, setRecording] = React.useState(false);
   const [transcribing, setTranscribing] = React.useState(false);
   const [recSeconds, setRecSeconds] = React.useState(0);
+  // How much of the running recording is stored on this device, and what was kept when it stopped by itself.
+  const [savedSeconds, setSavedSeconds] = React.useState<number | null>(null);
+  const [stoppedAt, setStoppedAt] = React.useState<number | null>(null);
+  const leftAppRef = React.useRef(false);
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
   const browserRecRef = React.useRef<BrowserDictationController | null>(null);
   const timerRef = React.useRef<number | null>(null);
@@ -434,7 +446,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
       setAcIdx(0);
       return;
     }
-    const tagMatch = before.match(/(?:^|\s)#([\w\u0400-\u04FF/-]*)$/);
+    const tagMatch = before.match(/(?:^|\s)#([\p{L}\p{N}_/-]*)$/u);
     if (tagMatch) {
       setAcQuery({ type: 'tag', start: before.length - tagMatch[1].length, q: tagMatch[1] });
       setAcIdx(0);
@@ -520,7 +532,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
       if (textareaRef.current) textareaRef.current.style.height = '44px';
     } catch (err: any) {
       forceScrollBottomRef.current = false;
-      onToast(err.message || 'Could not save memo');
+      onToast(err.message || t(lang, 'actionFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -532,9 +544,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
       try {
         const uploaded = await api.uploadFile(file);
         setAttachments((prev) => [...prev, uploaded]);
-        onToast(`Attached ${uploaded.name}`);
+        onToast(t(lang, 'attachedFile').replace('{name}', uploaded.name));
       } catch (err: any) {
-        onToast(err.message || 'Upload failed');
+        onToast(err.message || t(lang, 'uploadFailed'));
       }
     }
   };
@@ -575,12 +587,14 @@ export const StreamView: React.FC<StreamViewProps> = ({
   React.useEffect(() => {
     const pause = () => {
       if (document.hidden && recording) {
+        leftAppRef.current = true;
         try { mediaRecorderRef.current?.requestData?.(); } catch {}
         stopRecording();
       }
     };
     const onPageHide = () => {
       if (recording) {
+        leftAppRef.current = true;
         try { mediaRecorderRef.current?.requestData?.(); } catch {}
         stopRecording();
       }
@@ -621,7 +635,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
           setRecording(false);
         },
       });
-      onToast(`Live dictation active (${liveDictationLanguage(settings.whisperLanguage).toUpperCase()}) — speak now`);
+      onToast(t(lang, 'liveDictationOn').replace('{language}', liveDictationLanguage(settings.whisperLanguage).toUpperCase()));
       return;
     }
 
@@ -701,7 +715,10 @@ export const StreamView: React.FC<StreamViewProps> = ({
         totalBytes += ev.data.size;
         if (useImmediateSave && recSessionId) {
           const seq = chunkSeq++;
-          const write = saveRecordingChunk(recSessionId, seq, ev.data).catch(() => {
+          const until = startedAt ? Math.round((performance.now() - startedAt) / 1000) : 0;
+          const write = saveRecordingChunk(recSessionId, seq, ev.data).then(() => {
+            if (rec.state === 'recording') setSavedSeconds(until);
+          }).catch(() => {
             setVolatile(true);
           });
           pendingChunkWrites.push(write);
@@ -723,6 +740,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
           timerRef.current = null;
         }
         setRecording(false);
+        setSavedSeconds(null);
+        const leftApp = leftAppRef.current;
+        leftAppRef.current = false;
         void (async () => {
           if (pendingChunkWrites.length) {
             await Promise.allSettled(pendingChunkWrites);
@@ -730,7 +750,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
           if (!chunks.length) {
             if (recSessionId) await discardRecordingSession(recSessionId).catch(() => {});
             activeRecSessionRef.current = null;
-            onToast('No audio captured');
+            onToast(t(lang, 'noAudio'));
             return;
           }
           const finalType = rec.mimeType || chunks[0].type || chosenMime;
@@ -753,6 +773,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
             const staged = [...clipsRef.current, finalFile];
             try {
               if (clipsRestored.current) await clipDraft(draftKey, staged);
+              if (leftApp) setStoppedAt(Math.round(recordedSeconds));
             } catch {
               setVolatile(true);
             }
@@ -834,10 +855,13 @@ export const StreamView: React.FC<StreamViewProps> = ({
       }
       setRecording(true);
       setRecSeconds(0);
+      setSavedSeconds(null);
+      setStoppedAt(null);
+      leftAppRef.current = false;
       timerRef.current = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
     } catch (err: any) {
       streamRef.current?.getTracks().forEach((track) => track.stop());
-      onToast(err.message || 'Microphone access denied');
+      onToast(err?.name === 'NotAllowedError' ? t(lang, 'micDenied') : err.message || t(lang, 'micDenied'));
     }
   };
 
@@ -869,12 +893,12 @@ export const StreamView: React.FC<StreamViewProps> = ({
         if (res.audioUrl) setPendingAudioUrl(res.audioUrl);
         if (res.language) setPendingLang(res.language);
         finish();
-        onToast(`Transcribed ${file.name} (${res.language.toUpperCase()}, ${res.elapsed}s)`);
+        onToast(t(lang, 'transcribedFile').replace('{name}', file.name).replace('{language}', res.language.toUpperCase()).replace('{seconds}', String(res.elapsed)));
       }
-      if (!res.text) onToast('No speech detected.');
+      if (!res.text) onToast(t(lang, 'micNothing'));
       if (res.truncated) onToast(t(lang, 'localTruncated'));
     } catch (err: any) {
-      onToast(err.message || 'Audio transcription failed');
+      onToast(err.message || t(lang, 'transcribeFailed'));
     } finally {
       setTranscribing(false);
     }
@@ -947,7 +971,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
         includeAttachments: true,
       });
       if (!await downloadSharePack(res, lang)) return;
-      onToast(`Downloaded ${res.filename}`);
+      onToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
     } catch (err: any) {
       onToast(err.message);
     }
@@ -1093,61 +1117,48 @@ export const StreamView: React.FC<StreamViewProps> = ({
     return items;
   };
 
+  const filters: { kind: typeof filterKind; label: string; Icon: React.ElementType; count?: number }[] = [
+    ...(todoRoom ? [{ kind: 'list' as const, label: t(lang, 'sendToTodo'), Icon: ListTodo }] : []),
+    { kind: 'all', label: t(lang, 'all'), Icon: MessagesSquare, count: scoped.length },
+    { kind: 'pinned', label: t(lang, 'pinned'), Icon: Pin, count: pinnedCount },
+    { kind: 'tasks', label: t(lang, 'tasks'), Icon: CheckSquare },
+    { kind: 'highlights', label: t(lang, 'highlights'), Icon: Highlighter },
+    { kind: 'voice', label: t(lang, 'voice'), Icon: Mic },
+    { kind: 'sketch', label: t(lang, 'visual'), Icon: Network },
+  ];
+
   return (
     <div className="stream-wrap">
-      {/* Sub-bar with filter pills */}
-      <div className="stream-filter-bar">
-        <div className="stream-filter-pills">
-          {([...(todoRoom ? ['list'] as const : []), 'all', 'pinned', 'tasks', 'highlights', 'voice', 'sketch'] as const).map((k) => (
-            <button
-              key={k}
-              type="button"
-              className={`pill-tab ${k === 'list' ? (listMode ? 'active' : '')
-                : filterKind === k || (k === 'all' && filterKind === 'list' && !listMode) ? 'active' : ''}`}
-              onClick={() => {
-                setFilterKind(k);
-                if (k === 'list') onClearFilters();
-              }}
-            >
-              {k === 'list' && <><ListTodo size={12} /> {t(lang, 'sendToTodo')}</>}
-              {k === 'all' && `${t(lang, 'all')} (${scoped.length})`}
-              {k === 'pinned' && (
-                <>
-                  <Pin size={12} /> {t(lang, 'pinned')}{pinnedCount ? ` (${pinnedCount})` : ''}
-                </>
-              )}
-              {k === 'tasks' && (
-                <>
-                  <CheckSquare size={12} /> {t(lang, 'tasks')}
-                </>
-              )}
-              {k === 'highlights' && (
-                <>
-                  <Highlighter size={12} /> {t(lang, 'highlights')}
-                </>
-              )}
-              {k === 'voice' && (
-                <>
-                  <Mic size={12} /> {t(lang, 'voice')}
-                </>
-              )}
-              {k === 'sketch' && (
-                <>
-                  <Network size={12} /> {t(lang, 'visual')}
-                </>
-              )}
-            </button>
-          ))}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      {filterBar && createPortal(
+        <>
           {selectedTag && (
-            <button type="button" className="tag-chip active" onClick={onClearTag}>
+            <button type="button" className="tag-chip active" title={t(lang, 'clearFilter')} onClick={onClearTag}>
               #{selectedTag} ×
             </button>
           )}
-        </div>
-      </div>
+          {filters.map(({ kind, label, Icon, count }) => {
+            const on = kind === 'list' ? listMode : filterKind === kind || (kind === 'all' && filterKind === 'list' && !listMode);
+            const name = count === undefined ? label : `${label} (${count})`;
+            return (
+              <button
+                key={kind}
+                type="button"
+                className={`icon-btn ${on ? 'active' : ''}`}
+                title={name}
+                aria-label={name}
+                aria-pressed={on}
+                onClick={() => {
+                  setFilterKind(kind);
+                  if (kind === 'list') onClearFilters();
+                }}
+              >
+                <Icon size={16} />
+              </button>
+            );
+          })}
+        </>,
+        filterBar
+      )}
 
       {(selectedDate || (jumpTarget && !hasTarget)) && (
         <div className="stream-date-bar" role="status">
@@ -1237,7 +1248,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                         )}
                         {memo.audio && (
                           <span className="memo-badge voice">
-                            <Mic size={10} /> voice{memo.language ? ` · ${memo.language.toUpperCase()}` : ''}
+                            <Mic size={10} /> {t(lang, 'voice')}{memo.language ? ` · ${memo.language.toUpperCase()}` : ''}
                           </span>
                         )}
                         {memo.canvasRef && (
@@ -1589,7 +1600,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                     lang={lang}
                                     onEnablePreviews={() => {
                                       onUpdateSettings({ richLinkPreviews: true });
-                                      onToast('Link previews & thumbnails enabled (can be turned off in Settings)');
+                                      onToast(t(lang, 'previewsOn'));
                                     }}
                                     onAddNote={(linkUrl, isYt) => {
                                       const sel = window.getSelection()?.toString().trim() || '';
@@ -1751,6 +1762,16 @@ export const StreamView: React.FC<StreamViewProps> = ({
               )}
             </div>
           )}
+          {recording && savedSeconds !== null && !volatile && (
+            <div className="recording-saved">
+              <Check size={13} /> {t(lang, 'recSavedSoFar').replace('{time}', clock(savedSeconds))}
+            </div>
+          )}
+          {!recording && stoppedAt !== null && clips.length > 0 && (
+            <div className="recording-saved" role="status">
+              <Check size={13} /> {t(lang, 'recStoppedSaved').replace('{time}', clock(stoppedAt))}
+            </div>
+          )}
           {clips.length > 0 && !transcribing && (
             <div className="staged-clips">
               {clips.map((clip, i) => (
@@ -1786,7 +1807,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
               {pendingAudioUrl && (
                 <span className="memo-badge voice" style={{ gap: 6, padding: '3px 8px' }}>
-                  <Mic size={11} /> Voice clip attached ({(pendingLang || 'auto').toUpperCase()})
+                  <Mic size={11} /> {t(lang, 'voiceClipAttached')} ({(pendingLang || 'auto').toUpperCase()})
                   <button
                     type="button"
                     style={{ border: 0, background: 'transparent', padding: 0, color: 'inherit' }}
@@ -1882,7 +1903,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 type="button"
                 className={`comp-btn comp-mic-btn ${recording ? 'recording' : ''} ${transcribing ? 'busy' : ''}`}
                 title={`${t(lang, 'voiceEngine')} · ${voiceEngineBadge(activeVoiceEngine, whisper, lang)} (${t(lang, 'tipSettings')})`}
-                aria-label={recording ? `Stop recording (${recSeconds}s)` : t(lang, 'voiceBtn')}
+                aria-label={recording ? `${t(lang, 'stop')} (${recSeconds}s)` : t(lang, 'voiceBtn')}
                 onClick={toggleRecording}
                 disabled={submitting || transcribing || !!pendingAudioUrl}
               >

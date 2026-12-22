@@ -69,7 +69,7 @@ def seed_vault_if_empty() -> None:
             "created": ts(0, 9, 10),
             "pinned": False,
             "kind": "text",
-            "body": "**Power Tips You'll Love:**\n- Press **`Ctrl+K`** anywhere to jump to any room, note, canvas, or action\n- Press **`Alt+P`** for the **Screen Pen** overlay (`PERM` stays saved even after closing Verriera Notes; switch to `TEMP` for session-only ink)\n- Hover or right-click any room on the left for **`⋯`** options: **Pin, Unread, Rename, Move, Fork, Export `.md`, Archive, Delete**\n- Drag the **vertical divider lines** between panels to resize them (double-click to reset)\n- Use **`Chat Order Down / Up`** in the composer bar to choose newest at the bottom or top\n- Open **Settings** (bottom-left) to pick your **Interface Language** (EN / BG / ES / RU / DE) and **Voice mode** #guide #tips",
+            "body": "**Power Tips You'll Love:**\n- Press **`Ctrl+K`** anywhere to jump to any room, note, canvas, or action\n- Press **`Alt+P`** for the **Screen Pen** overlay (`PERM` stays saved even after closing Verriera Notes; switch to `TEMP` for session-only ink)\n- Hover or right-click any room on the left for **`⋯`** options: **Pin, Unread, Rename, Move, Fork, Export `.md`, Archive, Delete**\n- Drag the **vertical divider lines** between panels to resize them (double-click to reset)\n- Use **`Chat Order Down / Up`** in the composer bar to choose newest at the bottom or top\n- Open **Settings** (bottom-left) to pick your **Interface Language** (EN / BG / ES / RU / DE / FR / IT / PT / PL) and **Voice mode** #guide #tips",
         },
         {
             "id": "m_tour_checklist",

@@ -212,8 +212,8 @@ export const api = {
     fd.append('file', file, file.name);
     return req<{ title: string; body: string }>('/api/doc-convert', { method: 'POST', body: fd });
   },
-  exportDocx: async (id: string): Promise<Blob> => {
-    const res = await fetch(`/api/docs/${encodeURIComponent(id)}/export?format=docx`, { credentials: 'same-origin' });
+  exportDocx: async (id: string, options: Record<string, string> = {}): Promise<Blob> => {
+    const res = await fetch(`/api/docs/${encodeURIComponent(id)}/export?${new URLSearchParams({ format: 'docx', ...options })}`, { credentials: 'same-origin' });
     if (!res.ok) {
       let message = `Request failed (${res.status})`;
       try { message = (await res.json()).error || message; } catch { /* not JSON */ }

@@ -349,7 +349,7 @@ export interface WhisperResult {
   audioFilename?: string;
 }
 
-export type UILanguage = 'en' | 'bg' | 'es' | 'ru' | 'de';
+export type UILanguage = 'en' | 'bg' | 'es' | 'ru' | 'de' | 'fr' | 'it' | 'pt' | 'pl';
 
 export type HomeWidgetId =
   | 'clock'

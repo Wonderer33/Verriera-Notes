@@ -3,8 +3,9 @@ import { Maximize, Minus, Plus } from 'lucide-react';
 import type { GraphData, UILanguage } from '../types';
 import { dotRadius, fitCamera, isLink, placeDots, settle, type Dot, type Line, type Look } from '../lib/brain';
 import { t } from '../lib/i18n';
+import { menuPoint } from './textMenu';
 
-export interface BrainMapHandle { center: (id: string) => void }
+export interface BrainMapHandle { center: (id: string) => void; fit: () => void }
 
 interface BrainMapProps {
   graph: GraphData;
@@ -15,6 +16,8 @@ interface BrainMapProps {
   spacing: number;
   lang: UILanguage;
   onSelect: (id: string | null) => void;
+  /** Right-click on a dot, or on the empty map (null). */
+  onMenu: (id: string | null, at: { x: number; y: number }) => void;
 }
 
 // Space at the top for the search box and buttons.
@@ -30,7 +33,7 @@ const readTheme = () => {
 };
 
 export const BrainMap = React.forwardRef<BrainMapHandle, BrainMapProps>(function BrainMap(
-  { graph, sections, colors, selected, look, spacing, lang, onSelect }, ref) {
+  { graph, sections, colors, selected, look, spacing, lang, onSelect, onMenu }, ref) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const world = React.useRef({
     dots: [] as Dot[], lines: [] as Line[], cam: { x: 0, y: 0, z: 1 }, heat: 0, frame: 0,
@@ -231,7 +234,10 @@ export const BrainMap = React.forwardRef<BrainMapHandle, BrainMapProps>(function
   };
   const zoomBy = (by: number) => zoomAt(canvasRef.current!.clientWidth / 2, canvasRef.current!.clientHeight / 2, by);
 
+  const fitAll = () => { world.current.moved = false; fit(); wake(); };
+
   React.useImperativeHandle(ref, () => ({
+    fit: fitAll,
     center: (id) => {
       const w = world.current;
       const dot = w.dots.find((n) => n.id === id);
@@ -264,6 +270,7 @@ export const BrainMap = React.forwardRef<BrainMapHandle, BrainMapProps>(function
   };
 
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button === 2) return; // opens the menu
     const w = world.current;
     e.currentTarget.setPointerCapture(e.pointerId);
     w.fingers.set(e.pointerId, at(e));
@@ -313,12 +320,19 @@ export const BrainMap = React.forwardRef<BrainMapHandle, BrainMapProps>(function
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
+        onContextMenu={(e) => {
+          const point = menuPoint(e);
+          if (!point) return;
+          e.preventDefault();
+          const box = e.currentTarget.getBoundingClientRect();
+          onMenu(dotAt([e.clientX - box.left, e.clientY - box.top], false)?.id || null, point);
+        }}
         onPointerLeave={() => { if (world.current.hovered) { world.current.hovered = null; setPointing(false); wake(); } }}
       />
       <div className="brain-zoom">
         <button type="button" className="icon-btn" title={t(lang, 'brainZoomIn')} aria-label={t(lang, 'brainZoomIn')} onClick={() => zoomBy(1.3)}><Plus size={15} /></button>
         <button type="button" className="icon-btn" title={t(lang, 'brainZoomOut')} aria-label={t(lang, 'brainZoomOut')} onClick={() => zoomBy(1 / 1.3)}><Minus size={15} /></button>
-        <button type="button" className="icon-btn" title={t(lang, 'brainFit')} aria-label={t(lang, 'brainFit')} onClick={() => { world.current.moved = false; fit(); wake(); }}><Maximize size={14} /></button>
+        <button type="button" className="icon-btn" title={t(lang, 'brainFit')} aria-label={t(lang, 'brainFit')} onClick={fitAll}><Maximize size={14} /></button>
       </div>
     </>
   );

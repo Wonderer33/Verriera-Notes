@@ -1,8 +1,9 @@
 """Word (.docx) import and export for Docs, using only the standard library.
 
 Import reads paragraphs, headings, lists, quotes, bold/italic/underline/strikethrough, links,
-tables and pictures, and turns them into the Markdown that Docs store. Export writes a doc's
-Markdown as a Word file with real headings, lists, quotes, code, links and pictures.
+tables, pictures and footnotes, and turns them into the Markdown that Docs store. Export writes a
+doc's Markdown as a Word file with real headings, lists, quotes, code, links, pictures, footnotes
+and page numbers.
 Anything else Word can hold (comments, tracked changes, text boxes, fields) is left out.
 """
 from __future__ import annotations
@@ -115,6 +116,31 @@ class _DocxReader:
         self.styles = self._styles()
         self.numbering = self._numbering()
         self.list_counters: Dict[Tuple[str, int], int] = {}
+        self.notes: List[str] = []  # "[^1]: text", in the order the marks appear
+        self.note_parts: Dict[str, Dict[str, ET.Element]] = {}
+        self.in_note = False
+
+    def _note(self, kind: str, note_id: str) -> str:
+        """Reads a footnote or endnote and returns its mark, such as [^1]."""
+        if kind not in self.note_parts:
+            data = _read_part(self.z, f"word/{kind}s.xml")
+            found = ET.fromstring(data).findall(f"w:{kind}", NS) if data else []
+            self.note_parts[kind] = {n.get(_w("id"), ""): n for n in found}
+        note = self.note_parts[kind].get(note_id)
+        # A footnote cannot hold another one. Without this check a broken file could go round forever.
+        if note is None or self.in_note:
+            return ""
+        label = len(self.notes) + 1
+        self.notes.append("")
+        doc_rels, self.rels = self.rels, _rels(self.z, f"word/_rels/{kind}s.xml.rels")
+        self.in_note = True
+        try:
+            paras = [self._runs(p).strip() for p in note.findall("w:p", NS)]
+        finally:
+            self.rels, self.in_note = doc_rels, False
+        text = "\n".join(t for t in paras if t)
+        self.notes[label - 1] = f"[^{label}]: " + re.sub(r"\n+", "\n    ", text)
+        return f"[^{label}]"
 
     def _styles(self) -> Dict[str, str]:
         data = _read_part(self.z, "word/styles.xml")
@@ -212,6 +238,14 @@ class _DocxReader:
                         if img:
                             flush()
                             out.append(img)
+                    elif part.tag in (_w("footnoteReference"), _w("endnoteReference")):
+                        mark = self._note(part.tag.rsplit("}", 1)[1][:-len("Reference")], part.get(_w("id"), ""))
+                        if mark:
+                            if text:
+                                pieces.append((fmt, text))
+                                text = ""
+                            flush()
+                            out.append(mark)
                 if text:
                     if pieces and pieces[-1][0] == fmt:
                         pieces[-1] = (fmt, pieces[-1][1] + text)
@@ -350,6 +384,9 @@ class _DocxReader:
                 merged.append([kind, md])
             prev_kind = kind
         out = [f"```\n{md}\n```" if kind == "code" else md for kind, md in merged]
+        if self.notes:
+            out.append("\n".join(self.notes))
+        title = re.sub(r"\[\^\d+\]", "", title)
         title = re.sub(r"(?<!\\)(\*\*|\*|~~|</?u>)", "", title)
         title = re.sub(r"\\(.)", r"\1", title)
         return title[:200], ("\n\n".join(out).strip() + "\n") if out else ""
@@ -396,21 +433,91 @@ def _image_size(blob: bytes, ext: str) -> Optional[Tuple[int, int]]:
     return None
 
 
+_NOTE_DEF = re.compile(r"^\[\^([^\]\s]+)\]:[ \t]*(.*)$")
+_NOTE_REF = re.compile(r"\[\^([^\]\s]+)\]")
+_BLOCK_START = re.compile(r"^(\s{0,3}(#{1,6}\s|>|```|~~~)|\s*([-*+]|\d{1,9}[.)])\s|\s*\|)")
+
+
+def split_footnotes(body: str) -> Tuple[str, Dict[str, str]]:
+    """Takes the footnote texts out of a doc, as splitFootnotes does in the app (docMarkdown.ts)."""
+    lines = body.split("\n")
+    found: List[Tuple[str, str, int, int]] = []
+    fence = ""
+    i = 0
+    while i < len(lines):
+        if fence:
+            if lines[i].strip().startswith(fence):
+                fence = ""
+            i += 1
+            continue
+        mark = re.match(r"^\s{0,3}(```+|~~~+)\s*([\w+-]*)\s*$", lines[i])
+        note = _NOTE_DEF.match(lines[i])
+        if mark:
+            fence = mark.group(1)
+        if not note:
+            i += 1
+            continue
+        text = [note.group(2)]
+        end = i + 1
+        while end < len(lines):
+            if not lines[end].strip():
+                following = end
+                while following < len(lines) and not lines[following].strip():
+                    following += 1
+                if following >= len(lines) or not re.match(r"^( {4}|\t)", lines[following]):
+                    break
+                end = following
+            elif _NOTE_DEF.match(lines[end]) or (not re.match(r"^( {4}|\t)", lines[end]) and _BLOCK_START.match(lines[end])):
+                break
+            text.append(lines[end].strip())
+            end += 1
+        found.append((note.group(1), "\n".join(text).strip(), i, end))
+        i = end
+    inside = {n for _, _, start, end in found for n in range(start, end)}
+    used = set(_NOTE_REF.findall("\n".join(ln for n, ln in enumerate(lines) if n not in inside)))
+    notes: Dict[str, str] = {}
+    drop = set()
+    for label, text, start, end in found:
+        if label in used and label not in notes:
+            notes[label] = text
+            drop.update(range(start, end))
+    return "\n".join(ln for n, ln in enumerate(lines) if n not in drop), notes
+
+
 _INLINE_TOKEN = re.compile(
     r"(?P<esc>\\[\\`*_{}\[\]()#+\-.!~<>|])"
     r"|(?P<code>(`+)(?P<codetext>.+?)\3(?!`))"
     r"|(?P<img>!\[(?P<alt>[^\]]*)\]\((?P<src>[^)\s]+)(?:\s+\"[^\"]*\")?\))"
     r"|(?P<wiki>\[\[(?P<wtarget>[^\]|]+?)(?:\|(?P<walias>[^\]]+))?\]\])"
+    r"|(?P<note>\[\^(?P<label>[^\]\s]+)\])"
     r"|(?P<link>\[(?P<ltext>[^\]]+)\]\((?P<href>[^)\s]+)(?:\s+\"[^\"]*\")?\))"
     r"|(?P<uon><u>)|(?P<uoff></u>)"
     r"|(?P<bold>\*\*|__)|(?P<strike>~~)|(?P<ital>\*|_)"
 )
 
 
+PAGE_NUMBER_PLACES = tuple(f"{edge}-{side}" for edge in ("bottom", "top") for side in ("center", "left", "right"))
+_OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def _rels_xml(rels: List[Tuple[str, str, str, str]]) -> str:
+    return "".join(
+        '<Relationship Id="%s" Type="%s" Target="%s"%s/>'
+        % (rid, kind, _xml_escape(target, {'"': "&quot;"}), ' TargetMode="External"' if mode else "")
+        for rid, kind, target, mode in rels
+    )
+
+
 class _DocxWriter:
-    def __init__(self, title: str, body: str, read_attachment: Callable[[str], Optional[bytes]]):
+    def __init__(self, title: str, body: str, read_attachment: Callable[[str], Optional[bytes]],
+                 numbers: str = "none", total: bool = False, first: bool = True):
         self.title = title
-        self.body = body.replace("\r\n", "\n")
+        self.body, self.notes = split_footnotes(body.replace("\r\n", "\n"))
+        self.numbers = numbers if numbers in PAGE_NUMBER_PLACES else "none"
+        self.total = total
+        self.first = first
+        self.footnotes: List[str] = []
+        self.note_rels: List[Tuple[str, str, str, str]] = []
         self.read_attachment = read_attachment
         self.rels: List[Tuple[str, str, str, str]] = []  # id, type, target, mode
         self.media: List[Tuple[str, bytes]] = []
@@ -485,6 +592,32 @@ class _DocxWriter:
             '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>'
         )
 
+    def _footnote(self, label: str) -> str:
+        number = len(self.footnotes) + 1
+        self.footnotes.append("")  # keeps the number while the text is written
+        notes, self.notes = self.notes, {}  # a footnote has no footnotes of its own
+        rels, self.rels = self.rels, self.note_rels
+        try:
+            inner = self._inline(notes[label])
+        finally:
+            self.notes, self.rels = notes, rels
+        self.footnotes[number - 1] = (
+            f'<w:footnote w:id="{number}"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr>'
+            '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r>'
+            f'<w:r>{self._t(" ")}</w:r>{inner}</w:p></w:footnote>'
+        )
+        return f'<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="{number}"/></w:r>'
+
+    def _page_numbers(self) -> str:
+        def field(name: str) -> str:
+            return f'<w:fldSimple w:instr=" {name} "><w:r><w:t>1</w:t></w:r></w:fldSimple>'
+
+        edge, side = self.numbers.split("-")
+        tag = "ftr" if edge == "bottom" else "hdr"
+        inner = field("PAGE") + (f'<w:r>{self._t(" / ")}</w:r>{field("NUMPAGES")}' if self.total else "")
+        return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{tag} xmlns:w="{W}">'
+                f'<w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="{side}"/></w:pPr>{inner}</w:p></w:{tag}>')
+
     def _inline(self, text: str, base: Optional[Dict[str, bool]] = None) -> str:
         fmt = dict(base or {})
         out: List[str] = []
@@ -502,6 +635,9 @@ class _DocxWriter:
             elif m.group("wiki"):
                 label = (m.group("walias") or m.group("wtarget")).strip()
                 out.append(self._run(label, fmt))
+            elif m.group("note"):
+                known = m.group("label") in self.notes
+                out.append(self._footnote(m.group("label")) if known else self._run(m.group("note"), fmt))
             elif m.group("link"):
                 href = m.group("href")
                 if re.match(r"^(https?:|mailto:)", href, re.I):
@@ -672,24 +808,50 @@ class _DocxWriter:
             f'<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>{abstract_decimal}</w:abstractNum>'
             f'<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>{nums}</w:numbering>'
         )
+        numbers_ref = ""
+        overrides = ""
+        parts: List[Tuple[str, str]] = []
+        if self.footnotes:
+            self._rel(f"{_OFFICE_REL}/footnotes", "footnotes.xml")
+            self._rel(f"{_OFFICE_REL}/settings", "settings.xml")
+            parts.append(("word/footnotes.xml", (
+                f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="{W}" xmlns:r="{R}" xmlns:a="{A}" '
+                'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+                'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                '<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>'
+                '<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>'
+                f'{"".join(self.footnotes)}</w:footnotes>')))
+            parts.append(("word/settings.xml", (
+                f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="{W}">'
+                '<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr></w:settings>')))
+            if self.note_rels:
+                parts.append(("word/_rels/footnotes.xml.rels",
+                              f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{REL}">{_rels_xml(self.note_rels)}</Relationships>'))
+            overrides += (
+                '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>'
+                '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>')
+        if self.numbers != "none":
+            kind = "footer" if self.numbers.startswith("bottom") else "header"
+            rid = self._rel(f"{_OFFICE_REL}/{kind}", f"{kind}1.xml")
+            numbers_ref = f'<w:{kind}Reference w:type="default" r:id="{rid}"/>'
+            parts.append((f"word/{kind}1.xml", self._page_numbers()))
+            overrides += f'<Override PartName="/word/{kind}1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml"/>'
+        # A first page of its own kind without a header or footer has no number.
+        title_page = "" if self.first or not numbers_ref else "<w:titlePg/>"
         document = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<w:document xmlns:w="{W}" xmlns:r="{R}" xmlns:a="{A}" '
             'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
             'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
             f'<w:body>{"".join(self.paras)}'
-            '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>'
+            f'<w:sectPr>{numbers_ref}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>{title_page}</w:sectPr>'
             '</w:body></w:document>'
         )
         rels = (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{REL}">'
             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
             '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>'
-            + "".join(
-                '<Relationship Id="%s" Type="%s" Target="%s"%s/>'
-                % (rid, kind, _xml_escape(target, {'"': "&quot;"}), ' TargetMode="External"' if mode else "")
-                for rid, kind, target, mode in self.rels
-            )
+            + _rels_xml(self.rels)
             + "</Relationships>"
         )
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -712,7 +874,7 @@ class _DocxWriter:
             '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
             '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>'
             '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
-            '</Types>'
+            f'{overrides}</Types>'
         )
         package_rels = (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{REL}">'
@@ -729,6 +891,8 @@ class _DocxWriter:
             z.writestr("word/styles.xml", _STYLES)
             z.writestr("word/numbering.xml", numbering)
             z.writestr("word/_rels/document.xml.rels", rels)
+            for name, xml in parts:
+                z.writestr(name, xml)
             for name, blob in self.media:
                 z.writestr(f"word/media/{name}", blob)
         return buf.getvalue()
@@ -763,9 +927,13 @@ _STYLES = (
     + _style("Code", "Code", '<w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/><w:spacing w:after="160" w:line="240" w:lineRule="auto"/>', '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="20"/>')
     + _style("ListParagraph", "List Paragraph", '<w:spacing w:after="60"/><w:contextualSpacing/>')
     + _style("Hyperlink", "Hyperlink", rpr='<w:color w:val="0563C1"/><w:u w:val="single"/>', based="", kind="character")
+    + _style("FootnoteText", "footnote text", '<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>', '<w:sz w:val="20"/><w:szCs w:val="20"/>')
+    + _style("FootnoteReference", "footnote reference", rpr='<w:vertAlign w:val="superscript"/>', based="", kind="character")
     + "</w:styles>"
 )
 
 
-def markdown_to_docx(title: str, body: str, read_attachment: Callable[[str], Optional[bytes]]) -> bytes:
-    return _DocxWriter(title, body, read_attachment).build()
+def markdown_to_docx(title: str, body: str, read_attachment: Callable[[str], Optional[bytes]],
+                     numbers: str = "none", total: bool = False, first: bool = True) -> bytes:
+    """`numbers` is where page numbers go (PAGE_NUMBER_PLACES or "none"), `total` adds the page count."""
+    return _DocxWriter(title, body, read_attachment, numbers, total, first).build()

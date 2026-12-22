@@ -108,7 +108,7 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
 
   const handleExport = async () => {
     if (!exportAll && selChannels.size === 0 && selNotes.size === 0 && selCanvases.size === 0 && !includeDaily) {
-      onToast('Pick at least one room, note, canvas, or daily note');
+      onToast(t(lang, 'sharePickOne'));
       return;
     }
     setBusy(true);
@@ -124,10 +124,10 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
         includeAttachments: includeAssets,
       });
       if (!await downloadSharePack(res, lang)) return;
-      onToast(`Downloaded ${res.filename}`);
+      onToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
       onClose();
     } catch (err: any) {
-      onToast(err.message || 'Export failed');
+      onToast(err.message || t(lang, 'exportFailed'));
     } finally {
       setBusy(false);
     }
@@ -173,7 +173,7 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
       setImportPack(null);
       onClose();
     } catch (err: any) {
-      setImportError(err.message || 'Import failed');
+      setImportError(err.message || t(lang, 'importUnreadable'));
     } finally {
       setBusy(false);
     }
@@ -352,7 +352,7 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
               >
                 <FileJson size={24} style={{ color: 'var(--accent)' }} />
                 <span style={{ fontSize: 13, fontWeight: 500 }}>
-                  {importPack ? importPack.title || 'Ready to import' : t(lang, 'shareDropHint')}
+                  {importPack ? importPack.title || t(lang, 'readyToImport') : t(lang, 'shareDropHint')}
                 </span>
                 <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                   .verriera-notes.json

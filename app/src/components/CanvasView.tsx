@@ -3,8 +3,10 @@ import React from 'react';
 import {
   ALargeSmall,
   ArrowUpRight,
+  Check,
   Circle,
   Copy,
+  ExternalLink,
   Diamond,
   Download,
   Eraser,
@@ -19,12 +21,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pen,
+  Pencil,
   Plus,
   Redo2,
   Search,
   Share2,
   Square,
   StickyNote,
+  TextSelect,
   Trash2,
   Type,
   Undo2,
@@ -33,15 +37,19 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { CanvasDoc, CanvasNode, CanvasSummary, Channel, Memo, Settings, WhisperStatus } from '../types';
+import type { CanvasDoc, CanvasNode, CanvasSummary, Channel, Memo, Settings, UILanguage, WhisperStatus } from '../types';
 import { api } from '../api';
 import { appConfirm, appPrompt } from './AppDialog';
 import { limitLocalRecording, resolveVoiceEngine, startBrowserDictation, type BrowserDictationController } from '../lib/voice';
-import { t } from '../lib/i18n';
+import { plainText } from '../lib/tasks';
+import { localeOf, t } from '../lib/i18n';
 import { englishOnlyConflict, englishOnlyConflictMessage, liveDictationLanguage } from '../lib/languages';
 import { downloadSharePack } from './SharePackModal';
 import { createCanvasSaves } from '../lib/canvasSaves';
+import { EntryContextMenu, type MenuEntry } from './EntryContextMenu';
 import { SaveConflict } from './SaveConflict';
+import { entryText } from './SendToDialogs';
+import { fieldMenuItems, menuPoint, textField } from './textMenu';
 import { relativeDate } from './DocsView';
 import { useColumnResize } from '../lib/useColumnResize';
 
@@ -294,6 +302,19 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
 
+  // When the screen turns off, what was said so far is kept and written out, like with the other microphones.
+  React.useEffect(() => {
+    if (!recording) return;
+    const hidden = () => {
+      if (!document.hidden) return;
+      browserRecRef.current?.stop();
+      if (recRef.current?.state === 'recording') recRef.current.stop();
+      setRecording(false);
+    };
+    document.addEventListener('visibilitychange', hidden);
+    return () => document.removeEventListener('visibilitychange', hidden);
+  }, [recording]);
+
   const activeVoiceEngine = resolveVoiceEngine(settings, whisper);
   const lang = settings.uiLanguage || 'en';
 
@@ -372,7 +393,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     saves.listen({
       onChange,
       onSaved: onCanvasesChanged,
-      onError: (failedDoc, err) => onToast('Could not save ' + failedDoc.title + ': ' + err.message),
+      onError: (failedDoc, err) => onToast(t(lang, 'saveFailedNamed').replace('{name}', failedDoc.title).replace('{error}', err.message)),
       onNewer: (next) => {
         if (next.id !== currentId) return true;
         if (editingId || (dragRef.current && dragRef.current.mode !== 'pan')) return false;
@@ -424,7 +445,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     commitNodes([...doc.nodes, newNode]);
     setSelectedIds([newNode.id]);
     onClearPendingMemo();
-    onToast('Memo placed on canvas');
+    onToast(t(lang, 'cvPlaced'));
   }, [pendingMemoForCanvas, doc?.id]);
 
   const toWorld = (clientX: number, clientY: number): [number, number] => {
@@ -474,7 +495,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       )
     );
     setSelectedIds([]);
-    onToast(`Removed ${count} item${count === 1 ? '' : 's'}`);
+    onToast(t(lang, 'cvRemoved').replace('{n}', String(count)));
   };
 
   const duplicateSelected = () => {
@@ -554,7 +575,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   // Pointer interactions
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!doc || editingId) return;
+    if (!doc || editingId || e.button === 2) return; // the right button opens the menu
     setPanel((open) => (open?.id === 'entries' ? open : null)); // several entries can be placed in a row
     const [wx, wy] = toWorld(e.clientX, e.clientY);
 
@@ -903,7 +924,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     }
     if (!doc) return;
     if (activeVoiceEngine === 'record') {
-      onToast('No STT engine active — enable Browser Live Dictation or Cloud Whisper API in Settings.');
+      onToast(t(lang, 'voiceNoEngine'));
       return;
     }
     const dropVoiceBox = (text: string, label: string) => {
@@ -923,7 +944,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       // The board may have changed while the recording was running.
       commitNodes((nodes) => [...nodes, node]);
       setSelectedIds([node.id]);
-      onToast(`Added voice concept (${label})`);
+      onToast(t(lang, 'cvVoiceAdded').replace('{label}', label));
     };
 
     if (activeVoiceEngine === 'browser') {
@@ -940,7 +961,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           if (collected.trim()) dropVoiceBox(collected.trim(), `${liveDictationLanguage(settings.whisperLanguage).toUpperCase()} live`);
         },
       });
-      onToast('Speak now — click Stop to drop the concept box');
+      onToast(t(lang, 'liveSpeakStop'));
       return;
     }
 
@@ -994,7 +1015,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       setRecording(true);
     } catch (err: any) {
       streamRef.current?.getTracks().forEach((track) => track.stop());
-      onToast(err.message || 'Microphone denied');
+      onToast(err?.name === 'NotAllowedError' ? t(lang, 'micDenied') : err.message || t(lang, 'micDenied'));
     }
   };
 
@@ -1045,10 +1066,110 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       await saves.flush(true); // the pack is made from the saved file
       const res = await api.shareExport({ title: doc.title, canvases: [doc.id] });
       if (!await downloadSharePack(res, lang)) return;
-      onToast(`Downloaded ${res.filename}`);
+      onToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
     } catch (err: any) {
       onToast(err.message);
     }
+  };
+
+  const editNode = (n: CanvasNode) => {
+    if (n.type === 'memo') {
+      const m = memos.find((x) => x.id === n.memoId);
+      if (m) onOpenMemoChannel(m.channel);
+      return;
+    }
+    setEditingId(n.id);
+    setEditingText(starterShape(lang, doc?.id || '', n.id, n.text || ''));
+  };
+
+  const addTextAt = ([x, y]: [number, number]) => {
+    const id = `t_${Date.now()}`;
+    commitNodes((nodes) => [...nodes, { id, type: 'text', x, y, w: 160, h: 36, text: '', stroke, fontSize: Math.max(15, fontSize) }]);
+    setSelectedIds([id]);
+    setEditingId(id);
+    setEditingText('');
+    setTool('select');
+  };
+
+  // Right-click: the app's own menu for a shape, a canvas in the list, a writing field, or the canvas itself.
+  const [menu, setMenu] = React.useState<{ x: number; y: number; field?: HTMLInputElement | HTMLTextAreaElement; nodeId?: string; canvas?: CanvasSummary } | null>(null);
+  const closeMenu = React.useCallback(() => setMenu(null), []);
+  const openMenu = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.defaultPrevented) return;
+    const at = menuPoint(e);
+    if (!at) return;
+    e.preventDefault();
+    const target = e.target as HTMLElement;
+    const field = textField(target);
+    const canvas = canvases.find((c) => c.id === target.closest<HTMLElement>('[data-canvas]')?.dataset.canvas);
+    let nodeId: string | undefined;
+    if (!field && !canvas && doc && svgRef.current?.contains(target)) {
+      const [wx, wy] = toWorld(at.x, at.y);
+      nodeId = [...doc.nodes].reverse().find((n) => hitTestNode(n, wx, wy, nodeMap))?.id;
+      if (!nodeId) setSelectedIds([]);
+      else if (!selectedSet.has(nodeId)) setSelectedIds([nodeId]);
+    }
+    setPanel(null);
+    setMenu({ ...at, field: field || undefined, nodeId, canvas });
+  };
+  const menuItems = (): MenuEntry[] => {
+    if (!menu) return [];
+    if (menu.field) return fieldMenuItems(menu.field, lang, onToast);
+    const create: MenuEntry = { key: 'new', label: t(lang, 'newBoard'), icon: <Plus size={14} />, run: () => void handleNewCanvas() };
+    if (menu.canvas) {
+      const c = menu.canvas;
+      return [
+        { key: 'open', label: t(lang, 'brainOpen'), icon: <ExternalLink size={14} />, run: () => selectCanvas(c.id) },
+        create,
+        'sep',
+        { key: 'delete', label: t(lang, 'delete'), icon: <Trash2 size={14} />, danger: true, run: () => void handleDeleteCanvas(c) },
+      ];
+    }
+    const listToggle: MenuEntry = { key: 'list', label: t(lang, listCollapsed ? 'showCanvasList' : 'hideCanvasList'), icon: listCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />, run: toggleList };
+    if (!doc) return [create, listToggle];
+    const node = menu.nodeId ? nodeMap.get(menu.nodeId) : undefined;
+    const history: MenuEntry[] = [
+      { key: 'undo', label: t(lang, 'cv_undo'), icon: <Undo2 size={14} />, disabled: !undoStack.length, run: undo },
+      { key: 'redo', label: t(lang, 'cv_redo'), icon: <Redo2 size={14} />, disabled: !redoStack.length, run: redo },
+    ];
+    if (node) {
+      const entry = node.type === 'memo';
+      return [
+        ...(isBox(node) && selectedIds.length === 1 && (!entry || memos.some((m) => m.id === node.memoId)) ? [{
+          key: 'edit', label: t(lang, entry ? 'cvOpenEntry' : 'cvEditText'), icon: entry ? <ExternalLink size={14} /> : <Pencil size={14} />, run: () => editNode(node),
+        }] : []),
+        { key: 'duplicate', label: t(lang, 'cvDuplicate'), icon: <Copy size={14} />, run: duplicateSelected },
+        'sep',
+        ...history,
+        'sep',
+        { key: 'delete', label: t(lang, 'delete'), icon: <Trash2 size={14} />, danger: true, run: deleteSelected },
+      ];
+    }
+    const point = toWorld(menu.x, menu.y);
+    return [
+      { key: 'text', label: t(lang, 'cvAddText'), icon: <Type size={14} />, run: () => addTextAt(point) },
+      { key: 'entries', label: t(lang, 'cvAddEntry'), icon: <StickyNote size={14} />, run: () => setPanel({ id: 'entries', top: 66 }) },
+      'sep',
+      ...history,
+      { key: 'all', label: t(lang, 'selectAllText'), icon: <TextSelect size={14} />, disabled: !doc.nodes.length, run: () => { setTool('select'); setSelectedIds(doc.nodes.map((n) => n.id)); } },
+      'sep',
+      { key: 'fit', label: t(lang, 'cv_fit'), icon: <Maximize2 size={14} />, run: fitView },
+      {
+        key: 'background', label: t(lang, 'bg'), icon: <Wallpaper size={14} />,
+        submenu: BACKGROUNDS.map((b) => ({ key: b, label: t(lang, `cv_${b}`), icon: doc.background === b ? <Check size={14} /> : <span />, run: () => setBackground(b) })),
+      },
+      { key: 'png', label: t(lang, 'tipPng'), icon: <Download size={14} />, run: exportPNG },
+      { key: 'share', label: t(lang, 'shareBtn'), icon: <Share2 size={14} />, run: () => void shareCanvas() },
+      'sep',
+      listToggle,
+    ];
+  };
+
+  const setBackground = (background: CanvasDoc['background']) => {
+    if (!doc) return;
+    const updated = { ...doc, background };
+    setDoc(updated);
+    scheduleSave(updated);
   };
 
   const patchSelected = (patch: Partial<CanvasNode>) => {
@@ -1126,13 +1247,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         transform={`translate(${x},${y})`}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          if (n.type === 'memo' && n.memoId) {
-            const m = memos.find((x) => x.id === n.memoId);
-            if (m) onOpenMemoChannel(m.channel);
-            return;
-          }
-          setEditingId(n.id);
-          setEditingText(display(n.text || ''));
+          editNode(n);
         }}
         style={{ cursor: tool === 'select' ? 'move' : 'inherit' }}
       >
@@ -1263,6 +1378,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           {listed.map((c) => (
             <div
               key={c.id}
+              data-canvas={c.id}
               role="button"
               tabIndex={0}
               aria-current={c.id === currentId || undefined}
@@ -1557,11 +1673,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           type="button"
                           className={doc.background === b ? 'active' : ''}
                           aria-pressed={doc.background === b}
-                          onClick={() => {
-                            const updated = { ...doc, background: b };
-                            setDoc(updated);
-                            scheduleSave(updated);
-                          }}
+                          onClick={() => setBackground(b)}
                         >
                           <span className={`canvas-bg-sample ${b}`} />
                           {t(lang, `cv_${b}`)}
@@ -1573,61 +1685,31 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               </div>
             )}
 
-            {/* Optional Memo Picker Drawer */}
+            {/* Entries to place on the canvas */}
             {panel?.id === 'entries' && (
-              <div
-                style={{
-                  position: 'absolute',
-                  left: 8,
-                  top: 66,
-                  width: 260,
-                  maxHeight: 'calc(100% - 124px)',
-                  overflowY: 'auto',
-                  background: 'var(--theme-rail, rgba(19,23,31,0.96))',
-                  border: '1px solid var(--border-strong)',
-                  borderRadius: 12,
-                  padding: 10,
-                  boxShadow: 'var(--shadow-lg)',
-                  zIndex: 25,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
+              <EntryPicker
+                memos={memos}
+                channels={channels}
+                lang={lang}
+                onClose={() => setPanel(null)}
+                onPick={(m) => {
+                  const node: CanvasNode = {
+                    id: `mc_${Date.now()}`,
+                    type: 'memo',
+                    x: Math.round((-vp.x + 380) / vp.zoom),
+                    y: Math.round((-vp.y + 200) / vp.zoom),
+                    w: 240,
+                    h: 108,
+                    text: entryText(m).replace(/\s+/g, ' ').trim().slice(0, 140),
+                    memoId: m.id,
+                    stroke: '#e5a94c',
+                    fill: 'rgba(24,28,38,0.95)',
+                    strokeWidth: 1.5,
+                  };
+                  commitNodes([...doc.nodes, node]);
+                  setSelectedIds([node.id]);
                 }}
-              >
-                <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 2 }}>
-                  {t(lang, 'dropMemoHint')}
-                </div>
-                {memos.slice(-18).reverse().map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className="ac-item"
-                    style={{ flexDirection: 'column', alignItems: 'flex-start', border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', padding: 8 }}
-                    onClick={() => {
-                      const node: CanvasNode = {
-                        id: `mc_${Date.now()}`,
-                        type: 'memo',
-                        x: Math.round((-vp.x + 380) / vp.zoom),
-                        y: Math.round((-vp.y + 200) / vp.zoom),
-                        w: 240,
-                        h: 108,
-                        text: m.body.replace(/\s+/g, ' ').slice(0, 140),
-                        memoId: m.id,
-                        stroke: '#e5a94c',
-                        fill: 'rgba(24,28,38,0.95)',
-                        strokeWidth: 1.5,
-                      };
-                      commitNodes([...doc.nodes, node]);
-                      setSelectedIds([node.id]);
-                    }}
-                  >
-                    <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>#{channels.find(c => c.id === m.channel)?.name || m.channel}</span>
-                    <span style={{ fontSize: 11.5, color: 'var(--text-primary)', lineHeight: 1.35 }}>
-                      {m.body.slice(0, 75)}{m.body.length > 75 ? '…' : ''}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              />
             )}
 
             <svg
@@ -1739,7 +1821,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   return (
-    <div className="canvas-view">
+    <div className="canvas-view" onContextMenu={openMenu}>
       {!listCollapsed && list}
       <div className="canvas-main">
         {doc ? renderBoard(doc) : (
@@ -1758,6 +1840,90 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           </div>
         )}
       </div>
+      {menu && (
+        <EntryContextMenu key={`${menu.x},${menu.y}`} x={menu.x} y={menu.y} items={menuItems()} label={menu.canvas?.title || doc?.title || t(lang, 'canvas')} backLabel={t(lang, 'menuBack')} onClose={closeMenu} />
+      )}
     </div>
   );
 };
+
+/** Every entry, newest first, with a search box. A click puts the entry on the canvas. */
+function EntryPicker({ memos, channels, lang, onPick, onClose }: {
+  memos: Memo[]; channels: Channel[]; lang: UILanguage; onPick: (memo: Memo) => void; onClose: () => void;
+}) {
+  const PAGE = 40;
+  const [query, setQuery] = React.useState('');
+  const [shown, setShown] = React.useState(PAGE);
+  const [at, setAt] = React.useState(0);
+  const listRef = React.useRef<HTMLDivElement | null>(null);
+  const rows = React.useMemo(() => {
+    const names = new Map(channels.map((c) => [c.id, c.name]));
+    return [...memos].reverse().map((memo) => {
+      const text = plainText(entryText(memo)).replace(/\s+/g, ' ').trim();
+      const room = names.get(memo.channel) || memo.channel;
+      const day = new Date(`${memo.date}T12:00`);
+      const date = Number.isNaN(day.getTime()) ? '' : day.toLocaleDateString(localeOf(lang), { day: 'numeric', month: 'short', year: 'numeric' });
+      return { memo, text, room, date, find: `${text} #${room} ${memo.date} ${date}`.toLowerCase() };
+    });
+  }, [memos, channels, lang]);
+  const found = React.useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length ? rows.filter((r) => words.every((w) => r.find.includes(w))) : rows;
+  }, [rows, query]);
+  const now = Math.min(at, Math.max(0, Math.min(found.length, shown) - 1));
+  // Start a little before the first match, so the reason an entry was found is visible.
+  const part = (text: string) => {
+    const first = query.toLowerCase().split(/\s+/).filter(Boolean).map((w) => text.toLowerCase().indexOf(w)).filter((i) => i >= 0);
+    const start = first.length && Math.min(...first) > 60 ? Math.min(...first) - 20 : 0;
+    return `${start ? '…' : ''}${text.slice(start, start + 90)}${text.length > start + 90 ? '…' : ''}`;
+  };
+  const move = (to: number) => {
+    setAt(to);
+    listRef.current?.children[to]?.scrollIntoView({ block: 'nearest' });
+  };
+  return (
+    <div className="canvas-entries">
+      <label className="docs-search">
+        <Search size={13} />
+        <input
+          autoFocus={!isPhone()}
+          value={query}
+          placeholder={t(lang, 'cvSearchEntries')}
+          aria-label={t(lang, 'cvSearchEntries')}
+          onChange={(e) => { setQuery(e.target.value); setShown(PAGE); setAt(0); listRef.current?.scrollTo({ top: 0 }); }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              move(Math.max(0, Math.min(Math.min(found.length, shown) - 1, now + (e.key === 'ArrowDown' ? 1 : -1))));
+            } else if (e.key === 'Enter' && found[now]) {
+              e.preventDefault();
+              onPick(found[now].memo);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              if (query) setQuery('');
+              else onClose();
+            }
+          }}
+        />
+        {query && <button type="button" aria-label={t(lang, 'clear')} onClick={() => setQuery('')}><X size={12} /></button>}
+      </label>
+      <div className="canvas-entries-hint">{t(lang, 'dropMemoHint')}</div>
+      <div
+        ref={listRef}
+        className="canvas-entries-list"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (shown < found.length && el.scrollTop + el.clientHeight > el.scrollHeight - 200) setShown(shown + PAGE);
+        }}
+      >
+        {found.slice(0, shown).map((r, i) => (
+          <button key={r.memo.id} type="button" className={`canvas-entry ${query && i === now ? 'on' : ''}`} onClick={() => onPick(r.memo)}>
+            <span className="canvas-entry-meta"><span>#{r.room}</span><span>{r.date}</span></span>
+            <span>{part(r.text) || t(lang, 'voiceClipAttached')}</span>
+          </button>
+        ))}
+        {!found.length && <div className="docs-empty">{t(lang, query ? 'noMatches' : 'emptyTitle')}</div>}
+      </div>
+    </div>
+  );
+}
