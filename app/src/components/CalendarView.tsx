@@ -1,8 +1,8 @@
 import { starterDaily, starterFocus } from '../lib/starter';
 import { appConfirm, DialogHeading } from './AppDialog';
-import { emptyItem, readItems, timeLabel, type CalendarItem } from '../lib/calendar';
+import { emptyItem, readItems, timeLabel, toMinutes, toTime, type CalendarItem } from '../lib/calendar';
 import React from 'react';
-import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, Network, Save, Share2, Trash2, X } from 'lucide-react';
+import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, MoreHorizontal, Network, Save, Share2, Trash2, X } from 'lucide-react';
 import type { Channel, DailyNote, DayHeat, Memo, StatsData, UILanguage } from '../types';
 import { api, saveCalendarItems } from '../api';
 import { formatDateHeading, formatTimeShort, toIsoDate } from '../lib/tts';
@@ -12,6 +12,43 @@ import { useColumnResize } from '../lib/useColumnResize';
 import { localeOf, t, weekdaysShort } from '../lib/i18n';
 import { downloadSharePack } from './SharePackModal';
 import { MicField } from './MicButton';
+import { DaySchedule, type PlanDraft } from './DaySchedule';
+import { EntryContextMenu } from './EntryContextMenu';
+
+type PlannedTask = { date: string; title: string; start: string; end: string };
+
+/** What an entry says: its text, the words of a voice note, and its files. */
+function EntryBody({ memo, lang, children }: { memo: Memo; lang: UILanguage; children: React.ReactNode }) {
+  const spoken = (memo.transcriptCorrection || memo.transcript || '').trim();
+  const status = memo.transcriptStatus;
+  const waiting = status === 'queued' || status === 'transcribing';
+  const note = waiting ? t(lang, 'transcribingLabel') : status === 'empty' ? t(lang, 'transcriptEmpty') : memo.transcriptError;
+  return (
+    <>
+      {memo.body.trim() && children}
+      {(memo.audio || spoken) && !(spoken && memo.body.includes(spoken)) && (
+        <div className="cal-voice">
+          <Mic size={12} aria-label={t(lang, 'transcriptLabel')} />
+          {spoken ? <div className="transcript-text">{spoken}</div> : (
+            <div>
+              {note && <div className="cal-status">{note}</div>}
+              {memo.audio && !waiting && <audio controls src={memo.audio} preload="none" />}
+            </div>
+          )}
+        </div>
+      )}
+      {memo.attachments?.length > 0 && (
+        <div className="cal-files">
+          {memo.attachments.map((file, i) => (
+            <a key={i} href={file.url} target="_blank" rel="noreferrer">
+              {file.mime?.startsWith('image/') ? <img src={file.url} alt={file.name} loading="lazy" /> : file.name}
+            </a>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 
 interface CalendarViewProps {
   lang: UILanguage;
@@ -56,6 +93,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [allDay, setAllDay] = React.useState(true);
   const pendingKind = React.useRef(initialKind);
   const titleRef = React.useRef<HTMLInputElement>(null);
+  const [plan, setPlan] = React.useState<PlanDraft | null>(null);
+  const [selected, setSelected] = React.useState<number | null>(null);
+  const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
+  const closeMenu = React.useCallback(() => setMenu(null), []);
+  const detailsRef = React.useRef<HTMLDivElement>(null);
   const resetDraft = () => {
     setAllDay(true);
     setDraft(emptyItem);
@@ -101,6 +143,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         if (!current) return;
         setDaily(d);
         resetDraft();
+        setPlan(null);
+        setSelected(null);
         if (pendingKind.current) {
           setDraft({ ...emptyItem, kind: pendingKind.current });
           pendingKind.current = undefined;
@@ -115,11 +159,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const displayItems = React.useMemo(() => items.map(item => item.kind === 'note'
     ? { ...item, ...starterDaily(lang, selectedDate, item.title, item.body) } : item), [items, selectedDate, lang]);
   const original = editing === null ? emptyItem : displayItems[editing];
-  const dirty = Object.keys(emptyItem).some(key => {
+  const draftDirty = Object.keys(emptyItem).some(key => {
     const field = key as keyof CalendarItem;
     return draft[field] !== original?.[field];
   });
-  const canDiscard = async () => !dirty || appConfirm({
+  const dirty = draftDirty || Boolean(plan?.title.trim());
+  const canDiscard = async (unsaved = dirty) => !unsaved || appConfirm({
     title: t(lang, 'calDiscard'), message: selectedDate, cancelText: t(lang, 'cancel'),
   });
   const selectDay = async (date: string) => {
@@ -130,18 +175,62 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     Boolean(draft.title.trim() || (draft.kind === 'note' && draft.body.trim()));
 
   const persist = async (next: CalendarItem[], reset = true) => {
-    if (!ready || saving) return;
+    if (!ready || saving) return false;
     setSaving(true);
     try {
       const saved = await saveCalendarItems(daily, next);
       if (!saved) {
         onToast(t(lang, 'calChanged'));
-        return;
+        return false;
       }
       const { stats, ...data } = saved;
       setDaily(prev => prev?.date === data.date ? data : prev);
       if (reset) resetDraft();
       if (stats) onStatsChange?.(stats);
+      return true;
+    } catch (err: any) {
+      onToast(err.message);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggle = async (index: number) => {
+    const done = !items[index].done;
+    // Keep an open edit of the same task in step, so saving it does not undo the tick.
+    if (await persist(items.map((x, i) => i === index ? { ...x, done } : x), false) && editing === index) setDraft((d) => ({ ...d, done }));
+  };
+
+  const addPlan = async () => {
+    const title = plan?.title.trim();
+    if (!plan || !title) return;
+    const end = plan.kind === 'event' && plan.start ? toTime(toMinutes(plan.start) + 60) : '';
+    if (await persist([...items, { ...emptyItem, kind: plan.kind, title, start: plan.start, end }], false)) setPlan(null);
+  };
+
+  const select = (index: number) => {
+    setSelected(selected === index ? null : index);
+    // On a phone the details are below the schedule.
+    if (selected !== index) requestAnimationFrame(() => detailsRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  };
+
+  const completePlanned = async (task: PlannedTask) => {
+    if (saving) return;
+    const same = (x: CalendarItem) => x.kind === 'task' && !x.done && x.title.trim() === task.title && x.start === task.start && x.end === task.end;
+    if (task.date === selectedDate) {
+      const index = items.findIndex(same);
+      if (index >= 0) await toggle(index);
+      return;
+    }
+    setSaving(true);
+    try {
+      const day = await api.getDaily(task.date);
+      const list = readItems(day);
+      const index = list.findIndex(same);
+      const saved = index >= 0 && await saveCalendarItems(day, list.map((x, i) => i === index ? { ...x, done: true } : x));
+      if (!saved) onToast(t(lang, 'calChanged'));
+      else if (saved.stats) onStatsChange?.(saved.stats);
     } catch (err: any) {
       onToast(err.message);
     } finally {
@@ -193,6 +282,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       const res = await onClearDates(dates, includeEntries);
       if (dates.includes(selectedDate)) {
         resetDraft();
+        setPlan(null);
+        setSelected(null);
         setDaily((prev) => (prev ? { ...prev, focus: '', body: '' } : prev));
       }
       const label = clearModal === 'day' ? selectedDate : `${weekDates[0]} – ${weekDates[6]}`;
@@ -210,10 +301,50 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   };
 
   const openTasks = React.useMemo(() => taskRows(memos).filter((x) => !x.done), [memos]);
+  const plannedTasks = React.useMemo(() => Object.entries(heatmap)
+    .flatMap(([date, day]) => (day.openTasks || []).map((task): PlannedTask => ({ ...task, date })))
+    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)), [heatmap]);
+  const taskCount = openTasks.length + plannedTasks.length;
 
   const chMap = Object.fromEntries(channels.map((c) => [c.id, c]));
   const monthLabel = cursor.toLocaleDateString(localeOf(lang), { month: 'long', year: 'numeric' });
   const dow = weekdaysShort(lang);
+
+  const itemCard = (item: CalendarItem, index: number) => (
+    <article className="memo-card cal-item" key={index}>
+      <div className="cal-row">
+        {item.kind === 'task' && (
+          <input type="checkbox" checked={item.done} aria-label={item.title}
+            disabled={saving || editing === index}
+            onChange={() => toggle(index)} />
+        )}
+        <span style={{ flex: 1, color: 'var(--accent)' }}>
+          {t(lang, item.kind)} {item.kind !== 'note' && (timeLabel(item) || t(lang, 'calAllDay'))}
+        </span>
+        <button className="icon-btn" title={t(lang, 'edit')} disabled={saving}
+          onClick={async () => {
+            if (!await canDiscard(draftDirty)) return;
+            setAllDay(!item.start);
+            setDraft(item);
+            setEditing(index);
+            titleRef.current?.focus();
+          }}><Pencil size={14} /></button>
+        <button className="icon-btn" title={t(lang, 'delete')} disabled={saving || editing !== null}
+          onClick={async () => {
+            if (await appConfirm({
+              context: <><CalendarDays size={16} aria-hidden />{t(lang, item.kind)} · {selectedDate} {timeLabel(item)}</>,
+              title: item.title ? t(lang, 'deleteNamed').replace('{name}', () => item.title) : t(lang, 'confirmDeleteMemo'),
+              preview: !item.title ? item.body.slice(0, 120) + (item.body.length > 120 ? '…' : '') : undefined,
+              message: t(lang, 'calendarDeleteImpact'),
+              danger: true, confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel') })) {
+              if (await persist(items.filter((_, i) => i !== index), false)) setSelected(null);
+            }
+          }}><Trash2 size={14} /></button>
+      </div>
+      {item.title && <strong style={{ textDecoration: item.done ? 'line-through' : undefined }}>{item.title}</strong>}
+      {item.body && <MarkdownView text={item.body} onWikilink={onWikilink} onTag={onTag} onChannel={onOpenChannel} />}
+    </article>
+  );
 
   const cells: (number | null)[] = [];
   for (let i = 0; i < firstDow; i++) cells.push(null);
@@ -229,24 +360,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <h2 style={{ margin: 0, fontSize: 18, letterSpacing: '-0.02em' }}>{monthLabel}</h2>
           </div>
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            <button
-              type="button"
-              className="btn"
-              style={{ height: 28, fontSize: 12 }}
-              title={t(lang, 'clearSchedule')}
-              disabled={saving} onClick={async () => { if (await canDiscard()) setClearModal('day'); }}
-            >
-              <Eraser size={13} /> {t(lang, 'clearDay')}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              style={{ height: 28, fontSize: 12 }}
-              title={t(lang, 'clearWeekHint')}
-              disabled={saving} onClick={async () => { if (await canDiscard()) setClearModal('week'); }}
-            >
-              <Eraser size={13} /> {t(lang, 'clearWeek')}
-            </button>
             <button type="button" className="btn" style={{ height: 28 }} onClick={() => {
               const now = new Date();
               setCursor(new Date(now.getFullYear(), now.getMonth(), 1));
@@ -260,6 +373,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <button type="button" className="icon-btn" onClick={() => setCursor(new Date(year, month + 1, 1))}>
               <ChevronRight size={16} />
             </button>
+            <button type="button" className="icon-btn" title={t(lang, 'more')} aria-label={t(lang, 'more')} aria-haspopup="menu"
+              disabled={saving} onClick={(e) => {
+                const box = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: box.right - 214, y: box.bottom + 4 });
+              }}>
+              <MoreHorizontal size={16} />
+            </button>
+            {menu && <EntryContextMenu x={menu.x} y={menu.y} label={t(lang, 'more')} backLabel={t(lang, 'menuBack')} onClose={closeMenu}
+              items={(['day', 'week'] as const).map((span) => ({
+                key: span, label: t(lang, span === 'day' ? 'clearDay' : 'clearWeek'), icon: <Eraser size={14} />, danger: true,
+                run: async () => { if (await canDiscard()) setClearModal(span); },
+              }))} />}
           </div>
         </div>
 
@@ -328,29 +453,46 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           })}
         </div>
 
-        {/* Cross-vault Open Tasks Roll-up */}
+        <DaySchedule
+          key={selectedDate}
+          lang={lang}
+          heading={new Date(`${selectedDate}T12:00:00`).toLocaleDateString(localeOf(lang), { weekday: 'long', day: 'numeric', month: 'long' })}
+          items={items}
+          isToday={selectedDate === today}
+          disabled={!ready || saving}
+          plan={plan}
+          selected={selected}
+          onPlan={setPlan}
+          onAdd={addPlan}
+          onToggle={toggle}
+          onSelect={select}
+        />
+
+        {/* Open tasks from the calendar and from every room */}
         <div className="cal-open-tasks">
           <h3 style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-muted)', marginBottom: 8 }}>
-            {t(lang, 'openTasksAll')} ({openTasks.length})
+            {t(lang, 'openTasksAll')} ({taskCount})
           </h3>
-          {openTasks.length === 0 ? (
+          {taskCount === 0 ? (
             <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{t(lang, 'allCaughtUp')}</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {plannedTasks.map((task, idx) => (
+                <div key={`${task.date}_${task.start}_${idx}`} className="cal-open-task">
+                  <input type="checkbox" checked={false} disabled={saving} aria-label={task.title}
+                    style={{ accentColor: 'var(--accent)', cursor: 'pointer' }} onChange={() => void completePlanned(task)} />
+                  <span style={{ flex: 1 }}>{task.title}</span>
+                  <button type="button" className="memo-badge" style={{ border: 0, cursor: 'pointer' }} onClick={() => {
+                    const day = new Date(`${task.date}T12:00:00`);
+                    setCursor(new Date(day.getFullYear(), day.getMonth(), 1));
+                    void selectDay(task.date);
+                  }}>
+                    <CalendarDays size={10} /> {task.date} {task.start}
+                  </button>
+                </div>
+              ))}
               {openTasks.map((t, idx) => (
-                <div
-                  key={`${t.memo.id}_${t.line}_${idx}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '7px 10px',
-                    borderRadius: 9,
-                    background: 'var(--bg-surface)',
-                    border: '1px solid var(--border)',
-                    fontSize: 12.5,
-                  }}
-                >
+                <div key={`${t.memo.id}_${t.line}_${idx}`} className="cal-open-task">
                   <input
                     type="checkbox"
                     style={{ accentColor: 'var(--accent)', cursor: 'pointer' }}
@@ -396,6 +538,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <span>{t(lang, 'widgetHabits')}</span>
             {heatmap[selectedDate].habits!.map((name, i) => <div key={i}>✓ {name}</div>)}
           </div>
+        )}
+        {selected !== null && displayItems[selected] && displayItems[selected].kind !== 'note' && (
+          <div ref={detailsRef}>{itemCard(displayItems[selected], selected)}</div>
         )}
         <form className="cal-editor" onSubmit={e => { e.preventDefault(); submit(); }}
           onKeyDown={e => {
@@ -456,7 +601,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 onChange={e => setDraft({ ...draft, body: e.target.value })} />
             </MicField>
             <div className="cal-row" style={{ justifyContent: 'flex-end' }}>
-              {(editing !== null || dirty) && (
+              {(editing !== null || draftDirty) && (
                 <button type="button" className="btn btn-ghost" onClick={resetDraft}>{t(lang, 'cancel')}</button>
               )}
               <button type="submit" className="btn btn-primary" disabled={!canSave}>
@@ -467,41 +612,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </fieldset>
         </form>
 
-        {displayItems.map((item, index) => (
-          <article className="memo-card cal-item" key={index}>
-            <div className="cal-row">
-              {item.kind === 'task' && (
-                <input type="checkbox" checked={item.done} aria-label={item.title}
-                  disabled={saving || editing === index}
-                  onChange={() => persist(items.map((x, i) => i === index ? { ...x, done: !x.done } : x), false)} />
-              )}
-              <span style={{ flex: 1, color: 'var(--accent)' }}>
-                {t(lang, item.kind)} {item.kind !== 'note' && (timeLabel(item) || t(lang, 'calAllDay'))}
-              </span>
-              <button className="icon-btn" title={t(lang, 'edit')} disabled={saving}
-                onClick={async () => {
-                  if (!await canDiscard()) return;
-                  setAllDay(!item.start);
-                  setDraft(item);
-                  setEditing(index);
-                  titleRef.current?.focus();
-                }}><Pencil size={14} /></button>
-              <button className="icon-btn" title={t(lang, 'delete')} disabled={saving || editing !== null}
-                onClick={async () => {
-                  if (await appConfirm({
-                    context: <><CalendarDays size={16} aria-hidden />{t(lang, item.kind)} · {selectedDate} {timeLabel(item)}</>,
-                    title: item.title ? t(lang, 'deleteNamed').replace('{name}', () => item.title) : t(lang, 'confirmDeleteMemo'),
-                    preview: !item.title ? item.body.slice(0, 120) + (item.body.length > 120 ? '…' : '') : undefined,
-                    message: t(lang, 'calendarDeleteImpact'),
-                    danger: true, confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel') })) {
-                    persist(items.filter((_, i) => i !== index), false);
-                  }
-                }}><Trash2 size={14} /></button>
-            </div>
-            {item.title && <strong style={{ textDecoration: item.done ? 'line-through' : undefined }}>{item.title}</strong>}
-            {item.body && <MarkdownView text={item.body} onWikilink={onWikilink} onTag={onTag} onChannel={onOpenChannel} />}
-          </article>
-        ))}
+        {displayItems.map((item, index) => item.kind === 'note' && itemCard(item, index))}
 
         <div className="cal-row">
           <label style={{ flex: 1, minWidth: 140 }}>
@@ -551,13 +662,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     </button>
                     <span className="memo-time">{formatTimeShort(m.created)}</span>
                   </div>
-                  <MarkdownView
-                    text={m.body}
-                    onWikilink={onWikilink}
-                    onTag={onTag}
-                    onChannel={onOpenChannel}
-                    onToggleTask={(lineIdx) => onUpdateMemo(m.id, { body: toggleTaskLine(m.body, lineIdx) })}
-                  />
+                  <EntryBody memo={m} lang={lang}>
+                    <MarkdownView
+                      text={m.body}
+                      onWikilink={onWikilink}
+                      onTag={onTag}
+                      onChannel={onOpenChannel}
+                      onToggleTask={(lineIdx) => onUpdateMemo(m.id, { body: toggleTaskLine(m.body, lineIdx) })}
+                    />
+                  </EntryBody>
                 </div>
               ))}
             </div>

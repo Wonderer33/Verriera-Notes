@@ -323,6 +323,20 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn(walk["habit_id"], result["habits"]["logs"][day])
         self.assertEqual(original, self.app["load_settings"]()["homeConfig"])
 
+    def test_open_calendar_tasks_in_stats(self):
+        body = ("<!-- verriera:task 09:00-10:30 -->\n- [ ] Call the bank\n\nBring papers\n\n"
+                "<!-- verriera:task -->\n- [x] Finished\n\n"
+                "<!-- verriera:event 12:00 -->\n## Lunch\n\n"
+                "<!-- verriera:note -->\n##\n\n\\<!-- verriera:task -->\n- [ ] Only text\n\n"
+                "<!-- verriera:task -->\n- [ ] Buy gifts")
+        self.app["save_daily_note"]("2030-01-02", {"focus": "x", "body": body})
+        self.app["save_daily_note"]("2030-01-03", {"body": "- [ ] Plain checkbox"})
+        heatmap = self.app["build_heatmap_and_stats"]()["heatmap"]
+        self.assertEqual(heatmap["2030-01-02"]["openTasks"], [
+            {"title": "Call the bank", "start": "09:00", "end": "10:30"},
+            {"title": "Buy gifts", "start": "", "end": ""}])
+        self.assertNotIn("openTasks", heatmap["2030-01-03"])
+
     def test_habit_duration_and_unlimited_default(self):
         with patch("verriera_notes.habits.today_str", return_value="2026-12-31"):
             habit = self.api("habits", {"name": "Read", "duration": 2})["habits"]["items"][0]

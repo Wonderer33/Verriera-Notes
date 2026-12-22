@@ -271,6 +271,8 @@ export interface DayHeat {
   tasks: number;
   hasDaily?: boolean;
   dailyFocus?: string;
+  /** Tasks of this day in the calendar that are not done yet. */
+  openTasks?: { title: string; start: string; end: string }[];
 }
 
 export interface StatsData {

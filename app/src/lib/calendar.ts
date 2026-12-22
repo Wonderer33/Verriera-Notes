@@ -60,3 +60,45 @@ export function scheduleRows(items: CalendarItem[]) {
     .filter(({ item }) => item.kind !== 'note')
     .sort((a, b) => a.item.start.localeCompare(b.item.start));
 }
+
+const DAY = 24 * 60;
+export const toMinutes = (time: string) => {
+  const [h, m] = time.split(':').map(Number);
+  return Math.min(DAY - 1, h * 60 + m);
+};
+export const toTime = (minutes: number) => {
+  const at = Math.max(0, Math.min(DAY - 1, minutes));
+  return String(Math.floor(at / 60)).padStart(2, '0') + ':' + String(at % 60).padStart(2, '0');
+};
+
+export interface DayBlock { item: CalendarItem; index: number; top: number; height: number; column: number; columns: number }
+
+/** Where the timed items of a day go, in minutes. Items at the same time share the width. */
+export function dayBlocks(items: CalendarItem[], shortest = 30): DayBlock[] {
+  const blocks = scheduleRows(items).filter(({ item }) => item.start).map(({ item, index }): DayBlock => {
+    const start = toMinutes(item.start);
+    const end = item.end ? toMinutes(item.end) : start + 60;
+    const top = Math.min(start, DAY - shortest);
+    return { item, index, top, height: Math.max(shortest, Math.min(DAY, end) - top), column: 0, columns: 1 };
+  });
+  let group: DayBlock[] = [];
+  let ends: number[] = [];
+  const close = () => { for (const block of group) block.columns = ends.length; group = []; ends = []; };
+  for (const block of blocks) {
+    if (group.length && block.top >= Math.max(...ends)) close();
+    const free = ends.findIndex(end => end <= block.top);
+    block.column = free < 0 ? ends.length : free;
+    ends[block.column] = block.top + block.height;
+    group.push(block);
+  }
+  close();
+  return blocks;
+}
+
+/** The hours to draw: the usual day, and longer when something is planned outside it. */
+export function dayHours(blocks: DayBlock[], from = 8, to = 20): [number, number] {
+  return [
+    Math.min(from, ...blocks.map(block => Math.floor(block.top / 60))),
+    Math.max(to, ...blocks.map(block => Math.ceil((block.top + block.height) / 60))),
+  ];
+}

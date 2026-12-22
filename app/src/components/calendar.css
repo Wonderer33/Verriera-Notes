@@ -1,0 +1,114 @@
+/* The selected day by hour, under the month */
+.cal-schedule { margin-top: 22px; }
+.cal-schedule-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.cal-schedule-head h3 { margin: 0; font-size: 14px; }
+
+.cal-allday { display: grid; grid-template-columns: 52px minmax(0, 1fr); padding-bottom: 8px; }
+.cal-allday > span { padding-top: 6px; font-size: 11px; color: var(--text-muted); }
+.cal-allday > div { display: grid; gap: 4px; }
+.cal-allday .cal-plan { min-height: 26px; }
+.cal-allday-add {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+}
+.cal-allday-add:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-primary); }
+
+.cal-hours { position: relative; border-bottom: 1px solid var(--border); }
+.cal-hour {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.cal-hour::before { content: ''; position: absolute; inset: 0 0 0 52px; border-top: 1px solid var(--border); }
+.cal-hour:hover:not(:disabled)::before { background: var(--bg-hover); }
+.cal-hour:focus-visible { outline: none; }
+.cal-hour:focus-visible::before { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cal-hour span { position: absolute; top: 3px; left: 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+.cal-now { position: absolute; left: 46px; right: 0; border-top: 2px solid var(--accent); pointer-events: none; }
+
+/* Only the items take clicks here, so the hours behind them stay usable. */
+.cal-blocks { position: absolute; inset: 0 0 0 56px; pointer-events: none; }
+.cal-blocks > * { position: absolute; pointer-events: auto; }
+
+.cal-plan {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  font-size: 12px;
+  overflow: hidden;
+}
+.cal-plan.event { background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface)); border-color: rgb(var(--accent-rgb) / 0.3); }
+.cal-plan.selected { border-color: var(--accent); }
+.cal-plan > svg { flex: none; color: var(--accent); }
+.cal-plan > input { flex: none; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.cal-plan > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: inherit;
+  text-align: left;
+}
+.cal-plan time { flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
+.cal-plan span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-plan.done span { text-decoration: line-through; color: var(--text-muted); }
+
+.cal-plan-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  z-index: 2;
+  padding: 5px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--bg-elevated);
+}
+.cal-blocks > .cal-plan-form { left: 0; right: 0; }
+.cal-plan-form > time { font-family: var(--font-mono); font-size: 11.5px; color: var(--accent); }
+.cal-plan-form .mic-field { flex: 1 1 170px; }
+.cal-plan-kind { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+
+.cal-open-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+/* Entries of the day */
+.cal-voice { display: flex; gap: 7px; }
+.cal-voice > svg { flex: none; margin-top: 7px; color: var(--accent); }
+.cal-voice .cal-status { font-size: 12.5px; line-height: 26px; color: var(--text-muted); }
+.cal-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 12.5px; }
+.cal-files img { display: block; max-width: 100%; max-height: 120px; border-radius: 7px; }
+
+@media (max-width: 780px) {
+  .cal-plan > input { width: 18px; height: 18px; }
+}

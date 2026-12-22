@@ -167,6 +167,11 @@ def build_graph() -> Dict[str, Any]:
     return {"nodes": list(nodes.values()), "edges": edges}
 
 
+# A task that is not done in a daily note, as written by app/src/lib/calendar.ts.
+OPEN_CALENDAR_TASK = re.compile(
+    r"^<!-- verriera:task(?: (\d\d:\d\d)(?:-(\d\d:\d\d))?)? -->\n- \[ \](?: (.*))?$", re.M)
+
+
 def build_heatmap_and_stats() -> Dict[str, Any]:
     memos = list_memos()
     notes = list_notes()
@@ -223,6 +228,10 @@ def build_heatmap_and_stats() -> Dict[str, Any]:
                 slot["hasDaily"] = True
                 if dfocus:
                     slot["dailyFocus"] = dfocus[:80]
+                planned = [{"title": title.strip(), "start": start, "end": end}
+                           for start, end, title in OPEN_CALENDAR_TASK.findall(dbody)]
+                if planned:
+                    slot["openTasks"] = planned
 
     tags = [{"tag": k, "count": v} for k, v in sorted(tag_counts.items(), key=lambda x: (-x[1], x[0].lower()))]
     metrics = {

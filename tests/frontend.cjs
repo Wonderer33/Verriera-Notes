@@ -219,7 +219,7 @@ async function test() {
   }
   console.log('Starter translations, custom content and checklist progress passed.');
 
-  const { emptyItem, readItems, writeItems, scheduleRows } = load('lib/calendar.ts');
+  const { emptyItem, readItems, writeItems, scheduleRows, dayBlocks, dayHours, toTime, toMinutes } = load('lib/calendar.ts');
   const legacy = { focus: 'Original', body: 'Keep [[links]] and #tags\n' };
   const notes = readItems(legacy);
   assert.deepEqual(notes, [{ ...emptyItem, title: legacy.focus, body: legacy.body.trimEnd() }]);
@@ -238,6 +238,19 @@ async function test() {
   assert.deepEqual(readItems(writeItems([])), []);
   assert.deepEqual(readItems(writeItems([notes[0], notes[0]])), [notes[0], notes[0]]);
   console.log('Calendar legacy notes, item boundaries, times and completion passed.');
+
+  const slot = (start, end = '') => ({ ...emptyItem, kind: 'event', title: start, start, end });
+  const shape = list => dayBlocks(list).map(b => [b.index, b.top, b.height, b.column, b.columns]);
+  // Notes and all-day items stay out; no end means an hour, and short items stay tall enough to click.
+  assert.deepEqual(shape([notes[0], slot(''), slot('09:00'), slot('11:00', '11:10')]), [[2, 540, 60, 0, 1], [3, 660, 30, 0, 1]]);
+  // Overlaps share the width, a freed column is used again, and the next group gets the full width.
+  assert.deepEqual(shape([slot('09:00', '11:00'), slot('09:30', '10:00'), slot('10:00', '10:30'), slot('11:00')]),
+    [[0, 540, 120, 0, 2], [1, 570, 30, 1, 2], [2, 600, 30, 1, 2], [3, 660, 60, 0, 1]]);
+  assert.deepEqual(shape([slot('23:50')]), [[0, 1410, 30, 0, 1]]);
+  assert.deepEqual(dayHours([]), [8, 20]);
+  assert.deepEqual(dayHours(dayBlocks([slot('06:30'), slot('21:15', '22:05')])), [6, 23]);
+  assert.equal(toTime(toMinutes('23:30') + 60), '23:59');
+  console.log('Day schedule hours, overlaps and late items passed.');
 
   global.window = { SpeechRecognition: class {} };
   const { resolveVoiceEngine, limitLocalRecording, addSpoken } = load('lib/voice.ts');
