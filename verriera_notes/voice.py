@@ -279,17 +279,21 @@ class WhisperService:
         st = load_settings()
         fallback = hw["recommendedModel"]
         preferred = st.get("whisperModel") or (models[0] if models else fallback)
+        cuda = self.cuda_available()
         # Ensure sensible CPU-safe choice when no models exist locally
-        if not self.cuda_available() and not models:
+        if not cuda and not models:
             models_offered = ["base", "small"]
         else:
             models_offered = models if models else ([hw["recommendedModel"]] + (["large-v3-turbo", "small"] if hw["tier"] == "gpu" else ["base"]))
+        if cuda and models and hw["gpuVramMb"] >= 4000 and not any(m.startswith("large") for m in models):
+            # A small model was downloaded first: the card can run a better one (downloads on first use).
+            models_offered = models_offered + ["large-v3", "large-v3-turbo"]
         if all(is_english_only(m) for m in models_offered):
             # Only English-only models are cached: still offer a multilingual one (downloads on first use).
             models_offered = models_offered + [fallback]
         return {
             "available": self.available(),
-            "cuda": self.cuda_available(),
+            "cuda": cuda,
             "loaded": self._model is not None,
             "loading": self._loading,
             "activeModel": self._model_name or preferred,

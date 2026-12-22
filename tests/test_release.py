@@ -839,6 +839,69 @@ class ReleaseTests(unittest.TestCase):
                 patch("ctypes.WinDLL", side_effect=OSError("missing cuBLAS")):
             self.assertFalse(service.cuda_available())
 
+    def test_voice_addon_installer(self):
+        import contextlib
+        import importlib.util
+        project = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location("install_voice_test", project / "install_voice.py")
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+
+        def run(root, card, fail_gpu=False):
+            fetched = []
+
+            def fake_pip(tmp, lockfile, target):
+                self.assertTrue((project / lockfile.name).is_file())
+                fetched.append(lockfile.name)
+                if "gpu" in lockfile.name:
+                    if fail_gpu:
+                        raise installer.subprocess.CalledProcessError(1, "pip")
+                    for part in ("cublas", "cuda_nvrtc"):
+                        (target / "nvidia" / part / "bin").mkdir(parents=True)
+                else:
+                    (target / "faster_whisper").mkdir(parents=True)
+
+            with patch.multiple(installer, root=root, pip_install=fake_pip, nvidia_card=lambda: card), \
+                    patch.object(installer.subprocess, "run"), contextlib.redirect_stdout(io.StringIO()):
+                installer.main()
+            return fetched
+
+        speech, gpu = "requirements-voice.txt", "requirements-voice-gpu.txt"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            # No suitable card: nothing extra is downloaded, and a second run changes nothing.
+            self.assertEqual(run(root, ""), [speech])
+            with self.assertRaisesRegex(SystemExit, "already installed"):
+                run(root, "")
+            # An add-on from before this fix gets only the missing library; a failure leaves it working.
+            self.assertEqual(run(root, "RTX", fail_gpu=True), [gpu])
+            self.assertTrue((root / "voice" / "faster_whisper").is_dir())
+            self.assertFalse((root / "voice" / "nvidia" / "cublas").exists())
+            self.assertEqual(run(root, "RTX"), [gpu])
+            self.assertTrue((root / "voice" / "nvidia" / "cublas").is_dir())
+            with self.assertRaisesRegex(SystemExit, "already installed"):
+                run(root, "RTX")
+            self.assertEqual([p.name for p in root.iterdir()], ["voice"])
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(run(Path(folder), "RTX"), [speech, gpu])
+        # The ready-made download has to contain both lists.
+        build = (project / "build_standalone.py").read_text(encoding="utf-8")
+        self.assertIn(speech, build)
+        self.assertIn(gpu, build)
+
+    def test_gpu_offers_large_model_after_small_one(self):
+        service = self.app["whisper_service"]
+        for cuda, vram, cached, expected in (
+                (True, 8000, ["base"], ["base", "large-v3", "large-v3-turbo"]),
+                (True, 2000, ["base"], ["base"]),
+                (False, 8000, ["base"], ["base"]),
+                (True, 8000, ["large-v3", "base"], ["large-v3", "base"])):
+            hardware = {**self.app["detect_hardware"](), "gpuVramMb": vram}
+            with patch.object(type(service), "installed_models", return_value=cached), \
+                    patch.object(type(service), "cuda_available", return_value=cuda), \
+                    patch.dict(type(service).status.__globals__, {"detect_hardware": lambda: hardware}):
+                self.assertEqual(service.status()["models"], expected)
+
     def test_english_only_models(self):
         service = self.app["whisper_service"]
         service_type = type(service)

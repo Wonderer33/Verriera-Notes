@@ -12,7 +12,7 @@ Extract the entire **Verriera-Notes-Standalone-Windows-x64.zip** and double-clic
 
 Notes are saved in %LOCALAPPDATA%\Verriera Notes\vault. Use **Open Vault Folder** in the tray menu to find them. Replacing the standalone app folder preserves this vault. The standalone app uses port 4187 and keeps its data separate from the original setup-based edition.
 
-Optional local speech recognition requires internet for installation and the first model download. Quit the app from the tray, open Files and run **Add Voice Recognition.cmd**, then restart. This add-on lives in the extracted folder. Voice clips work without the add-on.
+Optional local speech recognition requires internet for installation and the first model download. Quit the app from the tray, open Files and run **Add Voice Recognition.cmd**, then restart. This add-on lives in the extracted folder. Voice clips work without the add-on. On a PC with an NVIDIA card (4 GB of memory or more) the add-on also installs NVIDIA's cuBLAS library, about 630 MB, so Whisper runs on the card. Then choose `large-v3` under **Settings → Local Whisper Model** for the best transcripts. If you installed the add-on before this was included, run **Add Voice Recognition.cmd** again to add it.
 
 ## Original setup-based Windows ZIP
 
@@ -99,7 +99,7 @@ Differences from Windows: the cloud transcription key is stored in plain text in
 
 ## Voice languages
 
-Transcription accepts every language Whisper supports (about 100). Pick one under **Settings → Default Language**, or use the language chip next to the voice button to switch between Auto, English and your interface language. What **Auto-detect** does depends on the voice engine:
+Transcription accepts every language Whisper supports (about 100). Pick one under **Settings → Default Language**, or click the language button next to the microphone. **Retry** on a voice entry offers the same list. What **Auto-detect** does depends on the voice engine:
 
 | Engine | Auto-detect |
 |---|---|

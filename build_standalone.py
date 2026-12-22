@@ -42,7 +42,8 @@ def build():
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
             out.write(ROOT / "Verriera Notes.exe", "Verriera Notes.exe")
             for name in ("server.py", "LICENSE", "THIRD_PARTY_NOTICES.txt",
-                         "Add Voice Recognition.cmd", "install_voice.py", "requirements-voice.txt"):
+                         "Add Voice Recognition.cmd", "install_voice.py", "requirements-voice.txt",
+                         "requirements-voice-gpu.txt"):
                 out.write(ROOT / name, "Files/" + name)
             for path in sorted((ROOT / "verriera_notes").rglob("*.py")):
                 out.write(path, "Files/" + path.relative_to(ROOT).as_posix())

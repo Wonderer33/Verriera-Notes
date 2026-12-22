@@ -1,0 +1,7 @@
+# Hash-locked NVIDIA library that lets faster-whisper use the graphics card (Windows x64).
+# ctranslate2 already bundles the cuDNN part. SHA-256 digests are from official PyPI metadata.
+# Installed by install_voice.py, only on a PC with a supported NVIDIA card.
+nvidia-cublas-cu12==12.9.2.10 \
+    --hash=sha256:623f43027d40d44ceadf0043f002bd25cf353e8f13ce90b9a87057019f560661
+nvidia-cuda-nvrtc-cu12==12.9.86 \
+    --hash=sha256:72972ebdcf504d69462d3bcd67e7b81edd25d0fb85a2c46d3ea3517666636349
