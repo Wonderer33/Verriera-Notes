@@ -6,6 +6,7 @@ import {
   FilePlus2,
   FileText,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   Files,
@@ -13,6 +14,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -26,6 +28,8 @@ import { useColumnResize } from '../lib/useColumnResize';
 import type { Doc, DocSummary, DocsLibrary, UILanguage } from '../types';
 import { appConfirm, appPrompt } from './AppDialog';
 import { DocEditor, fill } from './DocEditor';
+import { EntryContextMenu, type MenuEntry } from './EntryContextMenu';
+import { fieldMenuItems, menuPoint } from './textMenu';
 
 /** '' = all docs, TRASH = the Trash, anything else = a folder path. */
 export const DOCS_ALL = '';
@@ -102,6 +106,27 @@ export const DocsSidebar: React.FC<SidebarProps> = ({ lang, lib, selection, onSe
     } catch (err: any) { onToast(err?.message || t(lang, 'docSaveFailed')); }
   };
 
+  // Right-click: folder actions on a folder, New folder anywhere else in the sidebar.
+  const [menu, setMenu] = React.useState<{ x: number; y: number; folder: string } | null>(null);
+  const closeMenu = React.useCallback(() => setMenu(null), []);
+  const openMenu = (e: React.MouseEvent<HTMLElement>, folder: string) => {
+    const at = e.defaultPrevented ? null : menuPoint(e);
+    if (!at) return;
+    e.preventDefault();
+    setMenu({ ...at, folder });
+  };
+  const menuItems = (folder: string): MenuEntry[] => {
+    if (!folder) return [{ key: 'new', label: t(lang, 'newFolder'), icon: <FolderPlus size={14} />, run: () => void newFolder('') }];
+    return [
+      ...(folder.split('/').length <= 3
+        ? [{ key: 'sub', label: t(lang, 'newSubfolder'), icon: <FolderPlus size={14} />, run: () => void newFolder(folder) }]
+        : []),
+      { key: 'rename', label: t(lang, 'renameFolder'), icon: <Pencil size={14} />, run: () => void renameFolder(folder) },
+      'sep',
+      { key: 'delete', label: t(lang, 'deleteFolder'), icon: <Trash2 size={14} />, danger: true, run: () => void deleteFolder(folder) },
+    ];
+  };
+
   const children = (parent: string) =>
     folders.filter((f) => (parent ? f.startsWith(parent + '/') && !f.slice(parent.length + 1).includes('/') : !f.includes('/')));
 
@@ -110,7 +135,7 @@ export const DocsSidebar: React.FC<SidebarProps> = ({ lang, lib, selection, onSe
     const open = !collapsed.has(folder);
     return (
       <React.Fragment key={folder}>
-        <div className={`docs-folder-row ${selection === folder ? 'active' : ''}`} style={{ paddingLeft: 6 + depth * 14 }}>
+        <div className={`docs-folder-row ${selection === folder ? 'active' : ''}`} style={{ paddingLeft: 6 + depth * 14 }} onContextMenu={(e) => openMenu(e, folder)}>
           <button
             type="button"
             className="docs-folder-twisty"
@@ -149,7 +174,7 @@ export const DocsSidebar: React.FC<SidebarProps> = ({ lang, lib, selection, onSe
   };
 
   return (
-    <div className="channels-scroll docs-sidebar">
+    <div className="channels-scroll docs-sidebar" onContextMenu={(e) => openMenu(e, '')}>
       <button type="button" className={`ch-item ${selection === DOCS_ALL ? 'active' : ''}`} onClick={() => onSelect(DOCS_ALL)}>
         <Files size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
         <span className="ch-name">{t(lang, 'allDocs')}</span>
@@ -169,6 +194,16 @@ export const DocsSidebar: React.FC<SidebarProps> = ({ lang, lib, selection, onSe
         <span className="ch-name">{t(lang, 'docsTrash')}</span>
         <span className="docs-count">{lib?.trash.length || ''}</span>
       </button>
+      {menu && (
+        <EntryContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems(menu.folder)}
+          label={menu.folder ? folderLabel(menu.folder) : t(lang, 'docsFolders')}
+          backLabel={t(lang, 'menuBack')}
+          onClose={closeMenu}
+        />
+      )}
     </div>
   );
 };
@@ -353,9 +388,82 @@ export const DocsView: React.FC<ViewProps> = ({
   const editorDoc = openDoc && openDoc.id === activeDocId ? openDoc : null;
   const editorInTrash = !!editorDoc && (lib?.trash ?? []).some((d) => d.id === editorDoc.id);
 
+  // The open doc saves its latest text before it goes to the Trash or to another folder.
+  const moveOpenDoc = React.useRef<((folder: string) => Promise<void>) | null>(null);
+  const deleteFromList = (id: string) => {
+    if (editorDoc?.id === id && trashButton.current) trashButton.current.click();
+    else void trashDoc(id);
+  };
+  const moveDoc = async (d: DocSummary, folder: string) => {
+    if (editorDoc?.id === d.id && moveOpenDoc.current) return moveOpenDoc.current(folder);
+    try {
+      const res = await api.saveDoc(d.id, { folder, expectedUpdated: d.updated });
+      onDocSaved(res.doc);
+      onToast(fill(t(lang, 'docMovedTo'), { folder: folder || t(lang, 'docFolderTop') }));
+    } catch (err: any) { onToast(err?.message || t(lang, 'docSaveFailed')); }
+  };
+  const refreshList = async () => {
+    try { onLibChange(await api.listDocs()); } catch (err: any) { onToast(err?.message || t(lang, 'docsOffline')); }
+  };
+
+  // Right-click anywhere in Docs. The page being written has its own menu, in DocEditor.
+  const [menu, setMenu] = React.useState<{ x: number; y: number; doc?: DocSummary; field?: HTMLInputElement } | null>(null);
+  const closeMenu = React.useCallback(() => setMenu(null), []);
+  const openMenu = (e: React.MouseEvent<HTMLElement>, d?: DocSummary) => {
+    const at = e.defaultPrevented ? null : menuPoint(e);
+    if (!at) return;
+    e.preventDefault();
+    setMenu({ ...at, doc: d, field: e.target instanceof HTMLInputElement ? e.target : undefined });
+  };
+  const menuItems = (): MenuEntry[] => {
+    if (menu?.field) return fieldMenuItems(menu.field, lang, onToast);
+    const d = menu?.doc;
+    if (d && inTrash) {
+      return [
+        { key: 'restore', label: t(lang, 'restore'), icon: <RotateCcw size={14} />, run: () => void restoreDoc(d.id) },
+        'sep',
+        { key: 'purge', label: t(lang, 'deleteForever'), icon: <Trash2 size={14} />, danger: true, run: () => void purgeDoc(d) },
+      ];
+    }
+    if (d) {
+      return [
+        {
+          key: 'move',
+          label: t(lang, 'moveToFolder'),
+          icon: <FolderInput size={14} />,
+          disabled: !lib?.folders.length,
+          submenu: ['', ...(lib?.folders ?? [])].map((f) => ({
+            key: `to:${f}`,
+            label: f ? f.split('/').join(' › ') : t(lang, 'docFolderTop'),
+            icon: <Folder size={14} />,
+            disabled: f === d.folder,
+            run: () => void moveDoc(d, f),
+          })),
+        },
+        'sep',
+        { key: 'trash', label: t(lang, 'moveToTrash'), icon: <Trash2 size={14} />, danger: true, run: () => deleteFromList(d.id) },
+      ];
+    }
+    return [
+      ...(inTrash ? [] : [
+        { key: 'new', label: t(lang, 'newDoc'), icon: <FilePlus2 size={14} />, run: () => void createDoc() },
+        { key: 'upload', label: t(lang, 'uploadDocs'), icon: <Upload size={14} />, disabled: importing, run: () => uploadRef.current?.click() },
+      ]),
+      { key: 'refresh', label: t(lang, 'refreshStream'), icon: <RefreshCw size={14} />, run: () => void refreshList() },
+      'sep',
+      {
+        key: 'list',
+        label: t(lang, listCollapsed ? 'showDocList' : 'hideDocList'),
+        icon: listCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />,
+        run: toggleList,
+      },
+    ];
+  };
+
   return (
     <div
       ref={viewRef}
+      onContextMenu={(e) => openMenu(e)}
       className={`docs-view ${showEditor ? 'has-doc' : ''} ${listCollapsed ? 'list-collapsed' : ''}`}
       style={{ '--docs-list-w': `${listWidth}px` } as React.CSSProperties}
     >
@@ -457,6 +565,7 @@ export const DocsView: React.FC<ViewProps> = ({
               tabIndex={0}
               className={`docs-item ${activeDocId === d.id ? 'active' : ''}`}
               onClick={() => onSelectDoc(d.id)}
+              onContextMenu={(e) => openMenu(e, d)}
               onKeyDown={(e) => {
                 if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -469,6 +578,17 @@ export const DocsView: React.FC<ViewProps> = ({
               }}
             >
               <div className="docs-item-title">{d.title}</div>
+              {!inTrash && (
+                <button
+                  type="button"
+                  className="docs-item-trash"
+                  title={t(lang, 'moveToTrash')}
+                  aria-label={t(lang, 'moveToTrash')}
+                  onClick={(e) => { e.stopPropagation(); deleteFromList(d.id); }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
               <div className="docs-item-excerpt">{d.excerpt || t(lang, 'docEmptyExcerpt')}</div>
               <div className="docs-item-meta">
                 <span>{relativeDate(inTrash ? d.deletedAt || d.updated : d.updated, lang)}</span>
@@ -511,6 +631,7 @@ export const DocsView: React.FC<ViewProps> = ({
             folders={lib?.folders ?? []}
             trashed={editorInTrash}
             trashButtonRef={trashButton}
+            moveRef={moveOpenDoc}
             onSaved={(doc) => {
               // Keep title/folder/version current; the editor itself holds the text being written.
               setOpenDoc((prev) => (prev && prev.id === doc.id ? { ...prev, ...doc, body: prev.body } : prev));
@@ -535,6 +656,16 @@ export const DocsView: React.FC<ViewProps> = ({
           </div>
         )}
       </section>
+      {menu && (
+        <EntryContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems()}
+          label={menu.doc?.title || heading}
+          backLabel={t(lang, 'menuBack')}
+          onClose={closeMenu}
+        />
+      )}
     </div>
   );
 };

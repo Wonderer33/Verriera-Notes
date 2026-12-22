@@ -4941,10 +4941,9 @@ select.lang-chip:focus {
   background: var(--bg-canvas);
 }
 .doc-page {
-  max-width: 780px;
   min-height: calc(100% - 4px);
   margin: 0 auto;
-  padding: 56px clamp(22px, 8%, 72px) 80px;
+  padding: 56px clamp(22px, 8%, 140px) 80px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -5127,6 +5126,61 @@ select.lang-chip:focus {
   .doc-status-folder { display: none; }
 }
 [data-theme] .doc-body:focus-visible, [data-theme] .doc-title:focus-visible, .doc-body:focus, .doc-title:focus { outline: 0; }
+
+/* Docs: two pages side by side, continuing in rows below like in Word. DocEditor sets the page size. */
+@media screen {
+  .doc-scroll.two-pages { scrollbar-gutter: stable; }
+  .two-pages .doc-page {
+    --page-gap: 24px;
+    --page-margin: calc(var(--page-w) * 0.1);
+    --sheet: linear-gradient(var(--bg-surface) var(--page-h), transparent var(--page-h));
+    box-sizing: border-box;
+    width: calc(var(--page-w) * 2 + var(--page-gap));
+    min-height: var(--page-h);
+    padding: var(--page-margin);
+    column-count: 2;
+    column-gap: calc(var(--page-margin) * 2 + var(--page-gap));
+    column-fill: auto;
+    column-height: calc(var(--page-h) - var(--page-margin) * 2);
+    column-wrap: wrap;
+    row-gap: calc(var(--page-margin) * 2 + var(--page-gap));
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--sheet) left top / var(--page-w) calc(var(--page-h) + var(--page-gap)) repeat-y,
+      var(--sheet) right top / var(--page-w) calc(var(--page-h) + var(--page-gap)) repeat-y;
+  }
+  .two-pages .doc-body { min-height: 0; }
+  .two-pages .doc-body :is(h1, h2, h3) { break-after: avoid; }
+  .two-pages .doc-body img { max-height: calc(var(--page-h) - var(--page-margin) * 2); object-fit: contain; }
+  /* A scrolling box cannot continue on the next page, so long code lines wrap here. */
+  .two-pages .doc-body pre { overflow: visible; white-space: pre-wrap; }
+}
+
+/* Docs: delete button on a doc in the list, shown under the mouse */
+.docs-item { position: relative; }
+.docs-item-trash {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.docs-item-trash:hover, .docs-item-trash:focus-visible { background: var(--bg-active); color: var(--rose); }
+.docs-item:focus-visible .docs-item-trash, .docs-item:focus-within .docs-item-trash { display: grid; }
+.docs-item:focus-within .docs-item-title { padding-right: 28px; }
+@media (hover: hover) {
+  .docs-item:hover .docs-item-trash { display: grid; }
+  .docs-item:hover .docs-item-title { padding-right: 28px; }
+}
 
 /* Docs: upload, download menu, print */
 .docs-upload { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; }
