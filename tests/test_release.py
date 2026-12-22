@@ -1087,6 +1087,15 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(after_retry["transcriptCorrection"], "Здравей Verriera!")
             self.assertEqual(after_retry["body"], "Typed alongside voice")
 
+            # Retry can name the language; it is used for this run and remembered for the next one.
+            for payload in ({"language": "bg"}, {}):
+                retry_res = asyncio.run(self.app["api_memo_transcribe"](Request(payload, params={"memo_id": memo1["id"]})))
+                self.assertEqual(json.loads(retry_res.body)["memo"]["transcriptLanguage"], "bg")
+                with patch.object(self.app["whisper_service"], "transcribe", side_effect=fake_transcribe) as heard:
+                    queue.start()
+                    self.assertTrue(queue.wait_idle(5.0))
+                self.assertEqual(heard.call_args.args[1], "bg")
+
     def test_voice_edit_during_transcription_and_conflict_detection(self):
         import threading
         started = threading.Event()
@@ -1425,7 +1434,7 @@ class ReleaseTests(unittest.TestCase):
 
         class FakeModel:
             def transcribe(self, audio, **kwargs):
-                calls.append(kwargs)
+                calls.append({**kwargs, "samples": len(audio)})
                 if kwargs.get("language") is None:
                     return [], SimpleNamespace(all_language_probs=state["probs"])
                 return [SimpleNamespace(text="hello")], SimpleNamespace(language=kwargs["language"])
@@ -1445,7 +1454,7 @@ class ReleaseTests(unittest.TestCase):
                 return service.transcribe(b"audio", "auto", model_name="large-v3", mixed=mixed)
 
         # 1. Very short clip (< 4.5s) on English UI with weak ro=0.38 guess falls back to "en",
-        #    disables initial_prompt (<= 4s), and disables vad_filter (<= 6s).
+        #    disables initial_prompt (<= 4s), and never lets the engine drop speech (vad_filter).
         res = run_clip(2.6, ui_lang="en")
         self.assertEqual(res["language"], "en")
         final_call = calls[-1]
@@ -1458,15 +1467,23 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(res_hi["language"], "bg")
         self.assertEqual(calls[-1]["language"], "bg")
 
-        # 3. Medium clip (5.0s) enables initial_prompt (> 4s) but keeps vad_filter off (<= 6s).
+        # 3. Medium clip (5.0s) enables initial_prompt (> 4s) and is sent whole.
         run_clip(5.0, ui_lang="en", probs=[("en", 0.85), ("de", 0.05)])
         self.assertIn("initial_prompt", calls[-1])
         self.assertFalse(calls[-1]["vad_filter"])
 
-        # 4. Longer clip (7.0s) enables both initial_prompt and vad_filter.
-        run_clip(7.0, ui_lang="en", probs=[("en", 0.85), ("de", 0.05)])
+        # 4. Longer clip (7.0s) sends only the speech, so Whisper never fills a pause with invented words.
+        rate = self.app["SAMPLE_RATE"]
+        speech = {"_speech_spans": lambda audio: [(rate, 3 * rate), (5 * rate, 6 * rate)],
+                  "_join": lambda audio, spans: [s for start, end in spans for s in audio[start:end]]}
+        with patch.dict(type(service).transcribe.__globals__, speech):
+            run_clip(7.0, ui_lang="en", probs=[("en", 0.85), ("de", 0.05)])
         self.assertIn("initial_prompt", calls[-1])
-        self.assertTrue(calls[-1]["vad_filter"])
+        self.assertEqual(calls[-1]["samples"], 3 * rate)
+        # A recording without speech is not sent to Whisper at all.
+        with patch.dict(type(service).transcribe.__globals__, {"_speech_spans": lambda audio: []}):
+            self.assertEqual(run_clip(7.0, ui_lang="en", mixed=True)["text"], "")
+        self.assertEqual(calls, [])
 
         # 5. Bulgarian UI restricts auto-detect candidates to ("en", "bg") even on weak guesses.
         res_bg = run_clip(2.6, ui_lang="bg", probs=[("ro", 0.40), ("bg", 0.25), ("en", 0.15)])
@@ -1479,6 +1496,47 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertFalse(calls[-1]["vad_filter"])
         self.assertNotIn("initial_prompt", calls[-1])
+
+    def test_voice_windows_and_language_switches(self):
+        from types import SimpleNamespace
+        rate = self.app["SAMPLE_RATE"]
+        windows = self.app["_windows"]
+        seconds = lambda *spans: [(int(a * rate), int(b * rate)) for a, b in spans]
+        # A window is cut at the longest pause of its second half, not wherever it happens to fill up.
+        spans = seconds((0, 10), (10, 18), (21, 26), (26.5, 30), (31, 40))
+        self.assertEqual(windows(spans, 29), [spans[:2], spans[2:]])
+        self.assertEqual(windows(spans[:2], 29), [spans[:2]])
+        self.assertEqual(windows([], 29), [])
+        # One stretch longer than a window is kept whole, and no speech is ever lost or repeated.
+        many = seconds(*[(i * 4, i * 4 + 3) for i in range(40)], (200, 240))
+        grouped = windows(many, 29)
+        self.assertEqual([s for g in grouped for s in g], many)
+        self.assertTrue(all(sum(b - a for a, b in g) <= 29 * rate for g in grouped[:-1]))
+
+        # The prompt must not lead Whisper towards video outros.
+        self.assertNotRegex(self.app["VOICE_PROMPT"].lower(), "youtube|video|subscribe|thank")
+
+        # Audio is one number per sample: 0 = English, 1 = Bulgarian.
+        class FakeModel:
+            def transcribe(self, audio, language=None, **kwargs):
+                bg = sum(audio) / len(audio)
+                if language is None:
+                    return [], SimpleNamespace(all_language_probs=[("en", 1 - bg), ("bg", bg)])
+                sure = bg if language == "bg" else 1 - bg
+                return [SimpleNamespace(text=language, avg_logprob=sure - 1)], SimpleNamespace(language=language)
+
+        model = FakeModel()
+        join = {"_join": lambda audio, spans: [s for start, end in spans for s in audio[start:end]]}
+        with patch.dict(self.app["_language_runs"].__globals__, {**join, "SAMPLE_RATE": 10}):
+            audio = [0] * 200 + [1] * 200 + [0] * 200
+            spans = [(i, i + 20) for i in range(0, 600, 20)]
+            runs = self.app["_language_runs"](model, audio, spans, ("en", "bg"))
+            self.assertEqual([(lang, run[0][0], run[-1][1]) for lang, run in runs],
+                             [("en", 0, 200), ("bg", 200, 400), ("en", 400, 600)])
+            self.assertEqual(self.app["_confirmed_runs"](model, audio, runs, "en"), runs)
+            # A switch Whisper is not surer of is undone, and the speech around it is joined again.
+            undone = self.app["_confirmed_runs"](model, [0] * 600, runs, "en")
+            self.assertEqual(undone, [("en", spans)])
 
     def test_category_create_rename_delete_and_revision(self):
         from starlette.requests import Request as HTTPRequest

@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import math
 import os
-import re
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .cloud_voice import public_cloud_status
-from .config import DEFAULT_VOCAB, MAX_AUDIO_BYTES, MAX_SECONDS, SAMPLE_RATE, WHISPER_LANGUAGES
+from .config import MAX_AUDIO_BYTES, MAX_SECONDS, SAMPLE_RATE, VOICE_PROMPT, WHISPER_LANGUAGES
 from .hardware import detect_hardware
 from .settings import load_settings
 
@@ -108,16 +108,126 @@ def decode_audio(data: bytes):
     return np.concatenate(chunks).astype(np.float32) / 32768.0
 
 
-def _phrases(audio):
+# Whisper reads 30 seconds at a time and invents text ("Thank you", "Bye. Bye.") when it is given silence or a scrap
+# of speech without context, so recordings are cut into nearly full windows that contain speech only.
+WINDOW_SECONDS = 29
+# Shorter samples are too little to tell the language: a two-second Bulgarian phrase often scores as Spanish.
+LANGUAGE_SECONDS = 10
+SWITCH_COST = 2.0
+SHORT_CLIP_SECONDS = 6.0
+
+Span = Tuple[int, int]
+
+
+def _speech_spans(audio) -> List[Span]:
+    """Stretches of speech as (start, end) samples, leaving out the pauses between them."""
     from faster_whisper.vad import get_speech_timestamps
-    spans = get_speech_timestamps(audio, min_silence_duration_ms=288, speech_pad_ms=0)
-    start = 0
-    for left, right in zip(spans, spans[1:]):
-        cut = (left["end"] + right["start"]) // 2
-        if min(cut - start, len(audio) - cut) >= SAMPLE_RATE:
-            yield audio[start:cut]
-            start = cut
-    yield audio[start:]
+    found = get_speech_timestamps(
+        audio, min_silence_duration_ms=288, speech_pad_ms=300, max_speech_duration_s=WINDOW_SECONDS - 1
+    )
+    return [(int(s["start"]), int(s["end"])) for s in found]
+
+
+def _windows(spans: Sequence[Span], seconds: float) -> List[List[Span]]:
+    """Group spans into windows of at most `seconds` of speech, cutting at the longest pause in a window's second half."""
+    limit = seconds * SAMPLE_RATE
+    groups = []
+    first = 0
+    while first < len(spans):
+        total = 0
+        best_pause = -1
+        cut = last = first
+        for i in range(first, len(spans)):
+            length = spans[i][1] - spans[i][0]
+            if i > first and total + length > limit:
+                break
+            total += length
+            last = i
+            if i + 1 < len(spans) and total >= limit / 2:
+                pause = spans[i + 1][0] - spans[i][1]
+                if pause >= best_pause:
+                    best_pause, cut = pause, i
+        if last == len(spans) - 1 or best_pause < 0:
+            cut = last
+        groups.append(list(spans[first:cut + 1]))
+        first = cut + 1
+    return groups
+
+
+def _join(audio, spans: Sequence[Span]):
+    import numpy as np
+    return np.concatenate([audio[start:end] for start, end in spans])
+
+
+def _language_probs(model, audio) -> Dict[str, float]:
+    _, info = model.transcribe(audio, language=None)
+    return {str(lang): float(p) for lang, p in (getattr(info, "all_language_probs", None) or [])}
+
+
+def _language_runs(model, audio, spans, languages: Sequence[str]) -> List[Tuple[str, List[Span]]]:
+    """Split speech where the speaker changes between `languages`.
+
+    One phrase alone is weak evidence, so each is judged with the seconds around it, and a change of language has to
+    outweigh SWITCH_COST (Viterbi over the phrases).
+    """
+    best = {lang: (0.0, []) for lang in languages}
+    for start, end in spans:
+        middle = (start + end) // 2
+        evidence = dict.fromkeys(languages, 0.0)
+        for reach in (3 * SAMPLE_RATE, 5 * SAMPLE_RATE):
+            probs = _language_probs(model, audio[max(0, middle - reach):middle + reach])
+            total = sum(probs.get(lang, 0.0) for lang in languages) or 1.0
+            for lang in languages:
+                evidence[lang] += math.log(max(probs.get(lang, 0.0) / total, 0.02))
+        step = {}
+        for lang in languages:
+            came_from = max(languages, key=lambda prev: best[prev][0] - (SWITCH_COST if prev != lang else 0.0))
+            score, path = best[came_from]
+            score -= SWITCH_COST if came_from != lang else 0.0
+            step[lang] = (score + evidence[lang], path + [lang])
+        best = step
+    runs: List[Tuple[str, List[Span]]] = []
+    for lang, span in zip(max(best.values(), key=lambda b: b[0])[1], spans):
+        if runs and runs[-1][0] == lang:
+            runs[-1][1].append(span)
+        else:
+            runs.append((lang, [span]))
+    return runs
+
+
+def _hear(model, audio, language: str, prompt: bool = True) -> Tuple[str, str, float]:
+    """Transcribe one window; returns the text, the language the engine used and its confidence (mean log probability)."""
+    kwargs: Dict[str, Any] = dict(language=language, vad_filter=False, beam_size=5, condition_on_previous_text=False)
+    if prompt and language == "en":
+        kwargs["initial_prompt"] = VOICE_PROMPT
+    while True:
+        segments, info = model.transcribe(audio, **kwargs)
+        segments = list(segments)
+        text = " ".join(s.text.strip() for s in segments).strip()
+        # Unclear audio can make Whisper repeat the prompt instead of listening.
+        if text and "initial_prompt" in kwargs and text.strip(" .!?").lower() in VOICE_PROMPT.lower():
+            del kwargs["initial_prompt"]
+            continue
+        scores = [getattr(s, "avg_logprob", 0.0) for s in segments]
+        return text, getattr(info, "language", None) or language, (sum(scores) / len(scores) if scores else -10.0)
+
+
+def _confirmed_runs(model, audio, runs, main: str) -> List[Tuple[str, List[Span]]]:
+    """Keep a switch away from `main` only where Whisper is surer of it, and rejoin the speech around rejected ones.
+
+    Given the wrong language Whisper translates instead of transcribing, but with less confidence.
+    """
+    kept: List[Tuple[str, List[Span]]] = []
+    for lang, spans in runs:
+        if lang != main:
+            sample = _join(audio, _windows(spans, WINDOW_SECONDS)[0])
+            if _hear(model, sample, main)[2] >= _hear(model, sample, lang)[2]:
+                lang = main
+        if kept and kept[-1][0] == lang:
+            kept[-1][1].extend(spans)
+        else:
+            kept.append((lang, list(spans)))
+    return kept
 
 
 class WhisperService:
@@ -299,57 +409,45 @@ class WhisperService:
             share = 1.0
             detected = "en" if english_only else lang_arg
             try:
-                use_prompt = audio_seconds > 4.0
-                use_vad = audio_seconds > 6.0
-                if auto and not english_only:
-                    _, info = model.transcribe(audio, language=None)
-                    probs = getattr(info, "all_language_probs", None)
-                    detected, share = pick_language(probs, candidates)
-                    raw_prob = dict((str(k), float(v)) for k, v in (probs or [])).get(detected, share)
+                short = audio_seconds <= SHORT_CLIP_SECONDS
+                spans = [(0, len(audio))] if short else _speech_spans(audio)
+                others: List[str] = []
+                if auto and not english_only and spans:
+                    totals: Dict[str, float] = {}
+                    windows = []
+                    sampled = 0
+                    for window in ([spans] if short else _windows(spans, LANGUAGE_SECONDS)):
+                        sample = audio if short else _join(audio, window)
+                        probs = _language_probs(model, sample)
+                        windows.append((window, probs))
+                        sampled += len(sample)
+                        for lang, p in probs.items():
+                            totals[lang] = totals.get(lang, 0.0) + p * len(sample)
+                    detected, share = pick_language(totals.items(), candidates)
+                    raw_prob = totals.get(detected, 0.0) / sampled
                     # On very short clips (< 4.5s) with unrestricted auto-detect, a weak guess
                     # (e.g. ro=0.38 or cs=0.41) often hijacks English/accented speech; fall back to English UI.
                     if candidates is None and audio_seconds < 4.5 and (share < 0.65 or raw_prob < 0.65):
                         detected = "en"
-                if auto and mixed and not english_only:
-                    parts = list(_phrases(audio)) if audio_seconds > 4.0 else [audio]
-                    texts = []
-                    for part in parts:
-                        part_lang = detected
-                        if len(parts) > 1:
-                            _, info = model.transcribe(part, language=None)
-                            best, pshare = pick_language(getattr(info, "all_language_probs", None), candidates)
-                            if pshare >= 0.72:
-                                part_lang = best
-                        kwargs = dict(
-                            language=part_lang,
-                            vad_filter=use_vad if len(parts) == 1 else False,
-                            beam_size=5,
-                            condition_on_previous_text=False,
-                        )
-                        if use_prompt:
-                            kwargs["initial_prompt"] = DEFAULT_VOCAB
-                        segments, _ = model.transcribe(part, **kwargs)
-                        heard = " ".join(s.text.strip() for s in segments).strip()
-                        if use_prompt and re.fullmatch(r"Verriera Notes[,\s]+Markdown[,\s]+canvas[,\s]+YouTube[.!?]?", heard, re.I):
-                            kwargs.pop("initial_prompt", None)
-                            segments, _ = model.transcribe(part, **kwargs)
-                            heard = " ".join(s.text.strip() for s in segments).strip()
-                        if heard:
-                            texts.append(heard)
-                    text = " ".join(texts).strip()
+                    elif candidates is None and share < 0.35:
+                        detected = "en"  # No language stands out at any length: that is a guess, not a detection.
+                    if mixed:
+                        heard = (pick_language(probs.items(), candidates) for _, probs in windows)
+                        others = sorted({lang for lang, p in heard if p >= 0.3 and lang != detected})
+                if short:
+                    text, used, _ = _hear(model, audio, detected, prompt=audio_seconds > 4.0)
+                    if not (auto and mixed):
+                        detected = used
                 else:
-                    kwargs = dict(
-                        language=detected,
-                        vad_filter=use_vad,
-                        beam_size=5,
-                        condition_on_previous_text=False,
-                    )
-                    if use_prompt:
-                        kwargs["initial_prompt"] = DEFAULT_VOCAB
-                    segments, info = model.transcribe(audio, **kwargs)
-                    text = " ".join(s.text.strip() for s in segments).strip()
-                    # Report the language the engine actually used, not just the one requested.
-                    detected = getattr(info, "language", None) or detected
+                    runs = [(detected, spans)]
+                    if others:
+                        runs = _language_runs(model, audio, spans, (detected, *others))
+                        runs = _confirmed_runs(model, audio, runs, detected)
+                    texts = []
+                    for lang, run in runs:
+                        for window in _windows(run, WINDOW_SECONDS):
+                            texts.append(_hear(model, _join(audio, window), lang)[0])
+                    text = " ".join(t for t in texts if t)
                 self._last_used = time.monotonic()
             except Exception as exc:
                 failed_device = self._device
@@ -363,7 +461,7 @@ class WhisperService:
 
         return {
             "text": text,
-            "language": detected,
+            "language": detected or "",
             "confidence": round(share, 2),
             "auto": auto,
             "audioSeconds": round(audio_seconds, 2),

@@ -92,7 +92,9 @@ WHISPER_LANGUAGES = (
     "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln", "ha", "ba", "jw", "su", "yue",
 )
 
-DEFAULT_VOCAB = "Verriera Notes, Markdown, canvas, YouTube."
+# Shown to Whisper before English speech so it writes full, punctuated sentences. Keep it neutral: a word such as
+# "YouTube" here makes it invent video outros ("please subscribe") whenever the speaker pauses.
+VOICE_PROMPT = "Voice note, Verriera Notes. Punctuated, with commas and full stops."
 
 LAN_AUTH_FILE = VAULT_DIR / "lan_auth.json"
 
