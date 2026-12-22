@@ -39,6 +39,14 @@ class MemoConflictError(RuntimeError):
         self.current = current
 
 
+class SaveConflictError(RuntimeError):
+    """A note or canvas changed since the device that is saving it opened it."""
+
+    def __init__(self, kind: str, current: Dict[str, Any]) -> None:
+        super().__init__(f"This {kind} changed on another device.")
+        self.current = current
+
+
 def _load_tombstones() -> List[Dict[str, str]]:
     if not DELETED_MEMOS_FILE.is_file():
         return []
@@ -601,31 +609,41 @@ def list_notes(*, strict: bool = False) -> List[Dict[str, Any]]:
     return out
 
 
-def save_note(note_id: Optional[str], payload: Dict[str, Any]) -> Dict[str, Any]:
-    NOTES_DIR.mkdir(parents=True, exist_ok=True)
-    title = str(payload.get("title") or "").strip() or "Untitled Note"
-    nid = slugify(note_id or title, short_id("note"))
-    p = safe_child(NOTES_DIR, f"{nid}.md")
-    created = now_iso()
-    raw = p.read_text(encoding="utf-8") if p.is_file() else ""
-    if raw:
-        old_meta, _ = parse_frontmatter(raw)
-        created = str(old_meta.get("created") or created)
-    body = str(payload.get("body") if payload.get("body") is not None else f"# {title}\n\n")
-    meta = {
-        **({} if raw else {"source": payload.get("source", "note")}),
-        "id": nid,
-        "title": title,
-        "channel": str(payload.get("channel") or "ideas"),
-        "kind": str(payload.get("kind") or "note"),
-        "created": created,
-        "updated": now_iso(),
-        "tags": extract_tags(body),
-        "links": extract_wikilinks(body),
-    }
-    write_text_atomic(p, patch_header(raw, meta, body))
-    write_agents_and_index()
-    return _parse_note_file(p)
+def save_note(note_id: Optional[str], payload: Dict[str, Any], *, expected_updated: Optional[str] = None) -> Dict[str, Any]:
+    with VAULT_LOCK:
+        NOTES_DIR.mkdir(parents=True, exist_ok=True)
+        title = str(payload.get("title") or "").strip() or "Untitled Note"
+        nid = slugify(note_id or title, short_id("note"))
+        p = safe_child(NOTES_DIR, f"{nid}.md")
+        created = now_iso()
+        raw = p.read_text(encoding="utf-8") if p.is_file() else ""
+        current = _parse_note_file(p) if raw else None
+        if raw:
+            old_meta, _ = parse_frontmatter(raw)
+            created = str(old_meta.get("created") or created)
+        body = str(payload.get("body") if payload.get("body") is not None else f"# {title}\n\n")
+        channel = str(payload.get("channel") or "ideas")
+        kind = str(payload.get("kind") or "note")
+        if current and expected_updated and expected_updated != current["updated"]:
+            if (title, channel, kind, body.replace("\r\n", "\n").strip()) == (
+                    current["title"], current["channel"], current["kind"], current["body"].strip()):
+                # The same save sent again because the first reply never arrived.
+                return current
+            raise SaveConflictError("note", current)
+        meta = {
+            **({} if raw else {"source": payload.get("source", "note")}),
+            "id": nid,
+            "title": title,
+            "channel": channel,
+            "kind": kind,
+            "created": created,
+            "updated": _new_content_updated(current["updated"] if current else ""),
+            "tags": extract_tags(body),
+            "links": extract_wikilinks(body),
+        }
+        write_text_atomic(p, patch_header(raw, meta, body))
+        write_agents_and_index()
+        return _parse_note_file(p)
 
 
 def delete_note(note_id: str) -> bool:
@@ -712,28 +730,51 @@ def get_canvas(canvas_id: str) -> Dict[str, Any]:
     p = safe_child(CANVASES_DIR, f"{cid}.canvas.json")
     if not p.is_file():
         raise FileNotFoundError(canvas_id)
-    return json.loads(p.read_text(encoding="utf-8"))
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if not data.get("updated"):
+        data["updated"] = datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+    return data
 
 
-def save_canvas(canvas_id: Optional[str], payload: Dict[str, Any]) -> Dict[str, Any]:
-    CANVASES_DIR.mkdir(parents=True, exist_ok=True)
-    title = str(payload.get("title") or "Untitled Canvas").strip()
-    cid = slugify(canvas_id or title, short_id("canvas"))
-    p = safe_child(CANVASES_DIR, f"{cid}.canvas.json")
-    doc = {
-        "id": cid,
-        "title": title,
+def _canvas_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "title": str(payload.get("title") or "Untitled Canvas").strip(),
         "channel": str(payload.get("channel") or "projects"),
         "description": str(payload.get("description") or ""),
         "background": str(payload.get("background") or "dots"),
-        "viewport": payload.get("viewport") or {"x": 0, "y": 0, "zoom": 1},
         "nodes": payload.get("nodes") if isinstance(payload.get("nodes"), list) else [],
-        "updated": now_iso(),
     }
-    write_text_atomic(p, json.dumps(doc, indent=2, ensure_ascii=False))
-    write_text_atomic((CANVASES_DIR / f"{cid}.md"), canvas_to_markdown(doc))
-    write_agents_and_index()
-    return doc
+
+
+def save_canvas(canvas_id: Optional[str], payload: Dict[str, Any], *, expected_updated: Optional[str] = None) -> Dict[str, Any]:
+    with VAULT_LOCK:
+        CANVASES_DIR.mkdir(parents=True, exist_ok=True)
+        fields = _canvas_fields(payload)
+        cid = slugify(canvas_id or fields["title"], short_id("canvas"))
+        p = safe_child(CANVASES_DIR, f"{cid}.canvas.json")
+        try:
+            current = get_canvas(cid)
+        except (FileNotFoundError, ValueError, AttributeError):
+            current = None
+        if current and _canvas_fields(current) == fields:
+            # A repeated save, or only the view moved. Panning on one device must not
+            # count as a change that conflicts with drawing on the other.
+            updated = current["updated"]
+        elif current and expected_updated and expected_updated != current["updated"]:
+            raise SaveConflictError("canvas", current)
+        else:
+            updated = _new_content_updated(current["updated"] if current else "")
+        doc = {
+            "id": cid,
+            **{k: fields[k] for k in ("title", "channel", "description", "background")},
+            "viewport": payload.get("viewport") or {"x": 0, "y": 0, "zoom": 1},
+            "nodes": fields["nodes"],
+            "updated": updated,
+        }
+        write_text_atomic(p, json.dumps(doc, indent=2, ensure_ascii=False))
+        write_text_atomic((CANVASES_DIR / f"{cid}.md"), canvas_to_markdown(doc))
+        write_agents_and_index()
+        return doc
 
 
 def delete_canvas(canvas_id: str) -> bool:

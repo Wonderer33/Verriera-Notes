@@ -4557,6 +4557,8 @@ select.lang-chip:focus {
 .doc-conflict { background: rgb(var(--accent-rgb) / 0.12); color: var(--text-primary); }
 .doc-conflict span { flex: 1; min-width: 200px; }
 .doc-conflict .btn { height: 28px; font-size: 12.5px; }
+.save-conflict { flex: none; }
+.save-conflict .conflict-server-preview { flex-basis: 100%; max-height: 130px; overflow-y: auto; }
 .doc-trash-note { background: var(--bg-hover); color: var(--text-secondary); }
 
 .doc-scroll {

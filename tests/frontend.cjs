@@ -580,6 +580,102 @@ async function test() {
   assert.deepEqual(followUp, [['offline_9_new', 'draft, corrected', 'c1']]);
   console.log('Edits made during a sync are kept passed.');
   if (typeof syncEngine.closeSyncTabChannel === 'function') syncEngine.closeSyncTabChannel();
+
+  // A stand-in for the PC with the same version rules as save_canvas.
+  const makePc = (stored) => {
+    const pc = { stored: { ...stored, updated: 'v0' }, count: 0, sent: [], lose: '' };
+    pc.write = (data) => { pc.stored = { ...pc.stored, ...data, updated: 'v' + ++pc.count }; return pc.stored; };
+    pc.save = async (id, { expectedUpdated, updated, ...data }) => {
+      pc.sent.push(expectedUpdated);
+      if (pc.lose === 'request') throw new TypeError('Failed to fetch');
+      const plain = ({ viewport, updated: _, ...rest }) => JSON.stringify(Object.entries(rest).sort());
+      if (plain({ ...pc.stored, ...data }) !== plain(pc.stored)) {
+        if (expectedUpdated && expectedUpdated !== pc.stored.updated) {
+          throw new TestApiError('Changed', 409, false, { conflict: true, current: pc.stored });
+        }
+        pc.write(data);
+      }
+      if (pc.lose === 'reply') throw new TypeError('Failed to fetch');
+      return pc.stored;
+    };
+    return pc;
+  };
+
+  // Canvases save by themselves, so one device's own saves must never conflict with each other.
+  const canvasSaves = load('lib/canvasSaves.ts');
+  const board = { id: 'b1', title: 'Board', channel: 'projects', description: '', background: 'dots', viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], updated: 'v0' };
+  const node = (id) => ({ id, type: 'rect', x: 0, y: 0 });
+  const settle = () => new Promise(r => setTimeout(r, 15));
+  let pc;
+  const start = async () => {
+    pc = makePc(board);
+    const shown = [];
+    const queue = canvasSaves.createCanvasSaves(async (id, d) => ({ canvas: await pc.save(id, d), list: [] }), 1);
+    queue.listen({ onNewer: d => { shown.push(d); return true; } });
+    const opened = await queue.open('b1', async () => pc.stored);
+    const draw = async (...names) => { queue.schedule({ ...opened, nodes: names.map(node) }); await settle(); };
+    return { queue, opened, draw, shown, names: () => pc.stored.nodes.map(n => n.id).join(' ') };
+  };
+  let c = await start();
+  await c.draw('a');
+  await c.draw('a', 'b');
+  await c.draw('a', 'b', 'c');
+  assert.deepEqual(pc.sent, ['v0', 'v1', 'v2']);
+  assert.equal(c.names(), 'a b c');
+  assert.equal(c.queue.status(), 'saved');
+  // The reply to one save is lost and the next sends fail; the drawing goes on.
+  pc.lose = 'reply';
+  await c.draw('a', 'b', 'c', 'd');
+  pc.lose = 'request';
+  await c.draw('a', 'b', 'c', 'd', 'e');
+  assert.equal(c.queue.status(), 'unsaved');
+  assert.equal((await c.queue.open('b1', async () => assert.fail('must not load'))).nodes.length, 5, 'unsaved work is shown again');
+  pc.lose = '';
+  await c.draw('a', 'b', 'c', 'd', 'e', 'f');
+  assert.equal(c.queue.conflict('b1'), null);
+  assert.equal(c.names(), 'a b c d e f');
+
+  // The other device drew something: keep mine.
+  pc.write({ nodes: [node('other')] });
+  await c.draw('mine');
+  assert.equal(c.names(), 'other');
+  assert.equal(c.queue.conflict('b1').nodes[0].id, 'other');
+  assert.equal(c.queue.status(), 'unsaved');
+  const sentBefore = pc.sent.length;
+  await c.draw('mine', 'more');
+  assert.equal(pc.sent.length, sentBefore, 'nothing is sent until the user chooses');
+  c.queue.keepMine('b1');
+  await settle();
+  assert.equal(c.names(), 'mine more');
+  await c.draw('mine', 'more', 'again');
+  assert.equal(c.names(), 'mine more again');
+  assert.equal(c.queue.status(), 'saved');
+
+  // Keep the other version, then draw on it.
+  c = await start();
+  pc.write({ nodes: [node('other')] });
+  await c.draw('mine');
+  const other = c.queue.keepOther('b1');
+  assert.equal(other.nodes[0].id, 'other');
+  assert.equal(c.queue.status(), 'saved');
+  c.queue.schedule({ ...other, nodes: [...other.nodes, node('new')] });
+  await settle();
+  assert.equal(c.names(), 'other new');
+  // A leftover change based on the replaced drawing cannot slip through.
+  await c.draw('mine', 'late');
+  assert.equal(c.names(), 'other new');
+  assert.ok(c.queue.conflict('b1'));
+
+  // Only the view moved here: show the newer drawing without a question.
+  c = await start();
+  pc.write({ nodes: [node('other')] });
+  c.queue.schedule({ ...c.opened, viewport: { x: 9, y: 9, zoom: 2 } });
+  await settle();
+  assert.equal(c.shown[0].nodes[0].id, 'other');
+  assert.equal(c.shown[0].viewport.x, 9);
+  assert.equal(c.queue.conflict('b1'), null);
+  assert.equal(c.names(), 'other');
+  console.log('Canvases edited on two devices passed.');
 }
 let frontendTestFinished = false;
 process.on('beforeExit', () => {

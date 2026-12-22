@@ -1243,6 +1243,60 @@ class ReleaseTests(unittest.TestCase):
                     self.assertTrue(queue.wait_idle(5.0))
                 self.assertEqual(heard.call_args.args[1], "bg")
 
+    def test_note_saved_on_two_devices(self):
+        note = self.api("notes", {"title": "Plan", "body": "Start", "channel": "ideas"}, 201)["note"]
+        save = lambda status=200, **data: self.api(
+            "note_detail", {"title": "Plan", "channel": "ideas", **data}, status, method="PUT", params={"note_id": note["id"]})
+        pc = save(body="PC text", expectedUpdated=note["updated"])["note"]
+        self.assertGreater(pc["updated"], note["updated"])
+        # The same save again (its reply got lost) is fine, and does not count as another change.
+        again = save(body="PC text\r\n", expectedUpdated=note["updated"])["note"]
+        self.assertEqual(again["updated"], pc["updated"])
+        # The phone still has the first version.
+        refused = save(409, body="Phone text", expectedUpdated=note["updated"])
+        self.assertTrue(refused["conflict"])
+        self.assertEqual(refused["current"]["body"].strip(), "PC text")
+        self.assertEqual(refused["current"]["updated"], pc["updated"])
+        for changed in ({"title": "Plan B"}, {"channel": "inbox"}):
+            save(409, **{"body": "PC text", "expectedUpdated": note["updated"], **changed})
+        # Several saves in the same second still get different, growing versions.
+        versions = [pc["updated"]]
+        for n in range(4):
+            versions.append(save(body=f"Phone {n}", expectedUpdated=versions[-1])["note"]["updated"])
+        self.assertEqual(versions, sorted(set(versions)))
+        # An older page that sends no version keeps working.
+        self.assertEqual(save(body="No version")["note"]["body"].strip(), "No version")
+
+    def test_canvas_saved_on_two_devices(self):
+        box = lambda text: [{"id": "n1", "type": "rect", "x": 1.5, "y": 2, "w": 10, "h": 10, "text": text}]
+        first = self.api("canvases", {"title": "Board", "nodes": box("start")}, 201)["canvas"]
+        save = lambda status=200, **data: self.api(
+            "canvas_detail", {**first, **data}, status, method="PUT", params={"canvas_id": first["id"]})
+        stored = lambda: self.api("canvas_detail", {}, method="GET", params={"canvas_id": first["id"]})["canvas"]
+        pc = save(nodes=box("PC"), expectedUpdated=first["updated"])["canvas"]
+        self.assertGreater(pc["updated"], first["updated"])
+        self.assertEqual(save(nodes=box("PC"), expectedUpdated=first["updated"])["canvas"]["updated"], pc["updated"])
+        refused = save(409, nodes=box("Phone"), expectedUpdated=first["updated"])
+        self.assertEqual(refused["current"]["nodes"], box("PC"))
+        self.assertEqual(stored()["nodes"], box("PC"))
+        # Moving the view is saved, but does not turn the other device's next drawing into a conflict.
+        view = {"x": 5, "y": 6, "zoom": 2}
+        moved = save(nodes=box("PC"), viewport=view, expectedUpdated=pc["updated"])["canvas"]
+        self.assertEqual((moved["updated"], stored()["viewport"]), (pc["updated"], view))
+        versions = [pc["updated"]]
+        for n in range(4):
+            versions.append(save(nodes=box(str(n)), expectedUpdated=versions[-1])["canvas"]["updated"])
+        self.assertEqual(versions, sorted(set(versions)))
+        self.assertEqual(save(nodes=box("No version"))["canvas"]["nodes"], box("No version"))
+        # A canvas file without a version (written by hand) still gets one to compare with.
+        path = self.app["CANVASES_DIR"] / f"{first['id']}.canvas.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["updated"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        opened = stored()["updated"]
+        save(nodes=box("PC again"), expectedUpdated=opened)
+        save(409, nodes=box("Phone again"), expectedUpdated=opened)
+
     def test_voice_edit_during_transcription_and_conflict_detection(self):
         import threading
         started = threading.Event()
