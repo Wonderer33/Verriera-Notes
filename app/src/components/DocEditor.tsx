@@ -1,10 +1,14 @@
 import React from 'react';
 import {
   Bold,
+  BookOpen,
   CheckSquare,
+  ClipboardPaste,
   Code,
   Code2,
+  Copy,
   Download,
+  ExternalLink,
   FileCode2,
   FileText,
   FileType2,
@@ -26,8 +30,11 @@ import {
   Redo2,
   RemoveFormatting,
   RotateCcw,
+  Scissors,
   Strikethrough,
+  TextSelect,
   Trash2,
+  Type,
   Underline,
   Undo2,
 } from 'lucide-react';
@@ -38,7 +45,9 @@ import { localeOf, t } from '../lib/i18n';
 import { openExternalLink } from '../lib/openLink';
 import type { Doc, UILanguage } from '../types';
 import { appPrompt } from './AppDialog';
+import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 import { MicButton } from './MicButton';
+import { fieldMenuItems, menuPoint, readClipboard } from './textMenu';
 
 type SaveState = 'saved' | 'saving' | 'dirty' | 'error' | 'conflict';
 type BlockKind = 'p' | 'h1' | 'h2' | 'h3' | 'blockquote' | 'pre' | 'li';
@@ -52,6 +61,8 @@ interface Props {
   onSaved: (doc: Doc) => void;
   onTrash: (id: string) => void;
   trashButtonRef: React.Ref<HTMLButtonElement>;
+  /** Lets the doc list move this doc without racing its unsaved text. */
+  moveRef: React.MutableRefObject<((folder: string) => Promise<void>) | null>;
   onRestore: (id: string) => void;
   onWikilink: (target: string) => void;
   onToast: (msg: string) => void;
@@ -60,6 +71,13 @@ interface Props {
 }
 
 const SAVE_DELAY_MS = 900;
+
+// Two pages side by side need a browser that can start a new row of columns, and room for both.
+const TWO_PAGES_KEY = 'atrium.docsTwoPages';
+const TWO_PAGES_SUPPORTED = typeof CSS !== 'undefined' && CSS.supports('column-wrap', 'wrap') && CSS.supports('column-height', '100px');
+const TWO_PAGES_MIN_WIDTH = 1040;
+const PAGE_MAX_WIDTH = 900;
+const A4_RATIO = 297 / 210;
 
 export const fill = (text: string, vars: Record<string, string | number>) =>
   text.replace(/\{(\w+)\}/g, (_m, k) => String(vars[k] ?? ''));
@@ -81,7 +99,7 @@ function countWords(text: string): number {
   return (text.match(/[\p{L}\p{N}'’-]+/gu) || []).length;
 }
 
-export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSaved, onTrash, trashButtonRef, onRestore, onWikilink, onToast, onImportFiles }) => {
+export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSaved, onTrash, trashButtonRef, moveRef, onRestore, onWikilink, onToast, onImportFiles }) => {
   const editorRef = React.useRef<HTMLDivElement | null>(null);
   const imageInputRef = React.useRef<HTMLInputElement | null>(null);
   const [title, setTitle] = React.useState(doc.title);
@@ -207,6 +225,13 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       sel.removeAllRanges();
       sel.addRange(range);
     }
+  };
+
+  const caretToEnd = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    placeCaretIn((el.lastElementChild as HTMLElement | null)?.tagName === 'P' ? el.lastElementChild as HTMLElement : el);
   };
 
   const updateActive = React.useCallback(() => {
@@ -369,6 +394,10 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     const html = e.clipboardData.getData('text/html');
     const text = e.clipboardData.getData('text/plain');
     e.preventDefault();
+    insertPasted(html, text);
+  };
+
+  const insertPasted = (html: string, text: string) => {
     if (html) exec('insertHTML', sanitizePastedHtml(html));
     else if (text.includes('\n')) exec('insertHTML', plainTextToHtml(text));
     else exec('insertText', text);
@@ -592,6 +621,155 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     }
   };
 
+  React.useEffect(() => {
+    moveRef.current = moveTo;
+    return () => { moveRef.current = null; };
+  });
+
+  // One wide page, or two pages side by side when the window has room for them.
+  const scrollRef = React.useRef<HTMLDivElement | null>(null);
+  const [scrollWidth, setScrollWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => setScrollWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const [wantTwoPages, setWantTwoPages] = React.useState(() => {
+    try { return localStorage.getItem(TWO_PAGES_KEY) !== '0'; } catch { return true; }
+  });
+  const roomForTwo = TWO_PAGES_SUPPORTED && scrollWidth >= TWO_PAGES_MIN_WIDTH;
+  const twoPages = roomForTwo && wantTwoPages;
+  // 24px on each side and 24px between the pages.
+  const pageWidth = Math.min(PAGE_MAX_WIDTH, Math.floor((scrollWidth - 72) / 2));
+  const pageStyle = twoPages
+    ? { '--page-w': `${pageWidth}px`, '--page-h': `${Math.round(pageWidth * A4_RATIO)}px` } as React.CSSProperties
+    : undefined;
+  const togglePages = () => {
+    try { localStorage.setItem(TWO_PAGES_KEY, wantTwoPages ? '0' : '1'); } catch {}
+    setWantTwoPages(!wantTwoPages);
+  };
+
+  // Right-click on the page: the app's own menu, working on the text selected when it opened.
+  const [menu, setMenu] = React.useState<{ x: number; y: number; field?: HTMLInputElement; selected: boolean; href: string; wiki: string } | null>(null);
+  const closeMenu = React.useCallback(() => setMenu(null), []);
+  const openMenu = (e: React.MouseEvent<HTMLElement>) => {
+    const at = menuPoint(e);
+    if (!at) return;
+    e.preventDefault();
+    const target = e.target as HTMLElement;
+    const sel = document.getSelection();
+    setMenu({
+      ...at,
+      field: target instanceof HTMLInputElement ? target : undefined,
+      selected: !!sel && !sel.isCollapsed && !!editorRef.current?.contains(sel.anchorNode),
+      href: safeHref(target.closest('a')?.getAttribute('href') || '') || '',
+      wiki: (target.closest('.doc-wikilink') as HTMLElement | null)?.dataset.target || '',
+    });
+  };
+  const onText = (action: () => void) => () => {
+    if (lastRangeRef.current && editorRef.current?.contains(lastRangeRef.current.startContainer)) restoreSelection();
+    else caretToEnd();
+    action();
+  };
+  const pasteFromMenu = async () => {
+    const clip = await readClipboard();
+    if (!editorRef.current) return;
+    if (!clip) return onToast(t(lang, 'pasteBlocked'));
+    // Word and Excel add a picture of the copied text; use the text then.
+    if (clip.images.length && !clip.text) return void insertImages(clip.images);
+    if (clip.html || clip.text) onText(() => insertPasted(clip.html, clip.text))();
+  };
+  const menuItems = (): MenuEntry[] => {
+    if (!menu) return [];
+    if (menu.field) return fieldMenuItems(menu.field, lang, onToast);
+    const item = (key: string, label: string, icon: React.ReactNode, action: () => void) => ({ key, label, icon, run: onText(action) });
+    const items: MenuEntry[] = [];
+    if (menu.wiki) {
+      items.push({ key: 'open', label: t(lang, 'openLink'), icon: <ExternalLink size={14} />, run: () => void save().then(() => onWikilink(menu.wiki)) }, 'sep');
+    } else if (menu.href) {
+      items.push(
+        { key: 'open', label: t(lang, 'openLink'), icon: <ExternalLink size={14} />, run: () => openExternalLink(menu.href) },
+        { key: 'copyLink', label: t(lang, 'copyLink'), icon: <Link2 size={14} />, run: () => void copyToClipboard(menu.href) },
+        'sep',
+      );
+    }
+    const copy: MenuEntry = { key: 'copy', label: t(lang, 'copySelection'), icon: <Copy size={14} />, disabled: !menu.selected, run: () => { if (!trashed) restoreSelection(); exec('copy'); } };
+    const selectAll: MenuEntry = {
+      key: 'all',
+      label: t(lang, 'selectAllText'),
+      icon: <TextSelect size={14} />,
+      run: () => { editorRef.current?.focus(); if (editorRef.current) document.getSelection()?.selectAllChildren(editorRef.current); },
+    };
+    const print: MenuEntry = { key: 'print', label: t(lang, 'dlPrint'), icon: <Printer size={14} />, run: () => window.print() };
+    if (trashed) {
+      return [...items, copy, selectAll, 'sep', print, { key: 'restore', label: t(lang, 'restore'), icon: <RotateCcw size={14} />, run: () => onRestore(doc.id) }];
+    }
+    items.push(
+      { key: 'cut', label: t(lang, 'cutText'), icon: <Scissors size={14} />, disabled: !menu.selected, run: onText(() => exec('cut')) },
+      copy,
+      { key: 'paste', label: t(lang, 'pasteText'), icon: <ClipboardPaste size={14} />, run: () => void pasteFromMenu() },
+      selectAll,
+      'sep',
+      {
+        key: 'format',
+        label: t(lang, 'docFormatting'),
+        icon: <Type size={14} />,
+        submenu: [
+          item('bold', t(lang, 'fmtBold'), <Bold size={14} />, () => run('bold')),
+          item('italic', t(lang, 'fmtItalic'), <Italic size={14} />, () => run('italic')),
+          item('underline', t(lang, 'fmtUnderline'), <Underline size={14} />, () => run('underline')),
+          item('strike', t(lang, 'fmtStrike'), <Strikethrough size={14} />, () => run('strikeThrough')),
+          item('code', t(lang, 'fmtCode'), <Code size={14} />, insertInlineCode),
+          'sep',
+          item('clear', t(lang, 'fmtClear'), <RemoveFormatting size={14} />, () => { run('removeFormat'); setBlock('p'); }),
+        ],
+      },
+      {
+        key: 'paragraph',
+        label: t(lang, 'docParagraph'),
+        icon: <Pilcrow size={14} />,
+        submenu: [
+          item('p', t(lang, 'fmtParagraph'), <Pilcrow size={14} />, () => setBlock('p')),
+          item('h1', t(lang, 'fmtHeading1'), <Heading1 size={14} />, () => setBlock('h1')),
+          item('h2', t(lang, 'fmtHeading2'), <Heading2 size={14} />, () => setBlock('h2')),
+          item('h3', t(lang, 'fmtHeading3'), <Heading3 size={14} />, () => setBlock('h3')),
+          'sep',
+          item('ul', t(lang, 'fmtBullets'), <List size={14} />, () => run('insertUnorderedList')),
+          item('ol', t(lang, 'fmtNumbers'), <ListOrdered size={14} />, () => run('insertOrderedList')),
+          item('check', t(lang, 'fmtChecklist'), <CheckSquare size={14} />, toggleChecklist),
+          'sep',
+          item('quote', t(lang, 'fmtQuote'), <Quote size={14} />, () => setBlock('blockquote')),
+          item('pre', t(lang, 'fmtCodeBlock'), <Code2 size={14} />, () => setBlock('pre')),
+        ],
+      },
+      {
+        key: 'insert',
+        label: t(lang, 'docInsert'),
+        icon: <ImagePlus size={14} />,
+        submenu: [
+          item('link', t(lang, 'fmtLink'), <Link2 size={14} />, () => void insertLink()),
+          item('image', t(lang, 'fmtImage'), <ImagePlus size={14} />, () => imageInputRef.current?.click()),
+          item('hr', t(lang, 'fmtDivider'), <Minus size={14} />, () => run('insertHorizontalRule')),
+        ],
+      },
+      'sep',
+    );
+    if (roomForTwo) {
+      items.push({
+        key: 'pages',
+        label: t(lang, twoPages ? 'docOnePage' : 'docTwoPages'),
+        icon: twoPages ? <FileText size={14} /> : <BookOpen size={14} />,
+        run: togglePages,
+      });
+    }
+    items.push(print);
+    return items;
+  };
+
   // Download menu: Markdown, plain text and web page are made here; Word comes from the server
   // (after saving, so it has the latest text); PDF goes through the browser's print dialog.
   const [exportOpen, setExportOpen] = React.useState(false);
@@ -698,6 +876,19 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         {tool(t(lang, 'fmtClear'), <RemoveFormatting size={15} />, () => { run('removeFormat'); setBlock('p'); })}
         {!trashed && <MicButton className="doc-mic" onText={insertSpoken} />}
         <span className="doc-toolbar-spacer" />
+        {roomForTwo && (
+          <button
+            type="button"
+            className={`doc-tool ${twoPages ? 'active' : ''}`}
+            title={t(lang, twoPages ? 'docOnePage' : 'docTwoPages')}
+            aria-label={t(lang, 'docTwoPages')}
+            aria-pressed={twoPages}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={togglePages}
+          >
+            <BookOpen size={15} />
+          </button>
+        )}
         <button type="button" className="doc-tool" title={t(lang, 'dlPrint')} aria-label={t(lang, 'dlPrint')} onClick={() => window.print()}>
           <Printer size={15} />
         </button>
@@ -775,8 +966,19 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       )}
       {trashed && <div className="doc-trash-note">{t(lang, 'inTrashReadOnly')}</div>}
 
-      <div className="doc-scroll">
-        <article className="doc-page" data-print-title={title.trim() || t(lang, 'untitledDoc')}>
+      <div ref={scrollRef} className={`doc-scroll ${twoPages ? 'two-pages' : ''}`}>
+        <article
+          className="doc-page"
+          style={pageStyle}
+          data-print-title={title.trim() || t(lang, 'untitledDoc')}
+          onContextMenu={openMenu}
+          onMouseDown={(e) => {
+            // The empty part of a page continues the text, as in any word processor.
+            if (e.button !== 0 || e.target !== e.currentTarget || trashed) return;
+            e.preventDefault();
+            caretToEnd();
+          }}
+        >
           <input
             className="doc-title"
             value={title}
@@ -825,6 +1027,17 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
           {trashed ? fill(t(lang, 'deletedOn'), { date: new Date(doc.deletedAt || doc.updated).toLocaleDateString(localeOf(lang)) }) : statusText}
         </span>
       </footer>
+
+      {menu && (
+        <EntryContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems()}
+          label={title.trim() || t(lang, 'untitledDoc')}
+          backLabel={t(lang, 'menuBack')}
+          onClose={closeMenu}
+        />
+      )}
 
       <input
         ref={imageInputRef}
