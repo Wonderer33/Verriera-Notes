@@ -1,6 +1,7 @@
 // Durable transactional IndexedDB storage for offline-first capture, snapshots,
 // recoverable recording chunks, pending edits/tombstones, and vault/pairing isolation.
 import type { Attachment, BootstrapData, Highlight, Memo, TaskItem } from '../types';
+import { parseTasks } from './tasks';
 
 export const OFFLINE_DB_NAME = 'verriera-offline-v1';
 export const OFFLINE_DB_VERSION = 1;
@@ -210,12 +211,7 @@ export function extractWikilinksLocal(text: string): string[] {
 }
 
 export function extractTasksLocal(text: string): TaskItem[] {
-  const tasks: TaskItem[] = [];
-  (text || '').split(/\r?\n/).forEach((line, idx) => {
-    const m = /^\s*[-*]\s+\[([ xX])\]\s+(.*)$/.exec(line);
-    if (m) tasks.push({ line: idx, done: m[1].toLowerCase() === 'x', text: m[2].trim() });
-  });
-  return tasks;
+  return parseTasks((text || '').replace(/\r\n/g, '\n')).map(({ line, done, text: task }) => ({ line, done, text: task }));
 }
 
 export function extractUrlsLocal(text: string): string[] {

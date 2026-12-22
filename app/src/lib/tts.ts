@@ -83,15 +83,3 @@ export function toIsoDate(d: Date): string {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
-
-export function toggleTaskLine(body: string, lineIndex: number): string {
-  const lines = body.split('\n');
-  if (lineIndex < 0 || lineIndex >= lines.length) return body;
-  const line = lines[lineIndex];
-  if (/^\s*[-*]\s+\[ \]/.test(line)) {
-    lines[lineIndex] = line.replace(/\[ \]/, '[x]');
-  } else if (/^\s*[-*]\s+\[[xX]\]/.test(line)) {
-    lines[lineIndex] = line.replace(/\[[xX]\]/, '[ ]');
-  }
-  return lines.join('\n');
-}

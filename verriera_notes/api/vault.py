@@ -31,6 +31,7 @@ from ..config import (
     SCREENPEN_INK_FILE,
     VAULT_DIR,
 )
+from ..ai import build_bundle, read_about, save_about
 from ..graph import build_graph, build_heatmap_and_stats, search_all
 from ..helpers import (
     patch_header,
@@ -197,7 +198,13 @@ async def api_channels(request: Request):
         "description": str(body.get("description") or "").strip(),
         "color": body.get("color") or cat_color,
     }
-    doc["channels"].append(new_ch)
+    at = len(doc["channels"])
+    if isinstance(body.get("todo"), bool):
+        new_ch["todo"] = body["todo"]
+        if body["todo"]:
+            # A to-do list goes first in its section.
+            at = next((i for i, c in enumerate(doc["channels"]) if c.get("category") == cat_id), at)
+    doc["channels"].insert(at, new_ch)
     save_channels_doc(doc)
     write_agents_and_index()
     return JSONResponse({"channel": new_ch, "channelsDoc": doc}, status_code=201)
@@ -236,6 +243,8 @@ async def api_channel_detail(request: Request):
                             ch.update(name=name, literalName=True)
                         else:
                             ch[k] = patch[k]
+                if isinstance(patch.get("todo"), bool):
+                    ch["todo"] = patch["todo"]
                 save_channels_doc(doc)
                 write_agents_and_index()
                 return JSONResponse({"channel": ch, "channelsDoc": doc, "stats": build_heatmap_and_stats()})
@@ -290,6 +299,8 @@ async def api_channel_fork(request: Request):
         "archived": False,
         "unread": False,
     }
+    if isinstance(src.get("todo"), bool):
+        new_ch["todo"] = src["todo"]
     try:
         entries = [m for m in list_memos(channel=cid, strict=True) if m["channel"] == cid]
     except (OSError, ValueError, TypeError):
@@ -423,6 +434,8 @@ async def api_category_detail(request: Request):
                     c["color"] = patch["color"]
                 if "icon" in patch:
                     c["icon"] = str(patch["icon"] or "none")[:128]
+                if isinstance(patch.get("tasksHome"), bool):
+                    c["tasksHome"] = patch["tasksHome"]
                 save_channels_doc(doc)
                 write_agents_and_index()
                 return JSONResponse({"category": c, "channelsDoc": doc})
@@ -785,35 +798,25 @@ async def api_attachment(request: Request):
 
 
 async def api_llm_bundle(request: Request):
-    """Returns a concise, structured Markdown snapshot of the whole vault for pasting into any LLM."""
-    write_agents_and_index()
-    parts = [
-        (VAULT_DIR / "AGENTS.md").read_text(encoding="utf-8"),
-        "\n---\n",
-        (VAULT_DIR / "INDEX.md").read_text(encoding="utf-8"),
-    ]
-    canvases = list_canvases()
-    if canvases:
-        parts.append("\n---\n# Visual Canvas Outlines\n")
-        for c in canvases[:8]:
-            md = CANVASES_DIR / f"{c['id']}.md"
-            if md.is_file():
-                parts.append("\n" + md.read_text(encoding="utf-8"))
-    recent = list_memos()[-25:][::-1]
-    if recent:
-        parts.append("\n---\n# Latest 25 Entries\n")
-        for m in recent:
-            spoken = (m.get("transcriptCorrection") or m.get("transcript") or "").strip()
-            tr_block = f"\n> **Transcript:** {spoken}" if spoken else ""
-            parts.append(f"\n### [{m['created']}] #{m['channel']} (`{m['id']}`)\n{m['body']}{tr_block}\n")
-            if m.get("highlights"):
-                parts.append("**Resonance Highlights:**")
-                for h in m["highlights"]:
-                    ts = f" ({h['timestamp']})" if h.get("timestamp") else ""
-                    note = f" — *{h['note']}*" if h.get("note") else ""
-                    parts.append(f"> {h.get('quote', '')}{ts}{note}")
-                parts.append("")
-    return JSONResponse({"vaultPath": str(VAULT_DIR) if _is_loopback(request) else "", "markdown": "\n".join(parts)})
+    """The chosen notes as Markdown, for pasting into any AI. Without parameters: everything."""
+    q = request.query_params
+    days = q.get("days") or ""
+    picked = q.get("sections")
+    bundle = build_bundle(
+        None if picked is None else {x for x in picked.split(",") if x},
+        docs=q.get("docs") != "0", calendar=q.get("calendar") != "0",
+        days=int(days) if re.fullmatch(r"[1-9]\d{0,3}", days) else None)
+    return JSONResponse({"vaultPath": str(VAULT_DIR) if _is_loopback(request) else "", **bundle})
+
+
+async def api_about_me(request: Request):
+    if request.method == "PUT":
+        body = await request.json()
+        try:
+            save_about(str(body.get("text") or ""))
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse({"text": read_about()})
 
 
 async def api_screenpen_ink(request: Request):

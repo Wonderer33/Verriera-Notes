@@ -47,6 +47,7 @@ import type {
 import { startupView } from './types';
 import { api, ApiError } from './api';
 import { toIsoDate } from './lib/tts';
+import { todoRoomOf } from './lib/tasks';
 import { useColumnResize } from './lib/useColumnResize';
 import { resolveVoiceEngine, voiceEngineBadge } from './lib/voice';
 import { t } from './lib/i18n';
@@ -98,6 +99,7 @@ import {
   subscribeSyncTabs,
 } from './lib/syncEngine';
 import { StreamView, type VoiceMemoDraftMeta } from './components/StreamView';
+import { AiContextModal } from './components/AiContextModal';
 import { BrainView } from './components/BrainView';
 import { CanvasView } from './components/CanvasView';
 import { CalendarView } from './components/CalendarView';
@@ -219,6 +221,7 @@ export function App() {
   const [screenPenAvailable, setScreenPenAvailable] = React.useState(false);
 
   const [activeChannelId, setActiveChannelId] = React.useState<string>('inbox');
+  const [aiOpen, setAiOpen] = React.useState(false);
   const [activeNoteId, setActiveNoteId] = React.useState<string | null>(null);
   // Docs: the library (summaries, folders, Trash), the folder or Trash shown, and the open doc.
   const [docsLib, setDocsLib] = React.useState<DocsLibrary | null>(null);
@@ -464,7 +467,6 @@ export function App() {
           setActiveChannelId(pickInitialRoom(snap.channelsDoc.channels, savedRoom));
           setView(startupView(snap.settings));
         }
-        if (snap.notes?.length) setActiveNoteId(snap.notes[0].id);
         if (snap.canvases?.length) setActiveCanvasId(snap.canvases[0].id);
       }
     },
@@ -529,7 +531,6 @@ export function App() {
         setActiveChannelId(pickInitialRoom(data.channelsDoc.channels, savedRoom));
         setView(startupView(data.settings));
       }
-      if (data.notes.length) setActiveNoteId(data.notes[0].id);
       if (data.canvases.length) setActiveCanvasId(data.canvases[0].id);
     } else {
       setActiveChannelId((cur) =>
@@ -538,7 +539,7 @@ export function App() {
           : pickInitialRoom(data.channelsDoc.channels, null)
       );
       setActiveNoteId((cur) =>
-        cur && data.notes.some((n: Note) => n.id === cur) ? cur : data.notes[0]?.id || null
+        cur && data.notes.some((n: Note) => n.id === cur) ? cur : null
       );
       setActiveCanvasId((cur) =>
         cur && data.canvases.some((c: CanvasSummary) => c.id === cur) ? cur : data.canvases[0]?.id || null
@@ -1256,6 +1257,19 @@ export function App() {
     showToast(`Moved #${ch.name} → ${catName}`);
   };
 
+  // To-do lists: a room at the top of a section, and whether the section's tasks show on Home.
+  const handleAddTodoList = async (category: string): Promise<string> => {
+    const color = channelsDoc.categories.find((c) => c.id === category)?.color;
+    const res = await api.createChannel({ name: t(lang, 'sendToTodo'), category, color, icon: 'check-square', todo: true });
+    setChannelsDoc(res.channelsDoc);
+    return res.channel.id;
+  };
+  const handleShowTasksHome = async (category: string, show: boolean) => {
+    try {
+      setChannelsDoc((await api.updateCategory(category, { tasksHome: show })).channelsDoc);
+    } catch (err: any) { showToast(err.message); }
+  };
+
   // Reorder categories and rooms: show the new order at once, then save only the ids.
   const saveRoomOrder = async (next: ChannelsDoc | null, movedRoom?: string) => {
     if (!next) return;
@@ -1558,6 +1572,13 @@ export function App() {
     });
   };
 
+  /** Opens an entry's room and scrolls to it. */
+  const handleOpenEntry = (channel: string, id: string) => {
+    handleOpenChannel(channel);
+    setStreamDay(null);
+    setSearchTarget({ id });
+  };
+
   const handleWikilink = async (target: string) => {
     const low = target.trim().toLowerCase();
     const cv = canvases.find((c) => c.id.toLowerCase() === low || c.title.toLowerCase() === low)
@@ -1570,6 +1591,11 @@ export function App() {
       ?? rawChannelsDoc.channels.find(c => c.name.toLowerCase() === low);
     if (ch) {
       handleOpenChannel(ch.id);
+      return;
+    }
+    const entry = memos.find((m) => m.id.toLowerCase() === low);
+    if (entry) {
+      handleOpenEntry(entry.channel, entry.id);
       return;
     }
     const nt = notes.find((n) => n.id.toLowerCase() === low || n.title.toLowerCase() === low)
@@ -1634,16 +1660,6 @@ export function App() {
       if (saved) showToast(`Saved Screen Pen snapshot to #${ch}`);
     } catch (err: any) {
       showToast(err.message || 'Snapshot failed');
-    }
-  };
-
-  const handleCopyLlmBundle = async () => {
-    try {
-      const res = await api.llmBundle();
-      await navigator.clipboard.writeText(res.markdown);
-      showToast(t(lang, 'llmCopied'));
-    } catch (err: any) {
-      showToast(err.message || 'Copy failed');
     }
   };
 
@@ -2266,6 +2282,7 @@ export function App() {
             onStatsChange={setStats}
             settings={settings}
             channels={channelsDoc.channels}
+            categories={channelsDoc.categories}
             memos={memos}
             notes={notes}
             stats={homeStats}
@@ -2290,6 +2307,7 @@ export function App() {
               setDroppedPack(null);
               setShareOpen(true);
             }}
+            onAddTodoList={handleAddTodoList}
             onCreateMemo={handleCreateMemo}
             onUpdateMemo={handleUpdateMemo}
             onToast={showToast}
@@ -2301,6 +2319,7 @@ export function App() {
             key={JSON.stringify([activeChannel?.id, filterByDate && streamDay?.date])}
             channel={activeChannel}
             channels={channelsDoc.channels}
+            categories={channelsDoc.categories}
             memos={memos}
             notes={notes}
             canvases={canvases}
@@ -2336,6 +2355,7 @@ export function App() {
             onOpenCanvas={handleOpenCanvas}
             onPromoteToNote={handlePromoteToNote}
             onSendToCanvas={handleSendToCanvas}
+            onShowTasksHome={(category, show) => void handleShowTasksHome(category, show)}
             onUpdateSettings={handleUpdateSettings}
             onToast={showToast}
           />
@@ -2345,6 +2365,14 @@ export function App() {
           <BrainView
             notes={notes}
             rawNotes={rawNotes}
+            memos={memos}
+            rawMemos={rawMemos}
+            canvases={canvases}
+            categories={channelsDoc.categories}
+            scopeId={activeScope?.scopeId || 'local'}
+            onUpdateMemo={handleUpdateMemo}
+            onOpenMemo={handleOpenEntry}
+            onForAi={() => setAiOpen(true)}
             channels={channelsDoc.channels}
             activeNoteId={activeNoteId}
             settings={settings}
@@ -2581,6 +2609,12 @@ export function App() {
             onClose={() => setCatCtxMenu(null)}
             onNewChannel={category => setRoomTarget({ kind: 'room', category })}
             onRename={item => setRoomTarget({ kind: 'category', item })}
+            hasTodoList={Boolean(cat && todoRoomOf(channelsDoc.channels, cat.id))}
+            onTodoList={(c) => {
+              const room = todoRoomOf(channelsDoc.channels, c.id);
+              if (room) handleOpenChannel(room.id);
+              else handleAddTodoList(c.id).then(handleOpenChannel).catch((e) => showToast(e.message));
+            }}
             onCreateCategory={() => void handleCreateCategory()}
             onDelete={(c) => void handleDeleteCategory(c)}
             onRefresh={handleSync}
@@ -2609,7 +2643,7 @@ export function App() {
               setDroppedPack(null);
               setShareOpen(true);
             }}
-            onCopyLlm={handleCopyLlmBundle}
+            onCopyLlm={() => setAiOpen(true)}
             onShareRoom={handleShareRoom}
             onTogglePin={handleTogglePinChannel}
             onToggleUnread={handleToggleUnreadChannel}
@@ -2689,7 +2723,7 @@ export function App() {
         onOpenDoc={handleOpenDoc}
         onTogglePen={() => setPenActive((p) => !p)}
         onOpenCalendar={() => setView('calendar')}
-        onCopyLlmBundle={handleCopyLlmBundle}
+        onCopyLlmBundle={() => setAiOpen(true)}
         onOpenShare={() => {
           setDroppedPack(null);
           setShareOpen(true);
@@ -2748,9 +2782,13 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         onSave={handleUpdateSettings}
         onWhisperStatusChange={setWhisper}
-        onCopyLlmBundle={handleCopyLlmBundle}
+        onCopyLlmBundle={() => { setSettingsOpen(false); setAiOpen(true); }}
         onToast={showToast}
       />
+      {aiOpen && (
+        <AiContextModal lang={lang} categories={channelsDoc.categories} scopeId={activeScope?.scopeId || 'local'} vaultPath={vaultPath}
+          onClose={() => setAiOpen(false)} onToast={showToast} />
+      )}
 
       {undoBatch && (
         <div className="pen-toast stream-undo" role="status">

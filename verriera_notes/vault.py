@@ -183,6 +183,7 @@ Every thought, themed room stream, voice transcription, evergreen note, daily lo
 and visual concept diagram is stored here as clean flat files.
 
 ## Structure
+- `ABOUT-ME.md` — who the user is, what they are working on and how they want help. Read it first, if it exists.
 - `INDEX.md` — live auto-generated map of all categories, rooms, concept notes, canvases, open tasks, and tags.
 - `Home.md` — central hub connecting every major area via `[[wikilinks]]`.
 - `channels.json` — ordered category and room registry.
@@ -197,9 +198,10 @@ and visual concept diagram is stored here as clean flat files.
 - `attachments/` — uploaded images, Screen Pen snapshots, and saved voice clips.
 
 ## Conventions
-- Connect ideas across rooms with `[[wikilinks]]` and inline `#tags`.
+- Connect ideas across rooms with `[[wikilinks]]` and inline `#tags`. A link holds a title or an `id`, as in `[[m_123|shown text]]`.
+- Tasks are `- [ ]` lines. `#hot` means now, `#daily` every day, `#horizon` later; a tag on the line above a list counts for the whole list.
 - Frontmatter fields: `id`, `channel`, `created`, `updated`, `pinned`, `kind` (`text|voice|sketch|task|link`), `language`, `tags`, `links`, `audio`.
-- To answer a question about the user's ideas: read `INDEX.md` first, follow relevant `channels/<slug>.md`, `canvases/<slug>.md`, or `notes/<slug>.md`, then drill into specific `memos/` entries.
+- To answer a question about the user's ideas: read `ABOUT-ME.md` and `INDEX.md` first, follow relevant `channels/<slug>.md`, `canvases/<slug>.md`, or `notes/<slug>.md`, then drill into specific `memos/` entries.
 """
     write_text_atomic((VAULT_DIR / "AGENTS.md"), agents_md)
 
@@ -274,7 +276,9 @@ and visual concept diagram is stored here as clean flat files.
     if open_tasks:
         idx_lines.append("## Open Tasks")
         idx_lines.append("")
-        for ch, mid, txt in open_tasks[:30]:
+        # Hot tasks first, then the newest.
+        open_tasks = sorted(reversed(open_tasks), key=lambda row: "#hot" not in row[2].lower())
+        for ch, mid, txt in open_tasks[:100]:
             idx_lines.append(f"- [ ] {txt} (`#{ch}`, [[{mid}]])")
         idx_lines.append("")
 

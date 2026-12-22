@@ -11,6 +11,7 @@ from .helpers import parse_frontmatter, slugify, today_str
 from .docs import list_docs
 from .vault import list_canvases, list_memos, list_notes, load_channels_doc
 
+RECENT_ENTRIES = 300
 
 
 def build_graph() -> Dict[str, Any]:
@@ -37,19 +38,20 @@ def build_graph() -> Dict[str, Any]:
         nodes[src]["degree"] += 1
         nodes[dst]["degree"] += 1
 
-    # Home hub
-    add_node("hub:home", "Home", "hub", "home", "#e5a94c", {"summary": "Central map of Verriera Notes"})
+    # Sections: one group each on the map
+    for cat in ch_doc.get("categories", []):
+        add_node(f"section:{cat['id']}", cat["name"], "section", cat["id"], cat.get("color") or "#94a3b8", {"refId": cat["id"]})
 
     # Channels
     ch_colors: Dict[str, str] = {}
-    lookup: Dict[str, str] = {"home": "hub:home"}
+    lookup: Dict[str, str] = {}
     for ch in ch_doc.get("channels", []):
         cat = cat_map.get(ch.get("category"), {})
         col = ch.get("color") or cat.get("color") or "#94a3b8"
         ch_colors[ch["id"]] = col
         nid = f"channel:{ch['id']}"
         add_node(nid, f"#{ch['name']}", "channel", ch.get("category") or "general", col, {"refId": ch["id"]})
-        add_edge("hub:home", nid, "hierarchy")
+        add_edge(f"section:{ch.get('category')}", nid, "hierarchy")
         lookup[ch["id"].lower()] = nid
         lookup[ch["name"].lower()] = nid
 
@@ -73,22 +75,29 @@ def build_graph() -> Dict[str, Any]:
         lookup[cv["id"].lower()] = nid
         lookup[cv["title"].lower()] = nid
 
-    # Docs (long-form writing), linked from the Home hub
+    # Docs (long-form writing) are a group of their own
     docs = list_docs()
+    if docs:
+        add_node("section:docs", "Docs", "section", "docs", "#34d399", {"refId": "docs"})
     for d in docs:
         nid = f"doc:{d['id']}"
         add_node(nid, d["title"], "doc", "docs", "#34d399", {"refId": d["id"], "folder": d["folder"]})
-        add_edge("hub:home", nid, "contains")
+        add_edge("section:docs", nid, "contains")
         lookup[d["id"].lower()] = nid
         lookup[d["title"].lower()] = nid
 
-    # Memos (all memos that have links, tags, pins, voice, or canvas refs—plus recent ones up to 160 for readability)
+    # The newest entries, and older ones that are part of a connection
     memos = list_memos()
+    linked_ids = {lk.lower() for item in [*memos, *notes, *docs] for lk in item.get("links", [])}
+    shown = [m for i, m in enumerate(memos) if i >= len(memos) - RECENT_ENTRIES or m.get("links") or m["id"].lower() in linked_ids]
     active_dates = set()
     tag_nodes_added = set()
-    for m in memos[-160:]:
+    for m in shown:
         nid = f"memo:{m['id']}"
-        short_label = re.sub(r"[#*_`\[\]]+", "", (m["body"] or "").splitlines()[0] if m["body"] else m["id"]).strip()[:34] or m["id"]
+        text = (m["body"] or m.get("transcriptCorrection") or m.get("transcript") or "").strip()
+        # A linked title reads as its title, not as the address behind it.
+        first = re.sub(r"\[\[[^\]|]*\|([^\]]*)\]\]", r"\1", text.split("\n")[0])
+        short_label = re.sub(r"^[-*] \[[ xX]\] |[#*_`\[\]]+", "", first).strip()[:60] or m["date"]
         col = ch_colors.get(m["channel"], "#94a3b8")
         add_node(nid, short_label, "memo", m["channel"], col, {"refId": m["id"], "channel": m["channel"], "date": m["date"], "kind": m["kind"]})
         add_edge(f"channel:{m['channel']}", nid, "memo")
@@ -101,9 +110,8 @@ def build_graph() -> Dict[str, Any]:
     for d in sorted(active_dates)[-20:]:
         nid = f"daily:{d}"
         add_node(nid, d, "daily", "daily", "#f59e0b", {"refId": d})
-        add_edge("hub:home", nid, "daily")
-        for m in memos:
-            if m["date"] == d and f"memo:{m['id']}" in nodes:
+        for m in shown:
+            if m["date"] == d:
                 add_edge(nid, f"memo:{m['id']}", "daily-memo")
 
     # Resolve wikilinks
@@ -136,7 +144,7 @@ def build_graph() -> Dict[str, Any]:
                 lookup[lk.lower()] = dst
             add_edge(src, dst, "wikilink")
 
-    for m in memos[-160:]:
+    for m in shown:
         src = f"memo:{m['id']}"
         for lk in m.get("links", []):
             dst = resolve_link(lk)

@@ -194,12 +194,34 @@ def extract_tags(text: str) -> List[str]:
     return out
 
 
+_TASK_TAG = re.compile(r"(?:^|\s)#(hot|daily|horizon)(?![\w/-])", re.I)
+
+
 def extract_tasks(text: str) -> List[Dict[str, Any]]:
+    """Checkbox lines. A ticked #daily task counts as done only on the day in its mark, as in lib/tasks.ts.
+
+    A task without its own tag has the tag of the list title right above it.
+    """
     tasks = []
+    today = today_str()
+    title = ""
+    blanks = 0
     for idx, line in enumerate((text or "").splitlines()):
         m = re.match(r"^\s*[-*]\s+\[([ xX])\]\s+(.*)$", line)
-        if m:
-            tasks.append({"line": idx, "done": m.group(1).lower() == "x", "text": m.group(2).strip()})
+        if not m:
+            if not line.strip():
+                blanks += 1
+                title = title if blanks < 2 else ""
+            else:
+                title, blanks = ("" if re.match(r"\s*(```|---+\s*$)", line) else line), 0
+            continue
+        blanks = 0
+        done = m.group(1).lower() == "x"
+        tag = _TASK_TAG.search(m.group(2)) or _TASK_TAG.search(title)
+        stamp = re.search(r"✅ (\d{4}-\d{2}-\d{2})\s*$", m.group(2))
+        if done and stamp and tag and tag.group(1).lower() == "daily":
+            done = stamp.group(1) == today
+        tasks.append({"line": idx, "done": done, "text": m.group(2).strip()})
     return tasks
 
 

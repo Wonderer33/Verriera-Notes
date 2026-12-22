@@ -90,6 +90,108 @@ async function test() {
   assert.equal(tf.formatForKey({ key: 'b', code: 'KeyB', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }), null);
   assert.equal(tf.streamToDocMarkdown('-# small __u__ ||s|| `__c__`\n```\n__k__\n```'), 'small <u>u</u> s `__c__`\n```\n__k__\n```');
 
+  // Tasks: tags, lists with a title, daily tasks that open again the next day, and tasks per section.
+  // Brain: neighbours, what the View menu hides, sections, and links added and removed for the user.
+  const brain = load('lib/brain.ts');
+  const gNode = (id, type, extra = {}) => ({ id, type, label: id, color: '', degree: 1, group: '', refId: id.split(':')[1], ...extra });
+  const graph = {
+    nodes: [gNode('section:a', 'section'), gNode('section:b', 'section'), gNode('channel:r1', 'channel', { group: 'a', label: '#Room' }),
+      gNode('channel:r2', 'channel', { group: 'b' }), gNode('memo:m1', 'memo', { group: 'r1' }), gNode('memo:m2', 'memo', { group: 'r2' }),
+      gNode('note:n1', 'note', { group: 'r2', label: 'My rules' }), gNode('daily:2026-12-22', 'daily'), gNode('tag:x', 'tag')],
+    edges: [['section:a', 'channel:r1', 'hierarchy'], ['section:b', 'channel:r2', 'hierarchy'], ['channel:r1', 'memo:m1', 'memo'],
+      ['channel:r2', 'memo:m2', 'memo'], ['channel:r2', 'note:n1', 'contains'], ['memo:m1', 'note:n1', 'wikilink'],
+      ['memo:m1', 'daily:2026-12-22', 'daily-memo'], ['memo:m2', 'daily:2026-12-22', 'daily-memo'], ['memo:m2', 'tag:x', 'tag']]
+      .map(([source, target, kind]) => ({ source, target, kind })),
+  };
+  const shownIds = (view, sel = null) => brain.visibleGraph(graph, { ...brain.DEFAULT_VIEW, ...view }, sel).nodes.map(n => n.id).sort().join(' ');
+  assert.deepEqual([...brain.nearby(graph.edges, 'memo:m1', 1)].sort(), ['channel:r1', 'daily:2026-12-22', 'memo:m1', 'note:n1']);
+  assert.equal(shownIds({ near: 1 }, 'memo:m1'), 'channel:r1 memo:m1 note:n1');
+  assert.equal(shownIds({ near: 2 }, 'memo:m1'), 'channel:r1 channel:r2 memo:m1 note:n1 section:a');
+  assert.equal(shownIds({ near: 1 }).split(' ').length, 8);
+  assert.doesNotMatch(shownIds({ entries: false, tags: false }), /memo|tag|daily/);
+  assert.equal(brain.sectionsOf(graph).get('note:n1'), 'b');
+  assert.deepEqual(brain.linkedTo(graph, 'note:n1').map(n => n.id), ['memo:m1']);
+  assert.deepEqual(brain.insideOf(graph, 'channel:r2').map(n => n.id), ['note:n1', 'memo:m2']);
+  assert.equal(brain.findTarget(graph, 'my RULES').id, 'note:n1');
+  assert.equal(brain.findTarget(graph, 'm2').id, 'memo:m2');
+  assert.equal(brain.findTarget(graph, 'nothing'), undefined);
+  const palette = Object.values(brain.sectionColors([{ id: 'a', color: '#E5A94C' }, { id: 'b', color: '#e5a94c' }, { id: 'c', color: '' }]));
+  assert.equal(new Set(palette).size, 3);
+  assert.deepEqual(brain.readView('{"look":"nope","near":7,"spacing":9999,"dates":true}'), { ...brain.DEFAULT_VIEW, dates: true });
+  assert.deepEqual(brain.readView('broken'), brain.DEFAULT_VIEW);
+  const one = brain.addLink('An idea\n', 'n1', 'My [rules]');
+  assert.equal(one, 'An idea\n\n[[n1|My rules]]');
+  assert.equal(brain.addLink(one, 'n1', 'My rules'), one);
+  const two = brain.addLink(one, 'm2', '#Other');
+  assert.equal(two, 'An idea\n\n[[n1|My rules]] · [[m2|Other]]');
+  assert.equal(brain.removeLink(two, ['N1']), 'An idea\n\n[[m2|Other]]');
+  assert.equal(brain.removeLink(one, ['n1']), 'An idea');
+  assert.equal(brain.removeLink('See [[n1]] first.\n', ['n1']), 'See [[n1]] first.\n');
+
+  // The starter guide from before Brain was redesigned shows the new text in every language.
+  const guide = 'knowledge-graph-guide';
+  const oldGuide = { id: guide, title: 'Knowledge Graph Guide', body: catalog.oldBrainGuide };
+  assert.equal(starter.starterNote('en', oldGuide).body, en['body_' + guide]);
+  assert.equal(starter.starterNote('bg', oldGuide).body, catalog.bg['body_' + guide]);
+  assert.equal(starter.starterNote('bg', { ...oldGuide, body: oldGuide.body + ' mine' }).body, oldGuide.body + ' mine');
+
+  const tk = load('lib/tasks.ts');
+  const day = '2026-12-22';
+  const next = '2026-12-23';
+  const seen = (body, today = day) => tk.parseTasks(body, today).map(x => [x.text, x.done, x.tag, x.heading]);
+  assert.deepEqual(seen('Check strategy #hot\n- [ ] playbook\n- [x] backtest #horizon\n\n\n- [ ] alone #hotel'), [
+    ['playbook', false, 'hot', 'Check strategy'], ['backtest', true, 'horizon', 'Check strategy'], ['alone #hotel', false, null, '']]);
+  assert.equal(tk.toggleTaskLine('a\n- [ ] b', 1, day), 'a\n- [x] b');
+  assert.equal(tk.toggleTaskLine('* [X] b', 0, day), '* [ ] b');
+  assert.equal(tk.toggleTaskLine('a\n- [ ] b', 0, day), 'a\n- [ ] b', 'a line that is no task stays as it is');
+  const ticked = tk.toggleTaskLine('- [ ] b #daily', 0, day);
+  assert.equal(ticked, '- [x] b #daily ✅ 2026-12-22');
+  assert.deepEqual([seen(ticked)[0][1], seen(ticked, next)[0][1]], [true, false]);
+  assert.equal(seen(ticked)[0][0], 'b');
+  assert.equal(tk.toggleTaskLine(ticked, 0, day), '- [ ] b #daily');
+  assert.equal(tk.toggleTaskLine(ticked, 0, next), '- [x] b #daily ✅ 2026-12-23');
+  assert.deepEqual(seen('- [x] old #daily'), [['old', true, 'daily', '']], 'a tick without a date is kept');
+  assert.deepEqual(seen('- [x] mine ✅ 2026-01-01'), [['mine ✅ 2026-01-01', true, null, '']], 'other dates are not touched');
+  assert.equal(tk.setTaskTag('- [ ] b #hot', 0, 'horizon', day), '- [ ] b #horizon');
+  assert.equal(tk.setTaskTag('- [ ] b #hot #other', 0, null, day), '- [ ] b #other');
+  assert.equal(tk.setTaskTag('- [x] b', 0, 'daily', day), '- [x] b #daily ✅ 2026-12-22');
+  assert.equal(tk.setTaskTag(ticked, 0, 'hot', next), '- [ ] b #hot', 'open again today, so it stays open');
+  assert.equal(tk.setTaskTag('T\n- [x] a\n- [ ] b', 0, 'daily', day), 'T #daily\n- [x] a ✅ 2026-12-22\n- [ ] b');
+  assert.equal(tk.editTaskText(ticked, 0, ' new  words '), '- [x] new words #daily ✅ 2026-12-22');
+  assert.equal(tk.editTaskText('- [ ] b', 0, '  '), '- [ ] b');
+  assert.equal(tk.addTaskUnder('- [ ] a #hot', 0, 'b'), 'a #hot\n- [ ] b');
+  assert.equal(tk.addTaskUnder('T\n- [ ] a\n- [ ] b\nend', 1, 'c'), 'T\n- [ ] a\n- [ ] b\n- [ ] c\nend');
+  assert.deepEqual(seen(tk.addTaskUnder('- [ ] a\n- [ ] b\n- [ ] c', 1, 'x')).map(x => [x[0], x[3]]), [['a', ''], ['x', 'b'], ['c', '']]);
+  assert.equal(tk.removeTaskLine('T\n- [ ] a', 1), '');
+  assert.equal(tk.removeTaskLine('T\n- [ ] a\n- [ ] b', 1), 'T\n- [ ] b');
+  assert.equal(tk.removeTaskLine('Text\n\nT\n- [ ] a', 3), 'Text\n\nT');
+  assert.equal(tk.newTaskBody(' call ', 'hot'), '- [ ] call #hot');
+  assert.equal(tk.newTaskBody('T\na\n- b\n\n- [ ] c', 'daily'), 'T #daily\n- [ ] a\n- [ ] b\n- [ ] c');
+  assert.equal(tk.newTaskBody('- a\n2. b'), '- [ ] a\n- [ ] b');
+  assert.equal(tk.newTaskBody(' \n '), '');
+  assert.equal(tk.plainText('**Open** [[a|Map]] and [[b]] `x` [y](http://z)'), 'Open Map and b x y');
+
+  const cats = [{ id: 'tr', name: 'Trading' }, { id: 'ai', name: 'AI' }, { id: 'so', name: 'Social' }];
+  const tRooms = [
+    { id: 'to-do-list', category: 'tr', name: 'To do list', literalName: true }, { id: 'edge', category: 'tr', name: 'Edge' },
+    { id: 'to-do-list-2', category: 'ai', name: 'to do list', literalName: true }, { id: 'posts', category: 'so', name: 'Posts' }];
+  const isTodo = (room) => tk.isTodoRoom({ category: 'x', ...room });
+  assert.deepEqual([{ id: 'to-do-list', name: 'задачи' }, { id: 'x', name: 'To-do', literalName: true },
+    { id: 'to-do-list', name: 'Shopping', literalName: true }, { id: 'x', name: 'Задачи', literalName: true, todo: true },
+    { id: 'to-do-list', name: 'to-do-list', todo: false }].map(isTodo), [true, true, false, true, false]);
+  assert.equal(tk.todoTarget(tRooms, 'edge'), 'to-do-list');
+  assert.equal(tk.todoTarget(tRooms, 'to-do-list-2'), 'to-do-list-2');
+  assert.equal(tk.todoTarget(tRooms, 'posts'), 'posts', 'with several lists, a section without one keeps its own tasks');
+  assert.equal(tk.todoTarget(tRooms.filter(c => c.id !== 'to-do-list-2'), 'posts'), 'to-do-list', 'a single list serves every room');
+  const entry = (id, channel, created, body) => ({ id, channel, created, body });
+  const groups = tk.taskSections([
+    entry('1', 'edge', '2026-12-20', '- [ ] older'), entry('2', 'to-do-list', '2026-12-21', '- [ ] newer\n- [x] ready'),
+    entry('3', 'edge', '2026-12-19', '- [ ] first #hot'), entry('4', 'gone', '2026-12-21', '- [ ] lost'),
+    entry('5', 'posts', '2026-12-21', 'no tasks')], tRooms, cats, day);
+  assert.deepEqual(groups.map(g => [g.id, g.room?.id, g.rows.map(r => r.text)]), [
+    ['tr', 'to-do-list', ['first', 'newer', 'ready', 'older']], ['ai', 'to-do-list-2', []], ['so', undefined, []], ['', undefined, ['lost']]]);
+  console.log('Task tags, daily reset, lists and sections passed.');
+
   const checklist = { id: 'm_tour_checklist', body: en.m_tour_checklist, tasks: [{ line: 2, done: false }] };
   const rooms = { categories: [{ id: 'ideas-work', name: en['ideas-work'] }],
     channels: [{ id: 'ideas', name: 'My ideas', description: en.desc_ideas }] };
@@ -380,7 +482,7 @@ async function test() {
     removeItem: key => storage.delete(key),
   };
 
-  const offlineStore = load('lib/offlineStore.ts');
+  const offlineStore = load('lib/offlineStore.ts', { './tasks': load('lib/tasks.ts') });
   assert.match(offlineStore.localIsoNow(), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
   assert.match(offlineStore.newLocalId(), /^offline-\d+-[a-z0-9]+$/);
   assert.equal(offlineStore.memoKeyLocal('offline-123-abc'), 'offline_123_abc');

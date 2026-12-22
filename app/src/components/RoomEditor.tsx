@@ -3,6 +3,7 @@ import { Ban, BookOpen, CheckSquare, Compass, Inbox, Layers, Lightbulb, Sparkles
 import type { Category, Channel, ChannelsDoc, UILanguage } from '../types';
 import { t } from '../lib/i18n';
 import { api } from '../api';
+import { isTodoRoom } from '../lib/tasks';
 
 const colors = ['#e5a94c', '#f59e0b', '#34c98b', '#10b981', '#2dd4bf', '#38bdf8', '#60a5fa', '#818cf8', '#a78bfa', '#c084fc', '#f26878'];
 const shapes = { dot: '●', ring: '○', square: '■', diamond: '◆', star: '★', heart: '♥', triangle: '▲', hashmark: '#' };
@@ -34,6 +35,8 @@ export function RoomEditor({ lang, target, defaultColor, onClose, onSaved }: {
   const [color, setColor] = React.useState(item?.color || defaultColor);
   const initialIcon = item?.icon === 'hash' ? 'dot' : item?.icon;
   const [icon, setIcon] = React.useState(initialIcon || (room ? 'dot' : 'none'));
+  const wasTodo = target.kind === 'room' && isTodoRoom(target.item);
+  const [todo, setTodo] = React.useState(wasTodo);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   const title = t(lang, item ? (room ? 'editRoom' : 'editGroup') : (room ? 'newChannel' : 'newCategory'));
@@ -55,9 +58,10 @@ export function RoomEditor({ lang, target, defaultColor, onClose, onSaved }: {
       if (target.kind === 'room') {
         if (item) {
           const changes = description === originalDesc ? patch : { ...patch, description: description.trim() };
-          onSaved((await api.updateChannel(item.id, changes)).channelsDoc);
+          // Saved also when only the name changed, so renaming a list does not turn it off.
+          onSaved((await api.updateChannel(item.id, todo || wasTodo ? { ...changes, todo } : changes)).channelsDoc);
         } else {
-          const res = await api.createChannel({ ...style, name: name.trim(), category: target.category, description: description.trim() });
+          const res = await api.createChannel({ ...style, name: name.trim(), category: target.category, description: description.trim(), ...(todo ? { todo } : {}) });
           onSaved(res.channelsDoc, res.channel.id);
         }
       } else {
@@ -90,6 +94,10 @@ export function RoomEditor({ lang, target, defaultColor, onClose, onSaved }: {
       </label>
       {room && <label className="field-label">{t(lang, 'description')}
         <input className="field-input" value={description} placeholder={t(lang, 'descriptionPh')} onChange={e => setDescription(e.target.value)} />
+      </label>}
+      {room && <label className="todo-room-check">
+        <input type="checkbox" checked={todo} onChange={e => setTodo(e.target.checked)} />
+        <span>{t(lang, 'todoIsRoom')}<small>{t(lang, 'todoIsRoomHint')}</small></span>
       </label>}
       <div className="field-label">{t(lang, 'marker')}
         <div className="mark-grid">

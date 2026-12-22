@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  Category,
   Channel,
   CustomHomeWidget,
   CustomWidgetKind,
@@ -38,7 +39,9 @@ import { readItems, scheduleRows, timeLabel } from '../lib/calendar';
 import { HeatmapCalendar } from './HeatmapCalendar';
 import { buildTimestampUrl } from './RichLinkCard';
 import { localeOf, t, type MessageKey } from '../lib/i18n';
-import { toIsoDate, toggleTaskLine } from '../lib/tts';
+import { toIsoDate } from '../lib/tts';
+import { plainText, taskSections, toggleTaskLine, type TaskRow } from '../lib/tasks';
+import { HotBadge, TaskInput } from './TodoList';
 
 export const DEFAULT_HOME_CONFIG: HomeConfig = {
   title: 'Verriera Notes',
@@ -103,6 +106,7 @@ interface HomeViewProps {
   onHabitQueue: () => void;
   settings: Settings;
   channels: Channel[];
+  categories: Category[];
   memos: Memo[];
   notes: Note[];
   stats: StatsData;
@@ -116,6 +120,8 @@ interface HomeViewProps {
   syncVersion: number;
   onStatsChange: (stats: StatsData) => void;
   onOpenShare: () => void;
+  /** Make a to-do room in a section that has none; resolves to its id. */
+  onAddTodoList: (category: string) => Promise<string>;
   onCreateMemo: (payload: Partial<Memo> & { body: string }, draftKey?: string) => Promise<boolean>;
   onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
   onToast: (msg: string) => void;
@@ -229,6 +235,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   scopeId, onHabitQueue,
   settings,
   channels,
+  categories,
   memos,
   stats,
   onUpdateSettings,
@@ -241,6 +248,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   syncVersion,
   onStatsChange,
   onOpenShare,
+  onAddTodoList,
   onCreateMemo,
   onUpdateMemo,
   onToast,
@@ -304,7 +312,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       else localStorage.removeItem('verriera.quickDraft');
     } catch { if (quickText) onToast(t(lang, 'volatileDraft')); }
   }, [quickText, quickCh, onToast, lang]);
-  const [taskInput, setTaskInput] = React.useState('');
+  const [pickedSection, setPickedSection] = React.useState(() => {
+    try { return localStorage.getItem('verriera.taskSection') || ''; } catch { return ''; }
+  });
   const [routineInput, setRoutineInput] = React.useState('');
 
   // Drag-and-drop state
@@ -481,27 +491,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
     finally { setQuickSaving(false); }
   };
 
-  const handleAddTask = async () => {
-    if (!taskInput.trim()) return;
-    const taskRoom =
-      channels.find((c) => c.id === 'to-do-list' || c.name.includes('to-do'))?.id ||
-      channels[0]?.id ||
-      'inbox';
+  // Every section's tasks, except the sections kept off Home. Daily ones join the Daily Routine
+  // and Horizon ones stay in their list.
+  const sections = React.useMemo(() => taskSections(memos, channels, categories, todayIso), [memos, channels, categories, todayIso]);
+  const homeSections = sections.filter((s) => s.category?.tasksHome !== false);
+  const dailyTasks = homeSections.flatMap((s) => s.rows.filter((r) => r.tag === 'daily').map((row) => ({ row, section: s })));
+  const taskBoxes = homeSections
+    .map((s) => ({ ...s, rows: s.rows.filter((r) => !r.done && r.tag !== 'daily' && r.tag !== 'horizon') }))
+    .filter((s) => s.rows.length);
+  const openCount = taskBoxes.reduce((n, s) => n + s.rows.length, 0);
+  const withList = sections.filter((s) => s.room);
+  const withoutList = sections.filter((s) => s.category && !s.room);
+  const taskSection = [...withList, ...withoutList].find((s) => s.id === pickedSection) || withList[0] || withoutList[0];
+  const tickTask = (row: TaskRow) => void onUpdateMemo(row.memo.id, { body: toggleTaskLine(row.memo.body, row.line, todayIso) });
+  const handleAddTask = async (body: string) => {
     try {
-      await onCreateMemo({ channel: taskRoom, body: `- [ ] ${taskInput.trim()}`, kind: 'task' });
-      setTaskInput('');
-    } catch (err: any) { onToast(err.message); }
+      const room = taskSection?.room?.id || (taskSection ? await onAddTodoList(taskSection.id) : 'inbox');
+      return await onCreateMemo({ channel: room, body, kind: 'task' });
+    } catch (err: any) { onToast(err.message); return false; }
   };
-
-  const openTasks = React.useMemo(() => {
-    const list: { memo: Memo; line: number; text: string }[] = [];
-    for (const m of memos) {
-      for (const task of m.tasks) {
-        if (!task.done) list.push({ memo: m, line: task.line, text: task.text });
-      }
-    }
-    return list;
-  }, [memos]);
 
   const recentHighlights = React.useMemo(() => {
     const out: { id: string; quote: string; note?: string; timestamp?: string; url?: string; channel: string }[] = [];
@@ -672,7 +680,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
     if (id === 'routine') {
       // Count only ticks of items still in the list.
-      const doneCount = cfg.routine.filter((_, i) => routineDone[i]).length;
+      const doneCount = cfg.routine.filter((_, i) => routineDone[i]).length + dailyTasks.filter((d) => d.row.done).length;
       return wrapCard(
         id,
         t(lang, 'widgetRoutine'),
@@ -681,7 +689,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="hm-card-label">
             <span>{t(lang, 'dailyRoutine')}</span>
             <span className="hm-meta-num">
-              {doneCount}/{cfg.routine.length}
+              {doneCount}/{cfg.routine.length + dailyTasks.length}
             </span>
           </div>
           <div className="hm-list">
@@ -704,6 +712,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onClick={() => void removeRoutineItem(idx)}
                 >
                   <Trash2 size={11} />
+                </button>
+              </div>
+            ))}
+            {dailyTasks.map(({ row, section }) => (
+              <div key={`${row.memo.id}_${row.line}`} className="hm-row">
+                <input type="checkbox" checked={row.done} aria-label={plainText(row.text)} onChange={() => tickTask(row)} />
+                <span className={`hm-task-txt ${row.done ? 'done' : ''}`}>{plainText(row.text)}</span>
+                <button type="button" className="hm-ch-link" onClick={() => onOpenStream(section.room?.id || row.memo.channel)}>
+                  {section.category?.name || t(lang, 'todoOther')}
                 </button>
               </div>
             ))}
@@ -758,52 +775,66 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
 
     if (id === 'tasks') {
+      const limit = taskBoxes.length > 2 ? 3 : 6;
       return wrapCard(
         id,
         t(lang, 'widgetTasks'),
-        '',
+        taskBoxes.length > 1 ? 'hm-tasks-wide' : '',
         <>
           <div className="hm-card-label">
             <span>{t(lang, 'openTasks')}</span>
-            <span className="hm-meta-num">{openTasks.length}</span>
+            <span className="hm-meta-num">{openCount}</span>
           </div>
-          <div className="hm-inline-add" style={{ marginTop: 0, marginBottom: 10 }}>
-            <input
-              placeholder={t(lang, 'addTaskPh')}
-              value={taskInput}
-              onChange={(e) => setTaskInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAddTask();
-              }}
-            />
-            <button type="button" onClick={handleAddTask}>
-              {t(lang, 'addTask')}
-            </button>
-          </div>
-          <div className="hm-list">
-            {openTasks.length === 0 ? (
-              <div className="hm-muted">{t(lang, 'allCaughtUp')}</div>
-            ) : (
-              openTasks.slice(0, 7).map((tk, i) => (
-                <div key={`${tk.memo.id}_${tk.line}_${i}`} className="hm-row">
-                  <input
-                    type="checkbox"
-                    onChange={() =>
-                      onUpdateMemo(tk.memo.id, { body: toggleTaskLine(tk.memo.body, tk.line) })
-                    }
-                  />
-                  <span className="hm-task-txt">{tk.text}</span>
-                  <button
-                    type="button"
-                    className="hm-ch-link"
-                    onClick={() => onOpenStream(tk.memo.channel)}
-                  >
-                    #{channels.find(c => c.id === tk.memo.channel)?.name || tk.memo.channel}
-                  </button>
-                </div>
-              ))
+          <TaskInput lang={lang} onAdd={handleAddTask}>
+            {sections.length > 0 && (
+              <select className="todo-pick" aria-label={t(lang, 'taskSection')} title={t(lang, 'taskSection')}
+                value={taskSection?.id || ''}
+                onChange={(e) => {
+                  setPickedSection(e.target.value);
+                  try { localStorage.setItem('verriera.taskSection', e.target.value); } catch { /* storage unavailable */ }
+                }}>
+                {withList.map((s) => <option key={s.id} value={s.id}>{s.category!.name}</option>)}
+                {/* The list is made when the first task is added, not when the section is picked. */}
+                {withoutList.length > 0 && (
+                  <optgroup label={t(lang, 'todoStartList')}>
+                    {withoutList.map((s) => <option key={s.id} value={s.id}>{s.category!.name}</option>)}
+                  </optgroup>
+                )}
+              </select>
             )}
-          </div>
+          </TaskInput>
+          {taskBoxes.length === 0 ? (
+            <div className="hm-muted">{t(lang, 'allCaughtUp')}</div>
+          ) : (
+            <div className={`hm-task-boxes ${taskBoxes.length === 2 || taskBoxes.length === 4 ? 'pairs' : ''}`}>
+              {taskBoxes.map((s) => {
+                const open = () => onOpenStream(s.room?.id || s.rows[0].memo.channel);
+                return (
+                  <div key={s.id} className="hm-task-box">
+                    <button type="button" className="hm-task-head" onClick={open}>
+                      <span>{s.category?.name || t(lang, 'todoOther')}</span>
+                      <span className="hm-meta-num">{s.rows.length}</span>
+                    </button>
+                    {s.rows.slice(0, limit).map((row) => (
+                      <div key={`${row.memo.id}_${row.line}`} className="hm-row">
+                        <input type="checkbox" checked={false} aria-label={plainText(row.text)} onChange={() => tickTask(row)} />
+                        <span className="hm-task-txt">
+                          {plainText(row.text)}
+                          {row.heading && <small>{plainText(row.heading)}</small>}
+                        </span>
+                        {row.tag === 'hot' && <HotBadge lang={lang} />}
+                      </div>
+                    ))}
+                    {s.rows.length > limit && (
+                      <button type="button" className="hm-task-more" onClick={open}>
+                        {t(lang, 'todoMore').replace('{count}', String(s.rows.length - limit))}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </>
       );
     }

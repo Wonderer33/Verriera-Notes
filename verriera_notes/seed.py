@@ -61,7 +61,7 @@ def seed_vault_if_empty() -> None:
             "created": ts(0, 9, 0),
             "pinned": True,
             "kind": "text",
-            "body": "**Welcome to Verriera Notes!** This starter workspace is a short interactive tour so you can explore right away — **feel free to edit or delete any starter item** once you're ready.\n\n**4 Connected Views (top-left):**\n- **Stream** — fast themed rooms for writing, checklists, images, and voice\n- **Brain** — live knowledge graph + resizable Markdown **Note Studio**\n- **Canvas** — freeform visual maps with boxes, diamonds, and smart snapped arrows\n- **Calendar** — daily notes, activity dates, and a roll-up of all open tasks\n\nStart with the visual tour: [[Verriera Notes - How Everything Connects]] · Read: [[Verriera Notes Overview]] #guide #verriera-notes",
+            "body": "**Welcome to Verriera Notes!** This starter workspace is a short interactive tour so you can explore right away — **feel free to edit or delete any starter item** once you're ready.\n\n**4 Connected Views (top-left):**\n- **Stream** — fast themed rooms for writing, checklists, images, and voice\n- **Brain** — live knowledge graph + resizable Markdown **note panel**\n- **Canvas** — freeform visual maps with boxes, diamonds, and smart snapped arrows\n- **Calendar** — daily notes, activity dates, and a roll-up of all open tasks\n\nStart with the visual tour: [[Verriera Notes - How Everything Connects]] · Read: [[Verriera Notes Overview]] #guide #verriera-notes",
         },
         {
             "id": "m_tour_controls",
@@ -77,7 +77,7 @@ def seed_vault_if_empty() -> None:
             "created": ts(0, 9, 20),
             "pinned": True,
             "kind": "task",
-            "body": "**First 5 Minutes (try checking items off!):**\n- [x] Launch Verriera Notes\n- [ ] Open [[Verriera Notes - How Everything Connects]] and drag a box — watch its arrows follow!\n- [ ] Switch to **Brain**, drag nodes, and resize **Note Studio** using the divider line\n- [ ] Toggle **Screen Pen (`Alt+P`)** and try box-selecting strokes with **`V`**\n- [ ] Click **Voice** (or **Record Clip**) below and try **Read Aloud** on any entry #guide #tasks",
+            "body": "**First 5 Minutes (try checking items off!):**\n- [x] Launch Verriera Notes\n- [ ] Open [[Verriera Notes - How Everything Connects]] and drag a box — watch its arrows follow!\n- [ ] Switch to **Brain**, drag nodes, and resize **note panel** using the divider line\n- [ ] Toggle **Screen Pen (`Alt+P`)** and try box-selecting strokes with **`V`**\n- [ ] Click **Voice** (or **Record Clip**) below and try **Read Aloud** on any entry #guide #tasks",
         },
         {
             "id": "m_tour_idea",
@@ -135,7 +135,7 @@ Welcome! **Verriera Notes** is your local-first workspace for capturing thoughts
 
 ## The 4 Views
 1. **Stream** — themed rooms on the left for fast writing, checklists, images, voice clips, and quick sorting.
-2. **Brain** — an interactive knowledge graph linking every room, note, canvas, tag, and daily entry alongside a resizable Markdown **Note Studio**.
+2. **Brain** — an interactive knowledge graph linking every room, note, canvas, tag, and daily entry alongside a resizable Markdown **note panel**.
 3. **Canvas** — freeform visual boards with rectangles, diamonds, ellipses, frames, freehand drawing, linked entry cards, and smart arrows that stay connected when you move boxes.
 4. **Calendar** — monthly overview with daily notes (`vault/daily/YYYY-MM-DD.md`) and all open tasks rolled up in one place.
 
@@ -156,14 +156,14 @@ Everything here is ordinary user data — rename, edit, archive, or delete any s
         "channel": "insights",
         "body": """# Knowledge Graph Guide
 
-Every time you write `[[Note Title]]` or `#tag` anywhere in Verriera Notes, the **Brain** view builds connections automatically.
+**Brain** puts everything you write on one map. Each colour is a section, each dot is something you wrote, and a bright line joins two ideas you connected.
 
 ## Tips
-- **Hover** any node to spotlight its neighbors and dim unrelated clutter.
-- **Drag** nodes around to explore clusters; scroll to zoom and drag empty space to pan.
-- Use **Local 1-hop / 2-hop** to focus around the note you're currently editing.
-- **Drag the vertical divider** between the graph and **Note Studio** to make the editor as wide as you want (double-click to reset).
-- Click **LLM Bundle** in the top bar anytime to copy a clean Markdown map of your whole workspace (`vault/AGENTS.md` + `INDEX.md` + canvas outlines).
+- **Click** a dot to read it beside the map. **Open** takes you to where it is stored.
+- Choose **Connect to…** to join two ideas. Links you type yourself, such as [[Verriera Notes Overview]], count too.
+- **Drag** to move the map and scroll or pinch to zoom.
+- **View** sets what the map shows and how it looks.
+- **For your AI** copies your notes for an AI assistant, so it knows what you are working on. You choose what it gets.
 
 Connected: [[Verriera Notes Overview]] · [[Visual Thinking & Canvas]] #guide #graph
 """,
@@ -206,7 +206,7 @@ Try the tour board: [[Verriera Notes - How Everything Connects]] · [[Idea to Ac
 
             # 4 Main Pillar Boxes
             {"id": "p_stream", "type": "rect", "x": 60, "y": 165, "w": 185, "h": 64, "text": "1. STREAM\nRooms, Text & Voice", "stroke": "#34c98b", "fill": "rgba(52,201,139,0.14)", "strokeWidth": 1.8},
-            {"id": "p_brain", "type": "rect", "x": 305, "y": 165, "w": 185, "h": 64, "text": "2. BRAIN\nGraph & Note Studio", "stroke": "#a78bfa", "fill": "rgba(167,139,250,0.14)", "strokeWidth": 1.8},
+            {"id": "p_brain", "type": "rect", "x": 305, "y": 165, "w": 185, "h": 64, "text": "2. BRAIN\nGraph & Notes", "stroke": "#a78bfa", "fill": "rgba(167,139,250,0.14)", "strokeWidth": 1.8},
             {"id": "p_canvas", "type": "rect", "x": 550, "y": 165, "w": 185, "h": 64, "text": "3. CANVAS\nBoxes & Smart Arrows", "stroke": "#38bdf8", "fill": "rgba(56,189,248,0.14)", "strokeWidth": 1.8},
             {"id": "p_cal", "type": "rect", "x": 795, "y": 165, "w": 185, "h": 64, "text": "4. CALENDAR\nDaily Notes & Tasks", "stroke": "#f59e0b", "fill": "rgba(245,158,11,0.14)", "strokeWidth": 1.8},
 
@@ -230,7 +230,7 @@ Try the tour board: [[Verriera Notes - How Everything Connects]] · [[Idea to Ac
             # Bottom row: Tools + Linked Entry Card + Local Storage
             {"id": "t_pen", "type": "rect", "x": 65, "y": 520, "w": 205, "h": 68, "text": "SCREEN PEN (Alt+P)\nDraw over any view\nPERM stays after restart", "stroke": "#f26878", "fill": "rgba(242,104,120,0.12)", "strokeWidth": 1.7},
             {"id": "t_memo", "type": "memo", "x": 330, "y": 505, "w": 270, "h": 100, "text": "Welcome to Verriera Notes! This is a live linked entry card. Double-click it to jump straight back to #start-here.", "memoId": "m_tour_welcome", "stroke": "#e5a94c", "fill": "rgba(24,28,38,0.95)", "strokeWidth": 1.5},
-            {"id": "t_vault", "type": "rect", "x": 660, "y": 520, "w": 320, "h": 68, "text": "LOCAL vault/ FOLDER\nPlain Markdown + JSON files\nReady for any AI assistant (LLM Bundle)", "stroke": "#94a3b8", "fill": "rgba(148,163,184,0.10)", "strokeWidth": 1.6, "dashed": True},
+            {"id": "t_vault", "type": "rect", "x": 660, "y": 520, "w": 320, "h": 68, "text": "LOCAL vault/ FOLDER\nPlain Markdown + JSON files\nReady for any AI assistant (For your AI)", "stroke": "#94a3b8", "fill": "rgba(148,163,184,0.10)", "strokeWidth": 1.6, "dashed": True},
 
             # Dashed feedback link
             {"id": "a_fb", "type": "arrow", "fromId": "w_4", "toId": "t_vault", "x": 845, "y": 419, "x2": 820, "y2": 520, "stroke": "#94a3b8", "strokeWidth": 1.5, "dashed": True, "label": "auto-saved"},

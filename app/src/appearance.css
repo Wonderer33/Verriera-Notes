@@ -44,9 +44,6 @@
 .topbar .icon-btn[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
 
 .settings-body > * { flex-shrink: 0; }
-[data-scheme="light"] .graph-hud .pill-tab { background: var(--bg-surface); color: var(--text-primary); }
-[data-scheme="light"] .graph-hud .pill-tab.active { background: var(--accent); color: white; }
-[data-scheme="light"] .graph-hud .pill-tab:hover { outline: 2px solid var(--accent); }
 [data-scheme="light"] .hm-card { background: var(--bg-surface); border-color: var(--border); }
 [data-scheme="light"] :is(.ch-row, .pill-tab).active { background: var(--bg-active); }
 [data-theme^="High Contrast"] :is(.hm-card, .ctx-menu, .ctx-submenu, .pill-tab.active) { border-color: var(--border); }
@@ -128,7 +125,6 @@
 [data-density="comfortable"] .mode-btn { height: 38px; }
 
 .note-preview { flex: 1; overflow: auto; padding: 14px 16px; }
-.note-pane > :first-child { flex-wrap: wrap; }
 [data-page="true"] .note-preview { background: var(--bg-app); }
 [data-page="true"] .note-preview .md-body {
   margin: 0 auto;

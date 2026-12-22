@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, FolderPlus, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, FolderPlus, ListTodo, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { Category, UILanguage } from '../types';
 import { t, type MessageKey } from '../lib/i18n';
 import type { Step } from '../lib/roomOrder';
@@ -13,6 +13,9 @@ interface CategoryContextMenuProps {
   onClose: () => void;
   onNewChannel: (categoryId: string) => void;
   onRename: (cat: Category) => void;
+  hasTodoList?: boolean;
+  /** Open this section's to-do list, or add one. */
+  onTodoList?: (cat: Category) => void;
   onCreateCategory: () => void;
   onDelete: (cat: Category) => void;
   onRefresh?: () => void;
@@ -58,6 +61,8 @@ export const CategoryContextMenu: React.FC<CategoryContextMenuProps> = ({
   onClose,
   onNewChannel,
   onRename,
+  hasTodoList,
+  onTodoList,
   onCreateCategory,
   onDelete,
   onRefresh,
@@ -127,6 +132,12 @@ export const CategoryContextMenu: React.FC<CategoryContextMenuProps> = ({
             <Plus size={14} className="ctx-ico" />
             <span>{t(lang, 'newChannel')}</span>
           </button>
+          {onTodoList && (
+            <button type="button" role="menuitem" className="ctx-item" onClick={() => { onClose(); onTodoList(category); }}>
+              <ListTodo size={14} className="ctx-ico" />
+              <span>{t(lang, hasTodoList ? 'todoOpenList' : 'todoAddList')}</span>
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"

@@ -1,837 +1,550 @@
-import { starterGraphLabel, starterLink } from '../lib/starter';
 import React from 'react';
 import {
-  BookOpen,
-  Eye,
-  FilePlus2,
-  FolderInput,
-  Link2,
-  PanelRightClose,
-  PanelRightOpen,
-  Printer,
-  RefreshCw,
-  Save,
-  Search,
-  Share2,
-  Trash2,
-  Volume2,
-  VolumeX,
+  ArrowLeft, BookOpen, Calendar, ExternalLink, FilePlus2, FileText, FolderInput, Hash, HelpCircle, Layers, Link2, MessageSquare,
+  PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, SlidersHorizontal, Sparkles, Tag, Workflow, X,
 } from 'lucide-react';
-import type { Channel, GraphData, GraphNode, Note, Settings } from '../types';
+import type { CanvasSummary, Category, Channel, Doc, GraphData, GraphNode, Memo, Note, Settings } from '../types';
 import { api } from '../api';
-import { appConfirm } from './AppDialog';
-import { MarkdownView } from './MarkdownView';
-import { useTTS } from '../lib/tts';
+import {
+  DEFAULT_VIEW, LOOKS, addLink, findTarget, insideOf, linkedTo, readView, removeLink, sectionColors, sectionsOf, visibleGraph,
+  type Look, type MapView,
+} from '../lib/brain';
+import { t, type MessageKey } from '../lib/i18n';
+import { starterGraphLabel } from '../lib/starter';
 import { useColumnResize } from '../lib/useColumnResize';
-import { t } from '../lib/i18n';
-import { downloadSharePack } from './SharePackModal';
+import { BrainMap, type BrainMapHandle } from './BrainMap';
+import { BrainNote } from './BrainNote';
+import { MarkdownView } from './MarkdownView';
+import { Modal, entryText } from './SendToDialogs';
 
 interface BrainViewProps {
   notes: Note[];
   rawNotes: Note[];
+  memos: Memo[];
+  rawMemos: Memo[];
+  canvases: CanvasSummary[];
+  categories: Category[];
   channels: Channel[];
   activeNoteId: string | null;
   settings: Settings;
+  scopeId: string;
   onSelectNote: (id: string | null) => void;
   onNotesChanged: () => Promise<void>;
+  onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
+  onOpenMemo: (channel: string, id: string) => void;
   onOpenChannel: (slug: string) => void;
   onOpenCanvas: (slug: string) => void;
   onOpenDoc: (id: string) => void;
   onOpenDaily: (date: string) => void;
   onWikilink: (target: string) => void;
   onTag: (tag: string) => void;
+  onForAi: () => void;
   onToast: (msg: string) => void;
 }
 
+const KIND: Record<GraphNode['type'], MessageKey> = {
+  section: 'brainSection', channel: 'brainRoom', note: 'brainNote', doc: 'brainDoc', canvas: 'canvas',
+  memo: 'brainEntry', daily: 'brainDay', tag: 'brainTag', concept: 'brainNoPage',
+};
+const ICON: Record<GraphNode['type'], React.ElementType> = {
+  section: Layers, channel: Hash, note: BookOpen, doc: FileText, canvas: Workflow, memo: MessageSquare, daily: Calendar, tag: Tag, concept: Link2,
+};
+const LOOK_NAME: Record<Look, MessageKey> = { glow: 'lookGlow', clean: 'lookClean', stars: 'lookStars' };
+const VIEW_KEY = 'verriera.brainView';
+const INTRO_KEY = 'verriera.brainIntroSeen';
+const NEW = 'new';
+/** Items whose text can hold a link. */
+const canLink = (n?: GraphNode | null) => !!n && (n.type === 'memo' || n.type === 'note' || n.type === 'doc');
+
+const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+const store = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* only this time */ } };
+
 export const BrainView: React.FC<BrainViewProps> = ({
-  notes,
-  channels,
-  rawNotes,
-  activeNoteId,
-  settings,
-  onSelectNote,
-  onNotesChanged,
-  onOpenChannel,
-  onOpenCanvas,
-  onOpenDoc,
-  onOpenDaily,
-  onWikilink,
-  onTag,
-  onToast,
+  notes, rawNotes, memos, rawMemos, canvases, categories, channels, activeNoteId, settings, scopeId, onSelectNote, onNotesChanged,
+  onUpdateMemo, onOpenMemo, onOpenChannel, onOpenCanvas, onOpenDoc, onOpenDaily, onWikilink, onTag, onForAi, onToast,
 }) => {
-  const [graph, setGraph] = React.useState<GraphData>({ nodes: [], edges: [] });
+  const lang = settings.uiLanguage || 'en';
+  const [data, setData] = React.useState<GraphData | null>(null);
   const [graphError, setGraphError] = React.useState<string | null>(null);
-  const [notePaneOpen, setNotePaneOpen] = React.useState(true);
-  const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const noteResize = useColumnResize({
+  const [view, setView] = React.useState<MapView>(() => readView(stored(VIEW_KEY)));
+  // An item on the map, a new note, or nothing: then the panel shows the start page.
+  const [selected, setSelected] = React.useState<string | null>(activeNoteId ? `note:${activeNoteId}` : null);
+  const [paneOpen, setPaneOpen] = React.useState(true);
+  const [viewOpen, setViewOpen] = React.useState(false);
+  const [intro, setIntro] = React.useState(() => stored(INTRO_KEY) !== '1');
+  const [connecting, setConnecting] = React.useState<GraphNode | null>(null);
+  const [importing, setImporting] = React.useState(false);
+  const [doc, setDoc] = React.useState<Doc | null>(null);
+  const mapRef = React.useRef<BrainMapHandle | null>(null);
+  const flushRef = React.useRef<(() => Promise<void>) | null>(null);
+  const boxRef = React.useRef<HTMLDivElement | null>(null);
+  const viewRef = React.useRef<HTMLDivElement | null>(null);
+  const paneSize = useColumnResize({
     storageKey: 'atrium.notePaneWidth',
-    defaultSize: 440,
+    defaultSize: 400,
     min: 280,
-    max: () => Math.max(420, Math.round((containerRef.current?.clientWidth || window.innerWidth) * 0.78)),
+    max: () => Math.max(420, Math.round((boxRef.current?.clientWidth || window.innerWidth) * 0.78)),
     direction: 'right',
   });
-  const [searchQ, setSearchQ] = React.useState('');
-  const [showMemos, setShowMemos] = React.useState(true);
-  const [showTags, setShowTags] = React.useState(true);
-  const [showDaily, setShowDaily] = React.useState(true);
-  const [localDepth, setLocalDepth] = React.useState<'global' | '1' | '2'>('global');
-  const [repulsion, setRepulsion] = React.useState(320);
 
-  const [hoveredId, setHoveredId] = React.useState<string | null>(null);
-  const [focusedNodeId, setFocusedNodeId] = React.useState<string | null>(null);
-
-  // Note Studio state
-  const activeNote = React.useMemo(
-    () => notes.find((n) => n.id === activeNoteId) || null,
-    [notes, activeNoteId]
-  );
-  const [title, setTitle] = React.useState('');
-  const [body, setBody] = React.useState('');
-  const [noteChannel, setNoteChannel] = React.useState('ideas');
-  const [previewMode, setPreviewMode] = React.useState(false);
-  const [dirty, setDirty] = React.useState(false);
-  const [showImport, setShowImport] = React.useState(false);
-  const [importPath, setImportPath] = React.useState('');
-  const [importing, setImporting] = React.useState(false);
-  const { speakingId, speak } = useTTS();
-  const lang = settings.uiLanguage || 'en';
-
-  React.useEffect(() => {
-    if (activeNote) {
-      setTitle(activeNote.title);
-      setBody(activeNote.body);
-      setNoteChannel(activeNote.channel);
-      setDirty(false);
-      setFocusedNodeId(`note:${activeNote.id}`);
-    }
-  }, [activeNote?.id]);
-
-  // A language switch must not discard an in-progress edit.
-  React.useEffect(() => {
-    if (activeNote && !dirty) {
-      setTitle(activeNote.title);
-      setBody(activeNote.body);
-    }
-  }, [lang, activeNote, dirty]);
-
-  const reloadGraph = React.useCallback(() => {
-    setGraphError(null);
-    api
-      .getGraph()
-      .then((data) => {
-        setGraph(data);
-        setGraphError(null);
-      })
-      .catch((err) => {
-        setGraphError(err?.message || 'Could not load graph');
-      });
-  }, []);
-
-  React.useEffect(() => {
-    reloadGraph();
-  }, [notes.length, reloadGraph]);
-
-  // Physics simulation canvas
-  const cvRef = React.useRef<HTMLCanvasElement | null>(null);
-  const simRef = React.useRef<{
-    nodes: (GraphNode & { x: number; y: number; vx: number; vy: number })[];
-    edges: { source: any; target: any; kind: string }[];
-    cam: { x: number; y: number; z: number };
-    dragNode: any;
-    panning: boolean;
-    lastMouse: [number, number];
-    moved: boolean;
-  }>({
-    nodes: [],
-    edges: [],
-    cam: { x: 0, y: 0, z: 1 },
-    dragNode: null,
-    panning: false,
-    lastMouse: [0, 0],
-    moved: false,
+  const setMap = (patch: Partial<MapView>) => setView((v) => {
+    const next = { ...v, ...patch };
+    store(VIEW_KEY, JSON.stringify(next));
+    return next;
   });
 
-  // Compute filtered subgraph
-  const filteredGraph = React.useMemo(() => {
-    let allowed = graph.nodes.filter((n) => {
-      if (!showMemos && n.type === 'memo') return false;
-      if (!showTags && n.type === 'tag') return false;
-      if (!showDaily && n.type === 'daily') return false;
-      return true;
-    });
-
-    if (localDepth !== 'global' && focusedNodeId) {
-      const hops = localDepth === '1' ? 1 : 2;
-      const keep = new Set<string>([focusedNodeId]);
-      for (let h = 0; h < hops; h++) {
-        for (const e of graph.edges) {
-          if (keep.has(e.source)) keep.add(e.target);
-          if (keep.has(e.target)) keep.add(e.source);
-        }
-      }
-      allowed = allowed.filter((n) => keep.has(n.id));
+  const reload = React.useCallback(async () => {
+    try {
+      const next = await api.getGraph();
+      // Keeps the map still when nothing changed.
+      setData((old) => old && JSON.stringify(old) === JSON.stringify(next) ? old : next);
+      setGraphError(null);
+    } catch (err: any) {
+      setGraphError(err?.message || t(lang, 'graphErrorTitle'));
     }
+  }, [lang]);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => void reload(), data ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [notes, rawMemos, channels, reload]);
 
-    const idSet = new Set(allowed.map((n) => n.id));
-    const edges = graph.edges.filter((e) => idSet.has(e.source) && idSet.has(e.target));
-    return { nodes: allowed.map(n => ({ ...n, label: starterGraphLabel(lang, n) })), edges };
-  }, [graph, lang, showMemos, showTags, showDaily, localDepth, focusedNodeId]);
+  // Opened from somewhere else, such as search or a [[link]].
+  React.useEffect(() => {
+    if (activeNoteId) { setSelected(`note:${activeNoteId}`); setPaneOpen(true); }
+  }, [activeNoteId]);
+  React.useEffect(() => () => onSelectNote(null), []);
 
   React.useEffect(() => {
-    const prevMap = new Map(simRef.current.nodes.map((n) => [n.id, n]));
-    const simNodes = filteredGraph.nodes.map((n, i) => {
-      const old = prevMap.get(n.id);
-      if (old) return { ...n, x: old.x, y: old.y, vx: old.vx, vy: old.vy };
-      const angle = (i / Math.max(1, filteredGraph.nodes.length)) * Math.PI * 2;
-      const radius = n.type === 'hub' ? 0 : n.type === 'channel' ? 130 : n.type === 'note' || n.type === 'doc' || n.type === 'canvas' ? 210 : 280;
-      return {
-        ...n,
-        x: Math.cos(angle) * radius + (Math.random() - 0.5) * 35,
-        y: Math.sin(angle) * radius + (Math.random() - 0.5) * 35,
-        vx: 0,
-        vy: 0,
-      };
-    });
-    const byId = new Map(simNodes.map((n) => [n.id, n]));
-    const simEdges = filteredGraph.edges
-      .map((e) => ({ source: byId.get(e.source), target: byId.get(e.target), kind: e.kind }))
-      .filter((e) => e.source && e.target);
-    simRef.current.nodes = simNodes;
-    simRef.current.edges = simEdges;
-  }, [filteredGraph]);
-
-  // Animation loop
-  React.useEffect(() => {
-    let raf = 0;
-    const step = () => {
-      const cv = cvRef.current;
-      if (cv) {
-        const dpr = window.devicePixelRatio || 1;
-        const W = cv.clientWidth,
-          H = cv.clientHeight;
-        if (cv.width !== Math.floor(W * dpr) || cv.height !== Math.floor(H * dpr)) {
-          cv.width = Math.floor(W * dpr);
-          cv.height = Math.floor(H * dpr);
-        }
-        const ctx = cv.getContext('2d')!;
-        const s = simRef.current;
-        const nodes = s.nodes;
-        const edges = s.edges;
-
-        // Physics
-        const kRep = repulsion * 12;
-        for (let i = 0; i < nodes.length; i++) {
-          const a = nodes[i];
-          if (a === s.dragNode) continue;
-          // Gentle centering force
-          a.vx += -a.x * 0.008;
-          a.vy += -a.y * 0.008;
-          for (let j = i + 1; j < nodes.length; j++) {
-            const b = nodes[j];
-            let dx = a.x - b.x;
-            let dy = a.y - b.y;
-            let d2 = dx * dx + dy * dy + 16;
-            if (d2 > 220000) continue;
-            const f = kRep / d2;
-            const d = Math.sqrt(d2);
-            dx = (dx / d) * f;
-            dy = (dy / d) * f;
-            a.vx += dx;
-            a.vy += dy;
-            if (b !== s.dragNode) {
-              b.vx -= dx;
-              b.vy -= dy;
-            }
-          }
-        }
-        for (const e of edges) {
-          const a = e.source,
-            b = e.target;
-          const targetLen = e.kind === 'hierarchy' ? 115 : e.kind === 'memo' ? 75 : 95;
-          const dx = b.x - a.x,
-            dy = b.y - a.y;
-          const d = Math.hypot(dx, dy) || 1;
-          const force = (d - targetLen) * 0.032;
-          const fx = (dx / d) * force,
-            fy = (dy / d) * force;
-          if (a !== s.dragNode) {
-            a.vx += fx;
-            a.vy += fy;
-          }
-          if (b !== s.dragNode) {
-            b.vx -= fx;
-            b.vy -= fy;
-          }
-        }
-        for (const n of nodes) {
-          if (n === s.dragNode) continue;
-          n.vx *= 0.84;
-          n.vy *= 0.84;
-          n.x += Math.max(-18, Math.min(18, n.vx));
-          n.y += Math.max(-18, Math.min(18, n.vy));
-        }
-
-        // Render
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, W, H);
-        ctx.save();
-        ctx.translate(W / 2 + s.cam.x, H / 2 + s.cam.y);
-        ctx.scale(s.cam.z, s.cam.z);
-
-        const q = searchQ.trim().toLowerCase();
-        const activeId = hoveredId || focusedNodeId;
-        const neighbors = new Set<string>();
-        if (activeId) {
-          neighbors.add(activeId);
-          for (const e of edges) {
-            if (e.source.id === activeId) neighbors.add(e.target.id);
-            if (e.target.id === activeId) neighbors.add(e.source.id);
-          }
-        }
-
-        // Draw edges
-        for (const e of edges) {
-          const hot = activeId && (e.source.id === activeId || e.target.id === activeId);
-          ctx.beginPath();
-          ctx.moveTo(e.source.x, e.source.y);
-          ctx.lineTo(e.target.x, e.target.y);
-          ctx.strokeStyle = hot
-            ? 'rgba(229,169,76,0.75)'
-            : e.kind === 'wikilink'
-            ? 'rgba(167,139,250,0.38)'
-            : 'rgba(148,163,184,0.16)';
-          ctx.globalAlpha = activeId ? (hot ? 1 : 0.16) : 1;
-          ctx.lineWidth = hot ? 1.7 : e.kind === 'wikilink' ? 1.2 : 0.85;
-          ctx.stroke();
-        }
-        ctx.globalAlpha = 1;
-
-        // Draw nodes
-        for (const n of nodes) {
-          const radius =
-            n.type === 'hub' ? 13 : n.type === 'channel' ? 8.5 : n.type === 'note' || n.type === 'doc' || n.type === 'canvas' ? 7.5 : n.type === 'daily' ? 6.5 : 4.6;
-          const matchQ = !q || n.label.toLowerCase().includes(q);
-          const dim = (activeId && !neighbors.has(n.id)) || (q && !matchQ);
-
-          ctx.globalAlpha = dim ? 0.18 : 1;
-          ctx.beginPath();
-          ctx.arc(n.x, n.y, radius + Math.min(4, (n.degree || 0) * 0.28), 0, Math.PI * 2);
-          ctx.fillStyle = n.ghost ? '#334155' : n.color;
-          ctx.fill();
-          if (n.id === activeId || (q && matchQ)) {
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = '#ffffff';
-            ctx.stroke();
-          }
-
-          if (n.type !== 'memo' || s.cam.z > 1.05 || n.id === activeId || (q && matchQ)) {
-            ctx.font = `${n.type === 'hub' || n.type === 'channel' ? '600 11.5px' : '500 10.5px'} Inter, "Segoe UI", sans-serif`;
-            ctx.fillStyle = dim ? 'rgba(203,213,225,0.35)' : '#e2e8f0';
-            ctx.textAlign = 'center';
-            ctx.fillText(n.label, n.x, n.y + radius + 14);
-          }
-        }
-        ctx.restore();
-      }
-      raf = requestAnimationFrame(step);
+    if (!viewOpen) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !viewRef.current?.contains(e.target as Node)) setViewOpen(false);
     };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [repulsion, hoveredId, focusedNodeId, searchQ]);
+    window.addEventListener('pointerdown', close, true);
+    window.addEventListener('keydown', close);
+    return () => { window.removeEventListener('pointerdown', close, true); window.removeEventListener('keydown', close); };
+  }, [viewOpen]);
 
-  const screenToSim = (clientX: number, clientY: number) => {
-    const rect = cvRef.current!.getBoundingClientRect();
-    const s = simRef.current;
-    return [
-      (clientX - rect.left - rect.width / 2 - s.cam.x) / s.cam.z,
-      (clientY - rect.top - rect.height / 2 - s.cam.y) / s.cam.z,
-    ];
+  const graph = React.useMemo<GraphData>(() => {
+    // Rooms and sections are named as in the sidebar.
+    const named = new Map([...channels.map((c) => [`channel:${c.id}`, `#${c.name}`]), ...categories.map((c) => [`section:${c.id}`, c.name]), ['section:docs', t(lang, 'docs')]] as [string, string][]);
+    return { nodes: (data?.nodes || []).map((n) => ({ ...n, label: named.get(n.id) || starterGraphLabel(lang, n) })), edges: data?.edges || [] };
+  }, [data, lang, channels, categories]);
+  const byId = React.useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph]);
+  const sections = React.useMemo(() => sectionsOf(graph), [graph]);
+  const colors = React.useMemo(() => sectionColors([...categories, ...(byId.has('section:docs') ? [{ id: 'docs', color: '#7dd3fc' }] : [])]), [categories, byId]);
+  const shown = React.useMemo(() => visibleGraph(graph, view, selected), [graph, view.entries, view.tags, view.dates, view.near, view.near ? selected : null]);
+
+  const node = selected ? byId.get(selected) : undefined;
+  const note = selected?.startsWith('note:') ? notes.find((n) => `note:${n.id}` === selected) : undefined;
+  const memo = node?.type === 'memo' ? memos.find((m) => m.id === node.refId) : undefined;
+
+  const select = (id: string | null, center = false) => {
+    setSelected(id);
+    onSelectNote(id?.startsWith('note:') ? id.slice(5) : null);
+    if (id) setPaneOpen(true);
+    // On a phone the list is long and scrolls with the map: go back up to what was picked.
+    if (id) boxRef.current?.scrollTo({ top: 0 });
+    if (id && center) window.setTimeout(() => mapRef.current?.center(id), 0);
   };
 
-  const findSimNode = (wx: number, wy: number) => {
-    for (let i = simRef.current.nodes.length - 1; i >= 0; i--) {
-      const n = simRef.current.nodes[i];
-      if (Math.hypot(n.x - wx, n.y - wy) < 16) return n;
+  React.useEffect(() => {
+    setDoc(null);
+    if (node?.type !== 'doc') return;
+    let on = true;
+    api.getDoc(node.refId!).then((r) => { if (on) setDoc(r.doc); }).catch((e) => onToast(e.message));
+    return () => { on = false; };
+  }, [node?.id, data]);
+
+  const sectionName = (n: GraphNode) => byId.get(`section:${sections.get(n.id)}`)?.label || '';
+  const roomName = (n: GraphNode) => n.type === 'memo' || n.type === 'note' || n.type === 'canvas'
+    ? (byId.get(`channel:${n.group}`)?.label || '').replace(/^#/, '') : '';
+  const nameOf = (n: GraphNode) => n.type === 'channel' ? n.label.replace(/^#/, '') : n.label;
+  /** Where an item is, such as "Trading · Psychology". */
+  const placeOf = (n: GraphNode) => (n.type === 'section' ? [] : [sectionName(n), roomName(n)]).filter(Boolean).join(' · ');
+  const colorOf = (n: GraphNode) => colors[sections.get(n.id) || ''] || 'var(--text-muted)';
+
+  // A link in the panel shows its target here. Only an unknown one is handed to the app, which makes a page for it.
+  const followLink = (target: string) => {
+    const found = findTarget(data || graph, target);
+    if (found && found.type !== 'concept') select(found.id, true);
+    else onWikilink(target);
+  };
+
+  const open = (n: GraphNode) => {
+    const id = n.refId!;
+    if (n.type === 'memo') onOpenMemo(n.group, id);
+    else if (n.type === 'channel') onOpenChannel(id);
+    else if (n.type === 'canvas') onOpenCanvas(id);
+    else if (n.type === 'doc') onOpenDoc(id);
+    else if (n.type === 'daily') onOpenDaily(id);
+    else if (n.type === 'tag') onTag(id);
+    else if (n.type === 'concept') onWikilink(id);
+  };
+
+  /** Changes the text of an entry, note or doc, starting from what is saved now. */
+  const changeText = async (n: GraphNode, edit: (body: string) => string) => {
+    const id = n.refId!;
+    if (n.type === 'memo') {
+      const m = rawMemos.find((x) => x.id === id);
+      if (m && edit(m.body) !== m.body) await onUpdateMemo(id, { body: edit(m.body) });
+    } else if (n.type === 'note') {
+      await flushRef.current?.();
+      const now = (await api.listNotes()).notes.find((x) => x.id === id);
+      if (now && edit(now.body) !== now.body) {
+        await api.saveNote(id, { title: now.title, body: edit(now.body), channel: now.channel });
+        await onNotesChanged();
+      }
+    } else if (n.type === 'doc') {
+      const { doc: now } = await api.getDoc(id);
+      if (edit(now.body) !== now.body) setDoc((await api.saveDoc(id, { body: edit(now.body), expectedUpdated: now.updated })).doc);
+    }
+    await reload();
+  };
+
+  const connect = async (from: GraphNode, to: GraphNode) => {
+    setConnecting(null);
+    try {
+      await changeText(from, (body) => addLink(body, to.refId!, nameOf(to)));
+      onToast(t(lang, 'brainConnected').replace('{name}', () => nameOf(to)));
+    } catch (e: any) { onToast(e.message); }
+  };
+
+  const textOf = (n: GraphNode) => n.type === 'memo' ? rawMemos.find((m) => m.id === n.refId)?.body
+    : n.type === 'note' ? rawNotes.find((x) => x.id === n.refId)?.body
+      : n.type === 'doc' && doc?.id === n.refId ? doc?.body : undefined;
+  const namesOf = (n: GraphNode) => [n.refId!, (data?.nodes.find((x) => x.id === n.id)?.label || n.label).replace(/^#/, '')];
+  /** The item whose text holds a link line between the two, so the link can be taken away again. */
+  const linkHolder = (a: GraphNode, b: GraphNode): [GraphNode, GraphNode] | null => {
+    for (const [x, y] of [[a, b], [b, a]] as const) {
+      const body = textOf(x);
+      if (body !== undefined && removeLink(body, namesOf(y)) !== body) return [x, y];
     }
     return null;
   };
-
-  const handleGraphDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const [wx, wy] = screenToSim(e.clientX, e.clientY);
-    const hit = findSimNode(wx, wy);
-    simRef.current.lastMouse = [e.clientX, e.clientY];
-    simRef.current.moved = false;
-    if (hit) simRef.current.dragNode = hit;
-    else simRef.current.panning = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
+  const disconnect = async ([holder, target]: [GraphNode, GraphNode]) => {
+    try { await changeText(holder, (body) => removeLink(body, namesOf(target))); } catch (e: any) { onToast(e.message); }
   };
 
-  const handleGraphMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const s = simRef.current;
-    const [wx, wy] = screenToSim(e.clientX, e.clientY);
-    const dx = e.clientX - s.lastMouse[0];
-    const dy = e.clientY - s.lastMouse[1];
-    if (Math.hypot(dx, dy) > 3) s.moved = true;
-    s.lastMouse = [e.clientX, e.clientY];
+  const row = (n: GraphNode, extra?: React.ReactNode) => (
+    <div key={n.id} className="brain-row">
+      <button type="button" className="brain-link" onClick={() => select(n.id, true)}>
+        <span className="brain-dot" style={{ background: colorOf(n) }} aria-hidden />
+        <span className="brain-name">{nameOf(n)}</span>
+        <span className="brain-place">{placeOf(n) || t(lang, KIND[n.type])}</span>
+      </button>
+      {extra}
+    </div>
+  );
 
-    if (s.dragNode) {
-      s.dragNode.x = wx;
-      s.dragNode.y = wy;
-      s.dragNode.vx = 0;
-      s.dragNode.vy = 0;
-      return;
-    }
-    if (s.panning) {
-      s.cam.x += dx;
-      s.cam.y += dy;
-      return;
-    }
-    const hit = findSimNode(wx, wy);
-    setHoveredId(hit?.id || null);
-  };
-
-  const handleGraphUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const s = simRef.current;
-    const clicked = !s.moved && s.dragNode ? s.dragNode : null;
-    s.dragNode = null;
-    s.panning = false;
-    if (clicked) {
-      setFocusedNodeId(clicked.id);
-      if (clicked.type === 'note' && clicked.refId) onSelectNote(clicked.refId);
-      else if (clicked.type === 'channel' && clicked.refId) onOpenChannel(clicked.refId);
-      else if (clicked.type === 'canvas' && clicked.refId) onOpenCanvas(clicked.refId);
-      else if (clicked.type === 'doc' && clicked.refId) onOpenDoc(clicked.refId);
-      else if (clicked.type === 'daily' && clicked.refId) onOpenDaily(clicked.refId);
-      else if (clicked.type === 'tag' && clicked.refId) onTag(clicked.refId);
-      else if (clicked.type === 'concept' && clicked.refId) onWikilink(clicked.refId);
-    }
-  };
-
-  const handleSaveNote = async () => {
-    try {
-      await saveCurrentNote();
-    } catch (err: any) {
-      onToast(err.message || 'Could not save this note.');
-    }
-  };
-
-  const saveCurrentNote = async () => {
-    const raw = rawNotes.find(n => n.id === activeNote?.id);
-    const res = await api.saveNote(activeNote?.id || null, {
-      title: raw && title === activeNote?.title ? raw.title : title.trim() || t(lang, 'newConcept'),
-      body: raw && body === activeNote?.body ? raw.body : body,
-      channel: noteChannel,
-    });
-    setDirty(false);
-    await onNotesChanged();
-    onSelectNote(res.note.id);
-    reloadGraph();
-    onToast(`Saved [[${res.note.title}]]`);
-  };
-
-  const handleNewNote = () => {
-    onSelectNote(null);
-    setTitle('');
-    setBody('# ' + t(lang, 'newConcept') + '\n\n' + t(lang, 'noteBodyPh') + '\n');
-    setNoteChannel(channels[0]?.id || 'ideas');
-    setDirty(true);
-    setPreviewMode(false);
-  };
-
-  const backlinks = React.useMemo(() => {
-    if (!activeNote) return [];
-    const lowTitle = activeNote.title.toLowerCase();
-    const rawTitle = rawNotes.find(n => n.id === activeNote.id)?.title.toLowerCase();
-    const lowId = activeNote.id.toLowerCase();
-    return notes.filter(
-      (n) =>
-        n.id !== activeNote.id &&
-        n.links.some((l) => l.toLowerCase() === lowTitle || l.toLowerCase() === rawTitle || l.toLowerCase() === lowId)
+  const connections = (n: GraphNode) => {
+    const rows = linkedTo(graph, n.id);
+    if (!rows.length && !canLink(n)) return null;
+    return (
+      <section className="brain-links" aria-label={t(lang, 'brainConnectedTo')}>
+        <h3>{t(lang, 'brainConnectedTo')}{rows.length > 0 && <span>{rows.length}</span>}</h3>
+        {rows.map((r) => {
+          const holder = linkHolder(n, r);
+          return row(r, holder && (
+            <button type="button" className="icon-btn brain-cut" title={t(lang, 'brainDisconnect')} aria-label={`${t(lang, 'brainDisconnect')}: ${nameOf(r)}`}
+              onClick={() => void disconnect(holder)}><X size={13} /></button>
+          ));
+        })}
+        {!rows.length && <p className="brain-empty">{t(lang, 'brainNoLinks')}</p>}
+        {canLink(n) && <button type="button" className="btn brain-small" onClick={() => setConnecting(n)}><Link2 size={13} /> {t(lang, 'brainConnect')}</button>}
+      </section>
     );
-  }, [notes, rawNotes, activeNote]);
-
-  const handleImport = async () => {
-    setImporting(true);
-    try {
-      const res = await api.importObsidian({ path: importPath, channel: noteChannel, limit: 35 });
-      await onNotesChanged();
-      reloadGraph();
-      setShowImport(false);
-      onToast(`Imported ${res.imported} notes (read-only copy)`);
-    } catch (err: any) {
-      onToast(err.message);
-    } finally {
-      setImporting(false);
-    }
   };
 
-  return (
-    <div ref={containerRef} className="brain-layout">
-      {/* Interactive Force-Directed Knowledge Graph */}
-      <div className="graph-stage">
-        <div className="graph-hud">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '0 10px',
-              height: 30,
-              borderRadius: 8,
-              background: 'var(--theme-rail, rgba(17,20,28,0.9))',
-              border: '1px solid var(--border-strong)',
-            }}
-          >
-            <Search size={13} style={{ color: 'var(--text-muted)' }} />
-            <input
-              placeholder={t(lang, 'findNode')}
-              value={searchQ}
-              onChange={(e) => setSearchQ(e.target.value)}
-              style={{ border: 0, outline: 0, background: 'transparent', width: 135, fontSize: 12 }}
-            />
-          </div>
-          <button type="button" className={`pill-tab ${showMemos ? 'active' : ''}`} onClick={() => setShowMemos((v) => !v)}>
-            {t(lang, 'memos')}
-          </button>
-          <button type="button" className={`pill-tab ${showTags ? 'active' : ''}`} onClick={() => setShowTags((v) => !v)}>
-            {t(lang, 'tags')}
-          </button>
-          <button type="button" className={`pill-tab ${showDaily ? 'active' : ''}`} onClick={() => setShowDaily((v) => !v)}>
-            {t(lang, 'daily')}
-          </button>
-          <select
-            className="lang-chip"
-            value={localDepth}
-            onChange={(e) => setLocalDepth(e.target.value as any)}
-          >
-            <option value="global">{t(lang, 'globalGraph')}</option>
-            <option value="1">{t(lang, 'local1')}</option>
-            <option value="2">{t(lang, 'local2')}</option>
-          </select>
-          <button type="button" className="pill-tab" onClick={reloadGraph} title={t(lang, 'refresh')}>
-            <RefreshCw size={12.5} />
-          </button>
-          <button type="button" className="pill-tab" onClick={() => setShowImport(true)} title={t(lang, 'importTitle')}>
-            <FolderInput size={13} /> {t(lang, 'importVault')}
-          </button>
-          {!notePaneOpen && (
-            <button type="button" className="pill-tab active" onClick={() => setNotePaneOpen(true)} title={t(lang, 'noteStudio')}>
-              <PanelRightOpen size={13} /> {t(lang, 'noteStudio')}
+  const closeButton = (
+    <button type="button" className="icon-btn brain-close" title={t(lang, 'brainHidePanel')} aria-label={t(lang, 'brainHidePanel')} onClick={() => setPaneOpen(false)}><PanelRightClose size={15} /></button>
+  );
+
+  const item = (n: GraphNode) => {
+    const Icon = ICON[n.type];
+    const inside = insideOf(graph, n.id);
+    const text = memo ? entryText(memo) : doc?.id === n.refId ? doc?.body
+      : n.type === 'canvas' ? canvases.find((c) => c.id === n.refId)?.description
+        : n.type === 'channel' ? channels.find((c) => c.id === n.refId)?.description : '';
+    const long = !!text && text.length > 2500;
+    return (
+      <>
+        <div className="brain-head">
+          <button type="button" className="icon-btn" title={t(lang, 'brainBack')} aria-label={t(lang, 'brainBack')} onClick={() => select(null)}><ArrowLeft size={15} /></button>
+          <span className="brain-kind"><Icon size={13} aria-hidden /> {t(lang, KIND[n.type])}</span>
+          <span className="brain-state" />
+          {n.type !== 'section' && (
+            <button type="button" className="btn brain-small" onClick={() => open(n)}>
+              {n.type === 'concept' ? <Plus size={13} /> : <ExternalLink size={13} />} {t(lang, n.type === 'concept' ? 'brainMakePage' : 'brainOpen')}
             </button>
           )}
         </div>
+        <div className="brain-scroll">
+          <div className="brain-item">
+            {(placeOf(n) || memo) && <div className="brain-where">{[placeOf(n), memo?.date].filter(Boolean).join(' · ')}</div>}
+            {n.type !== 'memo' && <h2><span className="brain-dot" style={{ background: colorOf(n) }} aria-hidden /> {nameOf(n)}</h2>}
+            {n.type === 'concept' && <p className="brain-empty">{t(lang, 'brainNoPageHint')}</p>}
+            {text && <MarkdownView text={long ? text.slice(0, 2500) + '…' : text} onWikilink={followLink} onTag={onTag} onChannel={(id) => select(`channel:${id}`, true)} />}
+          </div>
+          {connections(n)}
+          {inside.length > 0 && (
+            <section className="brain-links" aria-label={t(lang, 'brainInside')}>
+              <h3>{t(lang, 'brainInside')}<span>{inside.length}</span></h3>
+              {inside.slice(0, 40).map((r) => row(r))}
+            </section>
+          )}
+        </div>
+      </>
+    );
+  };
+
+  const home = (
+    <>
+      <div className="brain-head">
+        <span className="brain-kind"><BookOpen size={13} aria-hidden /> {t(lang, intro ? 'secondBrain' : 'brainNotes')}</span>
+        <span className="brain-state" />
+        {!intro && <button type="button" className="icon-btn" title={t(lang, 'brainWhat')} aria-label={t(lang, 'brainWhat')} onClick={() => setIntro(true)}><HelpCircle size={15} /></button>}
+        <button type="button" className="btn brain-small" onClick={() => select(NEW)}><FilePlus2 size={13} /> {t(lang, 'newNote')}</button>
+      </div>
+      <div className="brain-scroll">
+        {intro && (
+          <section className="brain-intro">
+            <h2>{t(lang, 'introTitle')}</h2>
+            <p>{t(lang, 'introWhat')}</p>
+            <ol>
+              <li><strong>{t(lang, 'introLook')}</strong> {t(lang, 'introLookText')}</li>
+              <li><strong>{t(lang, 'introConnect')}</strong> {t(lang, 'introConnectText')}</li>
+              <li><strong>{t(lang, 'introAi')}</strong> {t(lang, 'introAiText')}</li>
+            </ol>
+            <div className="ai-actions">
+              <button type="button" className="btn btn-primary" onClick={() => { setIntro(false); store(INTRO_KEY, '1'); }}>{t(lang, 'introDone')}</button>
+              <button type="button" className="btn" onClick={onForAi}><Sparkles size={13} /> {t(lang, 'forYourAi')}</button>
+            </div>
+          </section>
+        )}
+        <section className="brain-links" aria-label={t(lang, 'brainNotes')}>
+          {intro && <h3>{t(lang, 'brainNotes')}<span>{notes.length}</span></h3>}
+          {notes.map((n) => byId.get(`note:${n.id}`)).filter((n): n is GraphNode => !!n).map((n) => row(n))}
+          {!notes.length && <p className="brain-empty">{t(lang, 'brainNoNotes')}</p>}
+        </section>
+      </div>
+    </>
+  );
+
+  const toggle = (label: MessageKey, on: boolean, run: () => void) => (
+    <label className="ai-check"><input type="checkbox" checked={on} onChange={run} />{t(lang, label)}</label>
+  );
+
+  return (
+    <div ref={boxRef} className="brain-layout">
+      <div className={`graph-stage look-${view.look}`}>
+        <div className="graph-hud">
+          <FindBox nodes={graph.nodes} placeholder={t(lang, 'brainFind')} none={t(lang, 'brainFindNone')} render={(n) => (
+            <><span className="brain-dot" style={{ background: colorOf(n) }} aria-hidden /><span className="brain-name">{nameOf(n)}</span><span className="brain-place">{placeOf(n) || t(lang, KIND[n.type])}</span></>
+          )} onPick={(n) => {
+            // Shows an item that the View menu hides.
+            if (n.type === 'memo' && !view.entries) setMap({ entries: true });
+            if (n.type === 'tag' && !view.tags) setMap({ tags: true });
+            if (n.type === 'daily' && !view.dates) setMap({ dates: true });
+            select(n.id, true);
+          }} />
+          <div ref={viewRef} className="brain-view">
+            <button type="button" className={`btn brain-hud-btn ${viewOpen ? 'on' : ''}`} aria-expanded={viewOpen} aria-label={t(lang, 'brainViewMenu')} onClick={() => setViewOpen((v) => !v)}>
+              <SlidersHorizontal size={13} /> <span>{t(lang, 'brainViewMenu')}</span>
+            </button>
+            {viewOpen && (
+              <div className="brain-pop" role="group" aria-label={t(lang, 'brainViewMenu')}>
+                {toggle('memos', view.entries, () => setMap({ entries: !view.entries }))}
+                {toggle('tags', view.tags, () => setMap({ tags: !view.tags }))}
+                {toggle('brainDates', view.dates, () => setMap({ dates: !view.dates }))}
+                <label className="brain-field"><span>{t(lang, 'brainShow')}</span>
+                  <select className="field-select" value={view.near} onChange={(e) => setMap({ near: Number(e.target.value) as MapView['near'] })}>
+                    <option value={0}>{t(lang, 'brainAll')}</option>
+                    <option value={1}>{t(lang, 'brainNear')}</option>
+                    <option value={2}>{t(lang, 'brainNearer')}</option>
+                  </select>
+                </label>
+                <label className="brain-field"><span>{t(lang, 'brainLook')}</span>
+                  <select className="field-select" value={view.look} onChange={(e) => setMap({ look: e.target.value as Look })}>
+                    {LOOKS.map((l) => <option key={l} value={l}>{t(lang, LOOK_NAME[l])}</option>)}
+                  </select>
+                </label>
+                <label className="brain-field"><span>{t(lang, 'spread')}</span>
+                  <input type="range" min={60} max={180} step={10} value={view.spacing} onChange={(e) => setMap({ spacing: Number(e.target.value) })} />
+                </label>
+                <div className="ctx-sep" />
+                <button type="button" className="ctx-item" onClick={() => setMap(DEFAULT_VIEW)}><RefreshCw size={13} /> {t(lang, 'brainReset')}</button>
+                <button type="button" className="ctx-item" onClick={() => { setViewOpen(false); setImporting(true); }}><FolderInput size={13} /> {t(lang, 'importVault')}</button>
+              </div>
+            )}
+          </div>
+          <span className="brain-gap" />
+          <button type="button" className="btn brain-hud-btn brain-ai" aria-label={t(lang, 'forYourAi')} onClick={onForAi}><Sparkles size={13} /> <span>{t(lang, 'forYourAi')}</span></button>
+          {!paneOpen && (
+            <button type="button" className="btn brain-hud-btn" title={t(lang, 'brainShowPanel')} aria-label={t(lang, 'brainShowPanel')} onClick={() => setPaneOpen(true)}><PanelRightOpen size={14} /></button>
+          )}
+        </div>
+
+        <BrainMap ref={mapRef} graph={shown} sections={sections} colors={colors} selected={selected} look={view.look} spacing={view.spacing} lang={lang} onSelect={(id) => select(id)} />
 
         {graphError && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'grid',
-              placeItems: 'center',
-              pointerEvents: 'none',
-              zIndex: 8,
-            }}
-          >
-            <div style={{ pointerEvents: 'auto', textAlign: 'center', padding: 18, borderRadius: 12, background: 'var(--theme-rail, rgba(17,20,28,0.94))', border: '1px solid var(--border-strong)' }}>
-              <div style={{ color: 'var(--rose)', fontWeight: 600, marginBottom: 6 }}>{t(lang, 'graphErrorTitle')}</div>
-              <div style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 10 }}>{graphError}</div>
-              <button type="button" className="btn btn-primary" onClick={reloadGraph}>
-                <RefreshCw size={13} /> {t(lang, 'retry')}
-              </button>
-            </div>
+          <div className="brain-error" role="alert">
+            <strong>{t(lang, 'graphErrorTitle')}</strong>
+            <span>{graphError}</span>
+            <button type="button" className="btn btn-primary" onClick={() => void reload()}><RefreshCw size={13} /> {t(lang, 'retry')}</button>
           </div>
         )}
-
-        <canvas
-          ref={cvRef}
-          style={{ width: '100%', height: '100%', display: 'block', cursor: hoveredId ? 'pointer' : 'grab' }}
-          onPointerDown={handleGraphDown}
-          onPointerMove={handleGraphMove}
-          onPointerUp={handleGraphUp}
-          onWheel={(e) => {
-            e.preventDefault();
-            simRef.current.cam.z = Math.max(0.35, Math.min(2.8, simRef.current.cam.z * (e.deltaY < 0 ? 1.1 : 0.91)));
-          }}
-        />
-
-        <div className="graph-controls">
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-            <span>{t(lang, 'nodes')}</span>
-            <strong style={{ fontFamily: 'var(--font-mono)' }}>{filteredGraph.nodes.length}</strong>
-          </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>{t(lang, 'spread')}</span>
-            <input
-              type="range"
-              min={120}
-              max={680}
-              value={repulsion}
-              onChange={(e) => setRepulsion(Number(e.target.value))}
-              style={{ width: 96, accentColor: 'var(--accent)' }}
-            />
-          </label>
-        </div>
       </div>
 
-      {/* Draggable Split Handle between Second Brain Graph & Note Studio */}
-      {notePaneOpen && (
-        <div
-          className={`split-handle ${noteResize.dragging ? 'dragging' : ''}`}
-          title={t(lang, 'tipResize')}
-          onPointerDown={noteResize.onPointerDown}
-          onDoubleClick={noteResize.reset}
+      {paneOpen && (
+        <div className={`split-handle ${paneSize.dragging ? 'dragging' : ''}`} title={t(lang, 'tipResize')} onPointerDown={paneSize.onPointerDown} onDoubleClick={paneSize.reset} />
+      )}
+      {paneOpen && (
+        <aside className="note-pane" style={{ width: paneSize.size }}>
+          {closeButton}
+          {selected === NEW || note ? (
+            <BrainNote
+              key={note?.id || NEW}
+              note={note || null}
+              raw={note && rawNotes.find((n) => n.id === note.id)}
+              channels={channels}
+              settings={settings}
+              scopeId={scopeId}
+              flushRef={flushRef}
+              onBack={() => select(null)}
+              onChanged={onNotesChanged}
+              onCreated={(id) => select(`note:${id}`, true)}
+              onWikilink={followLink}
+              onTag={onTag}
+              onOpenChannel={(id) => select(`channel:${id}`, true)}
+              onToast={onToast}
+            >
+              {node && <div className="brain-under">{connections(node)}</div>}
+            </BrainNote>
+          ) : node ? item(node) : home}
+        </aside>
+      )}
+
+      {connecting && (
+        <ConnectDialog
+          title={t(lang, 'brainConnect')}
+          context={<><Link2 size={15} aria-hidden />{nameOf(connecting)}</>}
+          lang={lang}
+          nodes={graph.nodes.filter((n) => n.id !== connecting.id && ['note', 'memo', 'doc', 'canvas', 'channel'].includes(n.type)
+            && !linkedTo(graph, connecting.id).some((x) => x.id === n.id))}
+          render={(n) => <><span className="brain-dot" style={{ background: colorOf(n) }} aria-hidden /><span className="brain-name">{nameOf(n)}</span><span className="brain-place">{placeOf(n) || t(lang, KIND[n.type])}</span></>}
+          onPick={(n) => void connect(connecting, n)}
+          onClose={() => setConnecting(null)}
         />
       )}
-
-      {/* Right Slide-Over Note Studio */}
-      {notePaneOpen && (
-      <aside className="note-pane" style={{ width: noteResize.size }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '10px 14px',
-            borderBottom: '1px solid var(--border)',
-            gap: 6,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <BookOpen size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-            <span style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>{t(lang, 'noteStudio')}</span>
-          </div>
-          <div style={{ display: 'flex', gap: 3, flexShrink: 0 }}>
-            <button type="button" className="icon-btn" title={t(lang, 'newNote')} onClick={handleNewNote}>
-              <FilePlus2 size={14} />
-            </button>
-            <button
-              type="button"
-              className={`icon-btn ${previewMode ? 'active' : ''}`}
-              title={t(lang, 'livePreview')}
-              onClick={() => setPreviewMode((p) => !p)}
-            >
-              <Eye size={14} />
-            </button>
-            {previewMode && (
-              <button type="button" className="icon-btn" title={t(lang, 'printNote')} onClick={() => window.print()}>
-                <Printer size={14} />
-              </button>
-            )}
-            <button
-              type="button"
-              className={`icon-btn ${speakingId === 'note_studio' ? 'active' : ''}`}
-              title={t(lang, 'readAloud')}
-              onClick={() => speak('note_studio', body, { rate: settings.ttsRate, voiceName: settings.ttsVoice })}
-            >
-              {speakingId === 'note_studio' ? <VolumeX size={14} /> : <Volume2 size={14} />}
-            </button>
-            {activeNote && (
-              <button
-                type="button"
-                className="icon-btn"
-                title={t(lang, 'shareBtn')}
-                onClick={async () => {
-                  try {
-                    const res = await api.shareExport({ title: activeNote.title, notes: [activeNote.id] });
-                    if (!await downloadSharePack(res, lang)) return;
-                    onToast(`Downloaded ${res.filename}`);
-                  } catch (err: any) {
-                    onToast(err.message);
-                  }
-                }}
-              >
-                <Share2 size={13.5} />
-              </button>
-            )}
-            {activeNote && (
-              <button
-                type="button"
-                className="icon-btn"
-                title={t(lang, 'delete')}
-                onClick={async () => {
-                  const ok = await appConfirm({
-                    context: <><BookOpen size={16} aria-hidden />{t(lang, 'brain')}</>,
-                    title: t(lang, 'deleteNamed').replace('{name}', () => activeNote.title),
-                    message: t(lang, 'brainDeleteImpact'),
-                    confirmText: t(lang, 'delete'),
-                    cancelText: t(lang, 'cancel'),
-                    danger: true,
-                  });
-                  if (!ok) return;
-                  await api.deleteNote(activeNote.id);
-                  await onNotesChanged();
-                  onSelectNote(null);
-                  reloadGraph();
-                }}
-              >
-                <Trash2 size={14} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="icon-btn"
-              title={t(lang, 'collapseNoteStudio')}
-              onClick={() => setNotePaneOpen(false)}
-            >
-              <PanelRightClose size={14} />
-            </button>
-          </div>
-        </div>
-
-        {/* Concept Note List Strip */}
-        <div
-          style={{
-            display: 'flex',
-            gap: 4,
-            padding: '8px 12px',
-            overflowX: 'auto',
-            borderBottom: '1px solid var(--border)',
-          }}
-        >
-          {notes.map((n) => (
-            <button
-              key={n.id}
-              type="button"
-              className={`pill-tab ${activeNote?.id === n.id ? 'active' : ''}`}
-              style={{ flexShrink: 0, fontSize: 11.5 }}
-              onClick={() => onSelectNote(n.id)}
-            >
-              {n.title}
-            </button>
-          ))}
-        </div>
-
-        {/* Title + Channel + Save */}
-        <div style={{ padding: '12px 14px 8px', display: 'flex', flexDirection: 'column', gap: 8, borderBottom: '1px solid var(--border)' }}>
-          <input
-            className="field-input"
-            placeholder={t(lang, 'noteTitlePh')}
-            value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              setDirty(true);
-            }}
-            style={{ fontWeight: 600, fontSize: 14 }}
-          />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <select
-              className="field-select"
-              style={{ flex: 1, padding: '5px 8px', fontSize: 12 }}
-              value={noteChannel}
-              onChange={(e) => {
-                setNoteChannel(e.target.value);
-                setDirty(true);
-              }}
-            >
-              {channels.map((c) => (
-                <option key={c.id} value={c.id}>
-                  #{c.name}
-                </option>
-              ))}
-            </select>
-            <button type="button" className="btn btn-primary" style={{ height: 30 }} onClick={handleSaveNote}>
-              <Save size={13} /> {dirty ? `${t(lang, 'save')}*` : t(lang, 'saved')}
-            </button>
-          </div>
-        </div>
-
-        {/* Editor or Markdown Preview */}
-        {previewMode ? (
-          <div className="note-preview">
-            <MarkdownView
-              text={body}
-              onWikilink={onWikilink}
-              onTag={onTag}
-              onChannel={onOpenChannel}
-            />
-          </div>
-        ) : (
-          <textarea
-            className="note-editor-area"
-            placeholder={t(lang, 'noteBodyPh')}
-            value={body}
-            onChange={(e) => {
-              setBody(e.target.value);
-              setDirty(true);
-            }}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                e.preventDefault();
-                handleSaveNote();
-              }
-            }}
-          />
-        )}
-
-        {/* Backlinks Footer */}
-        {(backlinks.length > 0 || (activeNote?.links?.length || 0) > 0) && (
-          <div style={{ padding: '9px 14px', borderTop: '1px solid var(--border)', fontSize: 11.5, background: 'var(--theme-rail, rgba(12,14,19,0.5))' }}>
-            {activeNote && activeNote.links.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginBottom: backlinks.length ? 6 : 0 }}>
-                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <Link2 size={11} /> Out:
-                </span>
-                {activeNote.links.map((lk) => (
-                  <button key={lk} type="button" className="wikilink-chip" style={{ fontSize: 11 }} onClick={() => onWikilink(lk)}>
-                    {starterLink(lang, lk)}
-                  </button>
-                ))}
-              </div>
-            )}
-            {backlinks.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
-                <span style={{ color: 'var(--text-muted)' }}>Backlinks:</span>
-                {backlinks.map((b) => (
-                  <button key={b.id} type="button" className="wikilink-chip" style={{ fontSize: 11 }} onClick={() => onSelectNote(b.id)}>
-                    {b.title}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </aside>
-      )}
-
-      {showImport && (
-        <div className="modal-backdrop" onClick={() => setShowImport(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <span>{t(lang, 'importTitle')}</span>
-              <button type="button" className="icon-btn" onClick={() => setShowImport(false)}>
-                ×
-              </button>
-            </div>
-            <div className="modal-body">
-              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                {t(lang, 'importDesc')}
-              </div>
-              <label className="field-label">
-                {t(lang, 'importFolder')}
-                <input className="field-input" placeholder="C:\Path\To\Notes" value={importPath} onChange={(e) => setImportPath(e.target.value)} />
-              </label>
-              <label className="field-label">
-                {t(lang, 'assignChannel')}
-                <select className="field-select" value={noteChannel} onChange={(e) => setNoteChannel(e.target.value)}>
-                  {channels.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      #{c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-ghost" onClick={() => setShowImport(false)}>
-                  {t(lang, 'cancel')}
-                </button>
-                <button type="button" className="btn btn-primary" disabled={importing} onClick={handleImport}>
-                  {importing ? t(lang, 'importing') : t(lang, 'importBtn')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {importing && (
+        <ImportDialog lang={lang} channels={channels} onClose={() => setImporting(false)} onToast={onToast}
+          onDone={async () => { setImporting(false); await onNotesChanged(); await reload(); }} />
       )}
     </div>
   );
 };
+
+/** Matches on every word, best names first. */
+function search(nodes: GraphNode[], q: string, max: number): GraphNode[] {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = nodes.filter((n) => words.every((w) => n.label.toLowerCase().includes(w)));
+  const starts = (n: GraphNode) => words.length > 0 && n.label.toLowerCase().replace(/^#/, '').startsWith(words[0]) ? 0 : 1;
+  const kind = (n: GraphNode) => n.type === 'note' || n.type === 'doc' ? 0 : n.type === 'memo' ? 1 : 2;
+  return hits.map((n, i) => ({ n, i }))
+    .sort((a, b) => starts(a.n) - starts(b.n) || kind(a.n) - kind(b.n) || (a.n.type === 'memo' ? b.i - a.i : a.i - b.i))
+    .slice(0, max).map((x) => x.n);
+}
+
+/** Arrow keys, Enter and Escape for a list under a text field. */
+function useList(rows: GraphNode[], pick: (n: GraphNode) => void) {
+  const [at, setAt] = React.useState(0);
+  const now = Math.min(at, Math.max(0, rows.length - 1));
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setAt(rows.length ? (now + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length : 0);
+    } else if (e.key === 'Enter' && rows[now]) {
+      e.preventDefault();
+      pick(rows[now]);
+    }
+  };
+  return { now, setAt, onKeyDown };
+}
+
+function FindBox({ nodes, placeholder, none, render, onPick }: {
+  nodes: GraphNode[]; placeholder: string; none: string; render: (n: GraphNode) => React.ReactNode; onPick: (n: GraphNode) => void;
+}) {
+  const [q, setQ] = React.useState('');
+  const rows = q.trim() ? search(nodes, q, 8) : [];
+  const pick = (n: GraphNode) => { setQ(''); onPick(n); };
+  const list = useList(rows, pick);
+  return (
+    <div className="brain-find" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setQ(''); }}>
+      <Search size={13} aria-hidden />
+      <input placeholder={placeholder} aria-label={placeholder} value={q} onChange={(e) => { setQ(e.target.value); list.setAt(0); }}
+        onKeyDown={(e) => { if (e.key === 'Escape') setQ(''); else list.onKeyDown(e); }} />
+      {q.trim() && (
+        <div className="brain-pop brain-hits">
+          {rows.map((n, i) => (
+            <button key={n.id} type="button" className={`brain-link ${i === list.now ? 'on' : ''}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(n)}>{render(n)}</button>
+          ))}
+          {!rows.length && <p className="brain-empty">{none}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ConnectDialog({ title, context, lang, nodes, render, onPick, onClose }: {
+  title: string; context: React.ReactNode; lang: Settings['uiLanguage']; nodes: GraphNode[];
+  render: (n: GraphNode) => React.ReactNode; onPick: (n: GraphNode) => void; onClose: () => void;
+}) {
+  const [q, setQ] = React.useState('');
+  const rows = search(nodes, q, 40);
+  const list = useList(rows, onPick);
+  return (
+    <Modal title={title} context={context} lang={lang} onClose={onClose}>
+      <input className="field-input" autoFocus placeholder={t(lang, 'brainConnectPh')} aria-label={t(lang, 'brainConnectPh')} value={q}
+        onChange={(e) => { setQ(e.target.value); list.setAt(0); }} onKeyDown={list.onKeyDown} />
+      <div className="brain-choices">
+        {rows.map((n, i) => (
+          <button key={n.id} type="button" className={`brain-link ${i === list.now ? 'on' : ''}`} onClick={() => onPick(n)}>{render(n)}</button>
+        ))}
+        {!rows.length && <p className="brain-empty">{t(lang, 'brainFindNone')}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+function ImportDialog({ lang, channels, onClose, onDone, onToast }: {
+  lang: Settings['uiLanguage']; channels: Channel[]; onClose: () => void; onDone: () => Promise<void>; onToast: (msg: string) => void;
+}) {
+  const [path, setPath] = React.useState('');
+  const [channel, setChannel] = React.useState(channels[0]?.id || 'ideas');
+  const [busy, setBusy] = React.useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const res = await api.importObsidian({ path, channel, limit: 35 });
+      onToast(t(lang, 'brainImported').replace('{n}', String(res.imported)));
+      await onDone();
+    } catch (err: any) { onToast(err.message); setBusy(false); }
+  };
+  return (
+    <Modal title={t(lang, 'importTitle')} context={<><FolderInput size={15} aria-hidden />{t(lang, 'secondBrain')}</>} lang={lang} onClose={onClose}>
+      <p className="ai-text">{t(lang, 'importDesc')}</p>
+      <label className="field-label">{t(lang, 'importFolder')}
+        <input className="field-input" placeholder="C:\Path\To\Notes" value={path} onChange={(e) => setPath(e.target.value)} />
+      </label>
+      <label className="field-label">{t(lang, 'assignChannel')}
+        <select className="field-select" value={channel} onChange={(e) => setChannel(e.target.value)}>
+          {channels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
+        </select>
+      </label>
+      <div className="ai-actions">
+        <button type="button" className="btn btn-primary" disabled={busy || !path.trim()} onClick={() => void run()}>{t(lang, busy ? 'importing' : 'importBtn')}</button>
+        <button type="button" className="btn btn-ghost" onClick={onClose}>{t(lang, 'cancel')}</button>
+      </div>
+    </Modal>
+  );
+}

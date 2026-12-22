@@ -98,7 +98,7 @@ export const api = {
   saveSettings: (patch: Partial<Settings>) =>
     req<Settings>('/api/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
 
-  createChannel: (payload: { name: string; category: string; description?: string; color?: string; icon?: string }) =>
+  createChannel: (payload: { name: string; category: string; description?: string; color?: string; icon?: string; todo?: boolean }) =>
     req<{ channel: any; channelsDoc: ChannelsDoc }>('/api/channels', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -138,7 +138,7 @@ export const api = {
     req<{ channel: any; filename: string; markdown: string }>(
       `/api/channels/${encodeURIComponent(id)}/export`
     ),
-  updateCategory: (id: string, patch: { name?: string; color?: string; icon?: string }) =>
+  updateCategory: (id: string, patch: { name?: string; color?: string; icon?: string; tasksHome?: boolean }) =>
     req<{ category: any; channelsDoc: ChannelsDoc }>(`/api/categories/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
@@ -289,7 +289,12 @@ export const api = {
     return req<WhisperResult>('/api/whisper/cloud/transcribe', { method: 'POST', body: fd });
   },
 
-  llmBundle: () => req<{ vaultPath: string; markdown: string }>('/api/llm-bundle'),
+  llmBundle: (q: { sections: string[]; docs: boolean; calendar: boolean; days: number }) =>
+    req<{ vaultPath: string; markdown: string; words: number; entries: number; totalEntries: number }>('/api/llm-bundle?' + new URLSearchParams({
+      sections: q.sections.join(','), docs: q.docs ? '1' : '0', calendar: q.calendar ? '1' : '0', days: q.days ? String(q.days) : '',
+    })),
+  getAboutMe: () => req<{ text: string }>('/api/about-me'),
+  saveAboutMe: (text: string) => req<{ text: string }>('/api/about-me', { method: 'PUT', body: JSON.stringify({ text }) }),
   shareExport: (payload: {
     title?: string;
     all?: boolean;

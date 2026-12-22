@@ -5,7 +5,8 @@ import React from 'react';
 import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, Network, Save, Share2, Trash2, X } from 'lucide-react';
 import type { Channel, DailyNote, DayHeat, Memo, StatsData, UILanguage } from '../types';
 import { api, saveCalendarItems } from '../api';
-import { formatDateHeading, formatTimeShort, toIsoDate, toggleTaskLine } from '../lib/tts';
+import { formatDateHeading, formatTimeShort, toIsoDate } from '../lib/tts';
+import { plainText, taskRows, toggleTaskLine } from '../lib/tasks';
 import { MarkdownView } from './MarkdownView';
 import { useColumnResize } from '../lib/useColumnResize';
 import { localeOf, t, weekdaysShort } from '../lib/i18n';
@@ -207,15 +208,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     }
   };
 
-  const openTasks = React.useMemo(() => {
-    const list: { memo: Memo; line: number; text: string }[] = [];
-    for (const m of memos) {
-      for (const t of m.tasks) {
-        if (!t.done) list.push({ memo: m, line: t.line, text: t.text });
-      }
-    }
-    return list;
-  }, [memos]);
+  const openTasks = React.useMemo(() => taskRows(memos).filter((x) => !x.done), [memos]);
 
   const chMap = Object.fromEntries(channels.map((c) => [c.id, c]));
   const monthLabel = cursor.toLocaleDateString(localeOf(lang), { month: 'long', year: 'numeric' });
@@ -335,7 +328,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
 
         {/* Cross-vault Open Tasks Roll-up */}
-        <div style={{ marginTop: 22 }}>
+        <div className="cal-open-tasks">
           <h3 style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-muted)', marginBottom: 8 }}>
             {t(lang, 'openTasksAll')} ({openTasks.length})
           </h3>
@@ -362,7 +355,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     style={{ accentColor: 'var(--accent)', cursor: 'pointer' }}
                     onChange={() => onUpdateMemo(t.memo.id, { body: toggleTaskLine(t.memo.body, t.line) })}
                   />
-                  <span style={{ flex: 1 }}>{t.text}</span>
+                  <span style={{ flex: 1 }}>{plainText(t.text)}</span>
                   <button
                     type="button"
                     className="memo-badge"

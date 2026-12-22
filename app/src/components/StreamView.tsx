@@ -52,12 +52,14 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { Attachment, CanvasSummary, Channel, Memo, Note, Settings, WhisperStatus } from '../types';
+import type { Attachment, CanvasSummary, Category, Channel, Memo, Note, Settings, WhisperStatus } from '../types';
 import { api } from '../api';
 import { MarkdownView } from './MarkdownView';
 import { FormatToolbar } from './FormatToolbar';
 import { applyFormat, formatForKey } from '../lib/textFormat';
-import { formatDateHeading, formatTimeShort, toggleTaskLine, useTTS } from '../lib/tts';
+import { formatDateHeading, formatTimeShort, useTTS } from '../lib/tts';
+import { isTodoRoom, taskRows, taskSections, todoRoomOf, todoTarget, toggleTaskLine } from '../lib/tasks';
+import { TodoList } from './TodoList';
 import { LOCAL_RECORDING_SECONDS, getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
 import { localeOf, t } from '../lib/i18n';
 import {
@@ -91,6 +93,7 @@ export interface VoiceMemoDraftMeta {
 interface StreamViewProps {
   channel: Channel | null; // null = All channels
   channels: Channel[];
+  categories: Category[];
   memos: Memo[];
   notes: Note[];
   canvases: CanvasSummary[];
@@ -120,6 +123,7 @@ interface StreamViewProps {
   onOpenCanvas: (canvasId: string) => void;
   onPromoteToNote: (memo: Memo) => void;
   onSendToCanvas: (memo: Memo) => void;
+  onShowTasksHome: (category: string, show: boolean) => void;
   onUpdateSettings: (patch: Partial<Settings>) => void;
   onToast: (msg: string) => void;
 }
@@ -127,6 +131,7 @@ interface StreamViewProps {
 export const StreamView: React.FC<StreamViewProps> = ({
   channel,
   channels,
+  categories,
   memos,
   notes,
   canvases,
@@ -156,10 +161,11 @@ export const StreamView: React.FC<StreamViewProps> = ({
   onOpenCanvas,
   onPromoteToNote,
   onSendToCanvas,
+  onShowTasksHome,
   onUpdateSettings,
   onToast,
 }) => {
-  const [filterKind, setFilterKind] = React.useState<'all' | 'pinned' | 'tasks' | 'highlights' | 'voice' | 'sketch'>('all');
+  const [filterKind, setFilterKind] = React.useState<'list' | 'all' | 'pinned' | 'tasks' | 'highlights' | 'voice' | 'sketch'>(isTodoRoom(channel) ? 'list' : 'all');
   const [hlTargetId, setHlTargetId] = React.useState<string | null>(null);
   const [hlQuote, setHlQuote] = React.useState('');
   const [hlNote, setHlNote] = React.useState('');
@@ -305,8 +311,21 @@ export const StreamView: React.FC<StreamViewProps> = ({
     return list;
   }, [roomEntries, selectedDate, selectedTag]);
 
+  // A to-do room opens on its list, with the entries that hold no tasks below it. A chosen tag or
+  // date shows the entries as usual.
+  const todoRoom = isTodoRoom(channel) ? channel! : null;
+  const listMode = Boolean(todoRoom && filterKind === 'list' && !selectedTag && !selectedDate && !jumpTarget && !searchTarget);
+  const todoRows = React.useMemo(() => {
+    if (!todoRoom) return [];
+    // The section's first list has every task of the section; a second list only its own.
+    return todoRoomOf(channels, todoRoom.category)?.id === todoRoom.id
+      ? taskSections(memos, channels, categories).find((s) => s.id === todoRoom.category)?.rows || []
+      : taskRows(roomEntries);
+  }, [todoRoom, memos, channels, categories, roomEntries]);
+
   const filtered = React.useMemo(() => {
     let list = scoped;
+    if (listMode) list = list.filter((m) => !m.tasks.length);
     if (filterKind === 'pinned') list = list.filter((m) => m.pinned);
     if (filterKind === 'tasks') list = list.filter((m) => m.tasks.length > 0);
     if (filterKind === 'highlights') list = list.filter((m) => (m.highlights?.length || 0) > 0);
@@ -319,7 +338,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
         : b.created.localeCompare(a.created)
     );
     return sorted;
-  }, [scoped, filterKind, settings.streamOrder]);
+  }, [scoped, filterKind, listMode, settings.streamOrder]);
 
   // Group by date
   const grouped = React.useMemo(() => {
@@ -340,8 +359,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const dayCount = targetDate ? roomEntries.filter(m => m.date === targetDate).length : 0;
   const visibleCount = targetDate ? grouped.find(g => g.date === targetDate)?.items.length ?? 0 : 0;
   const hasTarget = visibleCount > 0;
-  const showEmptyState = grouped.length === 0 && !targetDate;
-  const hasOtherFilters = Boolean(selectedTag || filterKind !== 'all');
+  const showEmptyState = grouped.length === 0 && !targetDate && !listMode;
+  const hasOtherFilters = Boolean(selectedTag || (filterKind !== 'all' && filterKind !== 'list'));
   const dateLabel = targetDate && new Date(targetDate + 'T12:00:00').toLocaleDateString(
     localeOf(lang), { day: 'numeric', month: 'long', year: 'numeric' }
   );
@@ -349,10 +368,10 @@ export const StreamView: React.FC<StreamViewProps> = ({
   React.useLayoutEffect(() => {
     if (jumpTarget && hasTarget) {
       jumpRef.current?.scrollIntoView({ block: 'start' });
-    } else if (!jumpTarget && settings.streamOrder === 'chat') {
+    } else if (!jumpTarget && settings.streamOrder === 'chat' && !listMode) {
       endRef.current?.scrollIntoView({ block: 'end' });
     }
-  }, [channel?.id, settings.streamOrder, jumpTarget, hasTarget, selectedDate]);
+  }, [channel?.id, settings.streamOrder, jumpTarget, hasTarget, selectedDate, listMode]);
 
   React.useEffect(() => {
     const prevCount = prevFilteredCountRef.current;
@@ -989,13 +1008,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
     }
   };
   const sendToTodo = async (memo: Memo) => {
-    // The starter "to-do-list" room, else a room named or filed under to-do or tasks.
-    const open = channels.filter((c) => !c.archived);
-    const room = open.find((c) => c.id === 'to-do-list')
-      || open.find((c) => /to-?do/i.test(c.id + ' ' + c.name))
-      || open.find((c) => /to-?do/i.test(c.category))
-      || open.find((c) => /^tasks?$/i.test(c.name));
-    const roomId = room?.id || memo.channel;
+    const roomId = todoTarget(channels, memo.channel);
     const task = entryText(memo).replace(/^- \[[ xX]\]\s*/gm, '').replace(/\s+/g, ' ').trim();
     if (await copyEntryTo(memo, roomId, `- [ ] ${task}`, 'task', false)) {
       onToast(t(lang, 'sentToTodo').replace('{room}', roomName(roomId)));
@@ -1084,13 +1097,18 @@ export const StreamView: React.FC<StreamViewProps> = ({
       {/* Sub-bar with filter pills */}
       <div className="stream-filter-bar">
         <div className="stream-filter-pills">
-          {(['all', 'pinned', 'tasks', 'highlights', 'voice', 'sketch'] as const).map((k) => (
+          {([...(todoRoom ? ['list'] as const : []), 'all', 'pinned', 'tasks', 'highlights', 'voice', 'sketch'] as const).map((k) => (
             <button
               key={k}
               type="button"
-              className={`pill-tab ${filterKind === k ? 'active' : ''}`}
-              onClick={() => setFilterKind(k)}
+              className={`pill-tab ${k === 'list' ? (listMode ? 'active' : '')
+                : filterKind === k || (k === 'all' && filterKind === 'list' && !listMode) ? 'active' : ''}`}
+              onClick={() => {
+                setFilterKind(k);
+                if (k === 'list') onClearFilters();
+              }}
             >
+              {k === 'list' && <><ListTodo size={12} /> {t(lang, 'sendToTodo')}</>}
               {k === 'all' && `${t(lang, 'all')} (${scoped.length})`}
               {k === 'pinned' && (
                 <>
@@ -1151,6 +1169,17 @@ export const StreamView: React.FC<StreamViewProps> = ({
       {/* Scrollable Timeline */}
       <div className="stream-scroll" ref={scrollContainerRef}>
         <div className="stream-inner">
+          {listMode && todoRoom && (
+            <TodoList lang={lang} room={todoRoom} channels={channels} rows={todoRows}
+              category={categories.find((c) => c.id === todoRoom.category)}
+              onAdd={async (body) => {
+                try { return await onCreateMemo({ channel: todoRoom.id, body, kind: 'task' }); }
+                catch (err: any) { onToast(err.message); return false; }
+              }}
+              onUpdateMemo={onUpdateMemo} onDeleteMemo={onDeleteMemo}
+              onShowHome={(show) => onShowTasksHome(todoRoom.category, show)}
+              onOpenChannel={onOpenChannel} onWikilink={onWikilink} onTag={onTag} />
+          )}
           {showEmptyState && hasOtherFilters && (
             <div className="empty-state">
               <span>{t(lang, 'noResults')}</span>

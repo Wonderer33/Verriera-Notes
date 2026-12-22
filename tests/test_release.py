@@ -1676,6 +1676,79 @@ class ReleaseTests(unittest.TestCase):
         blocked = call_mw(f"/api/categories/{last_cat}", "DELETE")
         self.assertEqual(blocked.status_code, 400)
 
+    def test_todo_rooms_and_daily_tasks(self):
+        def call(handler, method, payload, **params):
+            return json.loads(asyncio.run(self.app[handler](Request(payload, method=method, params=params))).body)
+
+        # A new to-do list goes first in its section, and both choices are saved only as true or false.
+        category = call("api_category_create", "POST", {"name": "Trading"})["category"]["id"]
+        plain = call("api_channels", "POST", {"name": "Edge", "category": category})["channel"]
+        self.assertNotIn("todo", plain)
+        doc = call("api_channels", "POST", {"name": "To-do list", "category": category, "todo": True})["channelsDoc"]
+        rooms = [c for c in doc["channels"] if c["category"] == category]
+        self.assertEqual([c["name"] for c in rooms], ["To-do list", "Edge"])
+        self.assertIs(rooms[0]["todo"], True)
+        self.assertIs(call("api_channel_detail", "PATCH", {"todo": False}, channel_id=rooms[0]["id"])["channel"]["todo"], False)
+        self.assertNotIn("todo", call("api_channel_detail", "PATCH", {"todo": "yes"}, channel_id=plain["id"])["channel"])
+        self.assertIs(call("api_category_detail", "PATCH", {"tasksHome": False}, category_id=category)["category"]["tasksHome"], False)
+        saved = self.app["load_channels_doc"]()
+        self.assertIs(next(c for c in saved["categories"] if c["id"] == category)["tasksHome"], False)
+
+        # A ticked daily task is done only on its day, also when the tag is on the list title.
+        from verriera_notes import helpers
+        body = "Morning #daily\n- [x] plan ✅ 2026-12-22\n- [ ] read\n\n\n- [x] once ✅ 2026-01-01\n- [x] kept #daily"
+        with patch.object(helpers, "today_str", return_value="2026-12-22"):
+            self.assertEqual([t["done"] for t in helpers.extract_tasks(body)], [True, False, True, True])
+        with patch.object(helpers, "today_str", return_value="2026-12-23"):
+            self.assertEqual([t["done"] for t in helpers.extract_tasks(body)], [False, False, True, True])
+            self.assertEqual(helpers.extract_tasks(body)[0]["line"], 1)
+
+    def test_brain_map_and_ai_text(self):
+        def call(name, method="GET", query=None, payload=None, status=200, **params):
+            req = Request(payload or {}, method=method, params=params)
+            req.query_params = query or {}
+            res = asyncio.run(self.app[name](req))
+            self.assertEqual(res.status_code, status, res.body)
+            return json.loads(res.body)
+
+        cats = self.app["load_channels_doc"]()["categories"]
+        first, second = cats[0]["id"], cats[1]["id"]
+        room = self.api("channels", {"name": "Ai one", "category": first}, method="POST", status=201)["channel"]["id"]
+        other = self.api("channels", {"name": "Ai two", "category": second}, method="POST", status=201)["channel"]["id"]
+        make = lambda memo: self.api("memos", memo, method="POST", status=201)["memo"]
+        a = make({"channel": room, "body": "Sleep matters\n- [ ] log sleep #hot"})
+        make({"channel": other, "body": f"PRIVATEWORD here [[{a['id']}|Sleep matters]]"})
+        make({"channel": room, "body": "OLDWORD", "created": "2020-01-01T10:00:00+00:00"})
+        self.app["save_note"](None, {"title": "Sizing rules", "body": "NOTEWORD full text", "channel": room})
+
+        everything = call("api_llm_bundle")
+        for word in ("Sleep matters", "PRIVATEWORD", "OLDWORD", "NOTEWORD full text", "log sleep", "Connected to: Sleep matters"):
+            self.assertIn(word, everything["markdown"])
+        self.assertEqual(everything["entries"], everything["totalEntries"])
+        chosen = call("api_llm_bundle", query={"sections": first})
+        self.assertIn("NOTEWORD", chosen["markdown"])
+        self.assertNotIn("PRIVATEWORD", chosen["markdown"])
+        self.assertNotIn("Ai two", chosen["markdown"])
+        self.assertNotIn("NOTEWORD", call("api_llm_bundle", query={"sections": ""})["markdown"])
+        recent = call("api_llm_bundle", query={"days": "30"})
+        self.assertNotIn("OLDWORD", recent["markdown"])
+        self.assertIn("PRIVATEWORD", recent["markdown"])
+
+        self.assertEqual(call("api_about_me")["text"], "")
+        self.assertEqual(call("api_about_me", "PUT", payload={"text": "  I trade.  "})["text"], "I trade.")
+        self.assertIn("## About me\n\nI trade.", call("api_llm_bundle")["markdown"])
+        call("api_about_me", "PUT", payload={"text": "x" * 20001}, status=400)
+        self.assertEqual(call("api_about_me")["text"], "I trade.")
+        self.assertEqual(call("api_about_me", "PUT", payload={"text": ""})["text"], "")
+
+        graph = self.app["build_graph"]()
+        kinds = {n["id"]: n["type"] for n in graph["nodes"]}
+        self.assertEqual(kinds[f"section:{first}"], "section")
+        self.assertNotIn("hub", kinds.values())
+        links = {(e["source"], e["target"]) for e in graph["edges"] if e["kind"] == "wikilink"}
+        self.assertTrue(any(f"memo:{a['id']}" in pair for pair in links))
+        self.assertIn((f"section:{first}", f"channel:{room}"), {(e["source"], e["target"]) for e in graph["edges"]})
+
     def test_reorder_rooms_keeps_unlisted_rooms(self):
         doc = self.app["load_channels_doc"]()
         cats = [c["id"] for c in doc["categories"]]

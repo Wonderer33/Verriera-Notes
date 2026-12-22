@@ -1,14 +1,18 @@
 import type { ChannelsDoc, Memo, Note, CanvasSummary, UILanguage, GraphNode } from '../types';
-import { en, bg, es, ru, de } from './starterText';
+import { en, bg, es, ru, de, oldBrainGuide } from './starterText';
 
 const catalogs = { en, bg, es, ru, de };
 const boards = ['verriera-notes-overview-map', 'idea-to-action-template'];
 const guides = ['verriera-notes-overview', 'knowledge-graph-guide', 'visual-thinking-and-canvas'];
 
+// Starter texts from before Brain was redesigned, brought up to date.
+const updated = (value: string) => value === oldBrainGuide ? en['body_knowledge-graph-guide']
+  : value.replaceAll('**Note Studio**', '**note panel**').replace('Graph & Note Studio', 'Graph & Notes').replace('(LLM Bundle)', '(For your AI)');
+
 // The vault stays in its original language. A renamed or rewritten field is user content.
 function field(lang: UILanguage, key: string, value: string) {
   const id = key as keyof typeof en;
-  return Object.hasOwn(en, id) && en[id] === value ? catalogs[lang][id] : value;
+  return Object.hasOwn(en, id) && en[id] === updated(value) ? catalogs[lang][id] : value;
 }
 
 export function starterRooms(lang: UILanguage, doc: ChannelsDoc): ChannelsDoc {
@@ -22,7 +26,7 @@ export function starterRooms(lang: UILanguage, doc: ChannelsDoc): ChannelsDoc {
 }
 
 export function starterNote(lang: UILanguage, n: Note): Note {
-  if (lang === 'en' || !guides.includes(n.id)) return n;
+  if (!guides.includes(n.id)) return n;
   return { ...n, title: field(lang, n.id, n.title), body: field(lang, 'body_' + n.id, n.body) };
 }
 
@@ -49,11 +53,12 @@ export function starterLink(lang: UILanguage, title: string) {
 
 export function starterGraphLabel(lang: UILanguage, n: GraphNode) {
   if (lang === 'en' || !n.refId) return n.label;
+  if (n.type === 'section') return field(lang, n.refId, n.label);
   if (n.type === 'channel') return '#' + field(lang, n.refId, n.label.slice(1));
   if (n.type === 'note' || n.type === 'canvas') return field(lang, n.refId, n.label);
   if (n.type === 'memo' && n.refId.startsWith('m_tour_')) {
     const key = n.refId as keyof typeof en;
-    const short = (s: string) => s.split('\n')[0].replace(/[#*_`\[\]]+/g, '').trim().slice(0, 34);
+    const short = (s: string) => s.split('\n')[0].replace(/[#*_`\[\]]+/g, '').trim().slice(0, 60);
     if (en[key] && short(en[key]) === n.label) return short(catalogs[lang][key]);
   }
   return n.label;
@@ -62,7 +67,7 @@ export function starterGraphLabel(lang: UILanguage, n: GraphNode) {
 // Checkboxes are progress, not edits to the tutorial wording.
 function checklist(body: string, source: string, target: string) {
   const boxes = /^- \[[xX ]\]/gm;
-  if (body.replace(boxes, '') !== source.replace(boxes, '')) return body;
+  if (updated(body).replace(boxes, '') !== source.replace(boxes, '')) return body;
   const states = body.match(boxes) || [];
   let i = 0;
   return target.replace(boxes, () => states[i++] || '- [ ]');

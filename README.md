@@ -28,6 +28,30 @@ New entries record their source in frontmatter. Search for values such as `lan-m
 
 Press **Ctrl+K** to search and **Alt+P** to draw over the app. Type **[[** to link notes or **#** to add tags. The first launch creates a short tour in an empty vault.
 
+## To-do lists
+
+Any section can have its own to-do list, and none has to. Right-click a section in the sidebar and choose **Add a to-do list**, or tick **Use as this section's to-do list** when you create or edit a room. A room named "to do list" is recognized by itself.
+
+- Type a task and press **Enter**. Press **Shift+Enter** for more lines: the first line becomes the title of the list and the rest are its tasks.
+- Tags are optional. **Hot** tasks come first. **Daily** tasks also show in the Daily Routine on Home and open again every day. **Horizon** tasks are for later and stay in the list.
+- Home shows one small box per section with open tasks. Clear **Show on Home** in a list to keep that section's tasks off Home.
+
+Tasks are ordinary Markdown checkboxes, such as `- [ ] Do backtest #hot`, so checkboxes in the section's other rooms are in the list too.
+
+## Second Brain
+
+**Brain** puts everything you write on one map. Each colour is a section, each dot is something you wrote, and a bright line joins two ideas you connected.
+
+- Click a dot to read it beside the map. **Open** takes you to where it is stored, and **Connect to…** links it to another entry, note, doc, canvas or room.
+- **View** sets what the map shows, how far apart things are and how it looks.
+- Notes save themselves while you write.
+
+### For your AI
+
+An AI assistant can help you better when it knows what you are working on. Choose **For your AI** in Brain, write a few lines about yourself and your goals, and pick the sections it may read. Then copy the text into a chat or save it as a file. Verriera Notes sends nothing by itself, but an online AI receives whatever you paste into it.
+
+An AI app that can read files on your computer can use the vault folder directly. Ask it to start with `AGENTS.md`. Your own introduction is in `ABOUT-ME.md`.
+
 ## Updating to a new version (your notes stay safe)
 
 You never need to delete or re-create your notes to update. The app and your notes are stored separately: you replace the app and keep the notes.

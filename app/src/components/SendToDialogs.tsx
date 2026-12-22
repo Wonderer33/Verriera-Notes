@@ -38,7 +38,7 @@ export function splitTitle(text: string, max = 80): { title: string; rest: strin
   return { title: (space > max / 2 ? cut.slice(0, space) : cut) + '…', rest: text.trim() };
 }
 
-function Modal({ title, context, lang, onClose, children }: {
+export function Modal({ title, context, lang, onClose, children }: {
   title: string; context: React.ReactNode; lang: UILanguage; onClose: () => void; children: React.ReactNode;
 }) {
   return (

@@ -1,5 +1,6 @@
 import React from 'react';
 import { ExternalLink, FileText, Hash, Sparkles } from 'lucide-react';
+import { DAY_MARK, parseTasks } from '../lib/tasks';
 
 interface MarkdownProps {
   text: string;
@@ -35,7 +36,7 @@ const Spoiler: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 };
 
-function renderInline(
+export function renderInline(
   line: string,
   opts: Omit<MarkdownProps, 'text' | 'onToggleTask'>,
   keyPrefix: string
@@ -140,6 +141,7 @@ export const MarkdownView: React.FC<MarkdownProps> = ({
 }) => {
   const lines = (text || '').split('\n');
   const elements: React.ReactNode[] = [];
+  const tasks = new Map(/\[[ xX]\]/.test(text || '') ? parseTasks(text).map((x) => [x.line, x]) : []);
   let i = 0;
 
   while (i < lines.length) {
@@ -188,7 +190,9 @@ export const MarkdownView: React.FC<MarkdownProps> = ({
     const tm = line.match(/^(\s*)[-*]\s+\[([ xX])\]\s+(.*)$/);
     if (tm) {
       const lineIdx = i;
-      const done = tm[2].toLowerCase() === 'x';
+      // A daily task is ticked only for the day it was done, so ask the task rules.
+      const task = tasks.get(i);
+      const done = task ? task.done : tm[2].toLowerCase() === 'x';
       elements.push(
         <div key={`t_${i}`} className={`task-row ${done ? 'done' : ''}`} style={{ paddingLeft: tm[1].length * 8 }}>
           <input
@@ -196,7 +200,7 @@ export const MarkdownView: React.FC<MarkdownProps> = ({
             checked={done}
             onChange={() => onToggleTask?.(lineIdx)}
           />
-          <span>{renderInline(tm[3], { onWikilink, onTag, onChannel }, `t_${i}`)}</span>
+          <span>{renderInline(task?.tag === 'daily' ? tm[3].replace(DAY_MARK, '') : tm[3], { onWikilink, onTag, onChannel }, `t_${i}`)}</span>
         </div>
       );
       i++;

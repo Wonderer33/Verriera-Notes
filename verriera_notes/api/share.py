@@ -244,6 +244,7 @@ async def api_share_import(request: Request):
                 "pinned": False,
                 "archived": False,
                 "unread": True,
+                **({"todo": ch["todo"]} if isinstance(ch.get("todo"), bool) else {}),
             })
             existing_chs.add(cid)
             counts["channels"] += 1

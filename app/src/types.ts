@@ -5,6 +5,8 @@ export interface Category {
   id: string;
   name: string;
   color: string;
+  /** False keeps this section's tasks off Home. */
+  tasksHome?: boolean;
 }
 
 export interface Channel {
@@ -18,6 +20,8 @@ export interface Channel {
   pinned?: boolean;
   unread?: boolean;
   archived?: boolean;
+  /** This room is (or is not) a to-do list. Unset: its name decides, see isTodoRoom. */
+  todo?: boolean;
 }
 
 export interface ChannelsDoc {
@@ -210,7 +214,7 @@ export interface CanvasDoc {
 export interface GraphNode {
   id: string;
   label: string;
-  type: 'hub' | 'channel' | 'note' | 'doc' | 'canvas' | 'memo' | 'daily' | 'tag' | 'concept';
+  type: 'section' | 'channel' | 'note' | 'doc' | 'canvas' | 'memo' | 'daily' | 'tag' | 'concept';
   group: string;
   color: string;
   degree: number;
