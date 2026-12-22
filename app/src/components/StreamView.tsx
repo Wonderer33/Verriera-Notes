@@ -26,6 +26,7 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  FileAudio,
   FilePlus2,
   FileText,
   FolderInput,
@@ -65,6 +66,8 @@ import {
   languageName,
   liveDictationLanguage,
   quickLanguages,
+  sortedLanguages,
+  type DictationLanguage,
 } from '../lib/languages';
 import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from './RichLinkCard';
 import { downloadSharePack } from './SharePackModal';
@@ -107,7 +110,7 @@ interface StreamViewProps {
   onCreateMemo: (payload: Partial<Memo> & { body: string }, draftKey?: string) => Promise<boolean>;
   onCreateVoiceMemo: (audio: Blob, meta: VoiceMemoDraftMeta, draftKey?: string) => Promise<boolean>;
   onRetryEntry?: (localId: string) => Promise<void>;
-  onRetryTranscript?: (memoId: string) => Promise<void>;
+  onRetryTranscript?: (memoId: string, language: DictationLanguage) => Promise<void>;
   onResolveConflict?: (memo: Memo, action: 'keep_mine' | 'keep_pc' | 'save_both') => Promise<void>;
   onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
   onDeleteMemo: (id: string) => Promise<void>;
@@ -857,10 +860,46 @@ export const StreamView: React.FC<StreamViewProps> = ({
     }
   };
 
-  const cycleLang = () => {
-    const order = quickLanguages(settings.whisperLanguage, lang);
-    const next = order[(order.indexOf(settings.whisperLanguage) + 1) % order.length];
-    onUpdateSettings({ whisperLanguage: next });
+  // The language menu sets the dictation language, or with `retry` redoes that entry's transcript.
+  const [langMenu, setLangMenu] = React.useState<{ x: number; y: number; retry?: Memo } | null>(null);
+  const langMenuWasOpen = React.useRef<string | null>(null);
+  const closeLangMenu = React.useCallback(() => setLangMenu(null), []);
+  const langMenuButton = (retry?: Memo) => ({
+    'aria-haspopup': 'menu' as const,
+    'aria-expanded': !!langMenu && langMenu.retry?.id === retry?.id,
+    onPointerDown: () => { langMenuWasOpen.current = langMenu ? langMenu.retry?.id || 'composer' : null; },
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+      // The press that starts this click already closed an open menu; do not open the same one again.
+      const wasOpen = langMenuWasOpen.current === (retry?.id || 'composer');
+      langMenuWasOpen.current = null;
+      const box = e.currentTarget.getBoundingClientRect();
+      setLangMenu(wasOpen ? null : { x: box.left, y: retry ? box.bottom + 6 : box.top - 6, retry });
+    },
+  });
+  const languageMenuItems = (retry?: Memo): MenuEntry[] => {
+    const current = retry ? ((retry.transcriptLanguage || 'auto') as DictationLanguage) : settings.whisperLanguage;
+    const languageItem = (code: DictationLanguage): MenuEntry => ({
+      key: code,
+      label: code === 'auto' ? t(lang, 'langAuto') : languageName(code, lang),
+      icon: <Check size={14} visibility={current === code ? undefined : 'hidden'} />,
+      run: () => {
+        if (retry) void onRetryTranscript?.(retry.id, code);
+        else onUpdateSettings({ whisperLanguage: code });
+      },
+    });
+    const [auto, ...common] = quickLanguages(current, lang);
+    return [
+      languageItem(auto),
+      'sep',
+      ...common.map(languageItem),
+      'sep',
+      {
+        key: 'all',
+        label: t(lang, 'allLanguages'),
+        icon: <Languages size={14} />,
+        submenu: sortedLanguages(lang).map((l) => languageItem(l.code as DictationLanguage)),
+      },
+    ];
   };
 
   const channelMap = React.useMemo(
@@ -1408,7 +1447,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                     <button
                                       type="button"
                                       className="btn transcript-retry-btn"
-                                      onClick={() => onRetryTranscript(memo.id)}
+                                      title={t(lang, 'retryTip')}
+                                      {...langMenuButton(memo)}
                                     >
                                       <RefreshCw size={11} /> {t(lang, 'retryBtn')}
                                     </button>
@@ -1830,29 +1870,35 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 type="button"
                 className="lang-chip"
                 title={`${t(lang, 'tipDictation')}: ${settings.whisperLanguage === 'auto' ? t(lang, 'langAuto') : languageName(settings.whisperLanguage, lang)}`}
-                onClick={cycleLang}
+                {...langMenuButton()}
               >
                 <Languages size={11} />
                 {settings.whisperLanguage.toUpperCase()}
               </button>
 
+              <span className="format-sep" aria-hidden="true" />
+
               <button
                 type="button"
                 className="comp-btn"
                 title={t(lang, 'audioToText')}
+                aria-label={t(lang, 'audioToText')}
                 onClick={() => audioInputRef.current?.click()}
               >
-                {t(lang, 'audioToText')}
+                <FileAudio size={14} />
               </button>
 
               <button
                 type="button"
                 className="comp-btn"
                 title={t(lang, 'tipAttach')}
+                aria-label={t(lang, 'tipAttach')}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <ImagePlus size={14} />
               </button>
+
+              <span className="format-sep" aria-hidden="true" />
 
               <button
                 type="button"
@@ -1869,26 +1915,13 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 type="button"
                 className="comp-btn"
                 title={t(lang, 'tipChecklist')}
+                aria-label={t(lang, 'tipChecklist')}
                 onClick={() => {
                   setDraft((p) => (p ? `${p}\n- [ ] ` : '- [ ] '));
                   textareaRef.current?.focus();
                 }}
               >
                 <CheckSquare size={14} />
-              </button>
-
-              <button
-                type="button"
-                className="comp-btn"
-                title={t(lang, 'chatOrderTip')}
-                onClick={() =>
-                  onUpdateSettings({ streamOrder: settings.streamOrder === 'chat' ? 'feed' : 'chat' })
-                }
-              >
-                <ArrowDownUp size={13} />
-                <span className="comp-order-label">
-                  {settings.streamOrder === 'chat' ? t(lang, 'chatOrderDown') : t(lang, 'chatOrderUp')}
-                </span>
               </button>
 
               {!channel && (
@@ -1908,13 +1941,21 @@ export const StreamView: React.FC<StreamViewProps> = ({
             </div>
 
             <div className="composer-submit-group">
-              <span className="composer-enter-hint">
-                {t(lang, 'enterHint')}
-              </span>
+              <button
+                type="button"
+                className="comp-btn"
+                title={`${settings.streamOrder === 'chat' ? t(lang, 'chatOrderDown') : t(lang, 'chatOrderUp')} · ${t(lang, 'chatOrderTip')}`}
+                aria-label={settings.streamOrder === 'chat' ? t(lang, 'chatOrderDown') : t(lang, 'chatOrderUp')}
+                onClick={() =>
+                  onUpdateSettings({ streamOrder: settings.streamOrder === 'chat' ? 'feed' : 'chat' })
+                }
+              >
+                <ArrowDownUp size={14} />
+              </button>
               <button
                 type="button"
                 className="btn btn-primary composer-send-btn"
-                title={t(lang, 'drop')}
+                title={`${t(lang, 'drop')} · ${t(lang, 'enterHint')}`}
                 aria-label={t(lang, 'drop')}
                 disabled={transcribing || submitting || (!recording && !draft.trim() && attachments.length === 0 && !pendingAudioUrl && !clips.length)}
                 onClick={() => {
@@ -1974,6 +2015,18 @@ export const StreamView: React.FC<StreamViewProps> = ({
           )}
         </div>
       </div>
+
+      {langMenu && (
+        <EntryContextMenu
+          x={langMenu.x}
+          y={langMenu.y}
+          above={!langMenu.retry}
+          label={t(lang, langMenu.retry ? 'retryTip' : 'tipDictation')}
+          backLabel={t(lang, 'menuBack')}
+          items={languageMenuItems(langMenu.retry)}
+          onClose={closeLangMenu}
+        />
+      )}
 
       {entryMenu && (
         <EntryContextMenu

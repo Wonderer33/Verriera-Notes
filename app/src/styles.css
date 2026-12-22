@@ -1201,6 +1201,7 @@ dialog.room-editor {
 }
 
 .format-sep {
+  flex-shrink: 0;
   width: 1px;
   height: 16px;
   margin: 0 4px;
@@ -1893,12 +1894,6 @@ dialog.room-editor {
   width: 26px;
   height: 26px;
   flex-shrink: 0;
-}
-
-.composer-enter-hint {
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-right: 2px;
 }
 
 .comp-btn {
@@ -3930,7 +3925,6 @@ select.lang-chip:focus {
     display: none;
   }
 
-  .comp-order-label,
   .composer-drop-label {
     display: none;
   }
@@ -3938,10 +3932,6 @@ select.lang-chip:focus {
   .composer-send-btn {
     width: 32px;
     padding: 0;
-  }
-
-  .composer-enter-hint {
-    display: none;
   }
 
   /* Stack Brain & Calendar vertically on phone */

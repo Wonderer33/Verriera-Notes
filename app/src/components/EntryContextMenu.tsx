@@ -21,11 +21,13 @@ interface EntryContextMenuProps {
   items: MenuEntry[];
   label: string;
   backLabel: string;
+  /** Open upwards from y, for a button at the bottom of the screen. */
+  above?: boolean;
   onClose: () => void;
 }
 
 /** Right-click menu for a Stream entry: placed at the pointer, kept on screen, keyboard friendly. */
-export const EntryContextMenu: React.FC<EntryContextMenuProps> = ({ x, y, items, label, backLabel, onClose }) => {
+export const EntryContextMenu: React.FC<EntryContextMenuProps> = ({ x, y, items, label, backLabel, above, onClose }) => {
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   // Keys of the submenus opened, in order; the last one is the page shown.
   const [path, setPath] = React.useState<string[]>([]);
@@ -43,12 +45,13 @@ export const EntryContextMenu: React.FC<EntryContextMenuProps> = ({ x, y, items,
   React.useLayoutEffect(() => {
     const menu = menuRef.current!;
     menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
-    menu.style.top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+    const top = above ? y - menu.offsetHeight : y;
+    menu.style.top = Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)) + 'px';
     menu.scrollTop = 0;
     const first = menu.querySelector<HTMLButtonElement>(depth ? '.ctx-item:not(.ctx-back):not(:disabled)' : '.ctx-item:not(:disabled)');
     if (fromKeyboard.current && first) first.focus({ preventScroll: true });
     else menu.focus({ preventScroll: true });
-  }, [x, y, depth, path.join('/')]);
+  }, [x, y, above, depth, path.join('/')]);
 
   React.useEffect(() => {
     const onDown = (e: MouseEvent) => {

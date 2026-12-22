@@ -51,7 +51,7 @@ import { useColumnResize } from './lib/useColumnResize';
 import { resolveVoiceEngine, voiceEngineBadge } from './lib/voice';
 import { t } from './lib/i18n';
 import { useAppearance } from './lib/appearance';
-import { WHISPER_LANGUAGES } from './lib/languages';
+import { WHISPER_LANGUAGES, type DictationLanguage } from './lib/languages';
 import {
   recoveryDownload,
   requestPersistence,
@@ -1147,9 +1147,9 @@ export function App() {
     await handleSync({ force: true });
   };
 
-  const handleRetryTranscript = async (memoId: string) => {
+  const handleRetryTranscript = async (memoId: string, language: DictationLanguage) => {
     try {
-      const res = await api.transcribeMemo(memoId);
+      const res = await api.transcribeMemo(memoId, { language });
       rawServerMemosRef.current = rawServerMemosRef.current.map((m) => (m.id === memoId ? res.memo : m));
       setStats(res.stats);
       await refreshLocalState();

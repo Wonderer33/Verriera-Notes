@@ -263,6 +263,10 @@ async function test() {
   assert.equal(languages.englishOnlyConflict(undefined, 'es'), false);
   assert.match(languages.englishOnlyConflictMessage('small.en', 'bg'), /^Моделът small\.en /);
   assert.equal(languages.externalLanguageCode('jw'), 'jv');
+  const quick = languages.quickLanguages('ja', 'bg');
+  assert.equal(quick[0], 'auto');
+  assert.equal(new Set(quick).size, quick.length);
+  for (const code of ['bg', 'en', 'fr', 'ja']) assert.ok(quick.includes(code));
   console.log('English-only model guard and language codes passed.');
 
   // Minimal in-memory IndexedDB stub to test offlineStore.ts and syncEngine.ts end-to-end.
