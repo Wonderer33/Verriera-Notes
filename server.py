@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verriera_notes.app import app  # noqa: E402  (imports after the sys.path fix on purpose)
 from verriera_notes.api import system  # noqa: E402
 from verriera_notes.config import VAULT_DIR  # noqa: E402
-from verriera_notes.security import _detect_lan_ip, PHONE_AUTHORITY, PHONE_PORT  # noqa: E402
+from verriera_notes.security import _detect_lan_ip, PHONE_AUTHORITY, PHONE_CONFIG_ERROR, PHONE_PORT  # noqa: E402
 from verriera_notes.settings import load_settings  # noqa: E402
 
 
@@ -23,7 +23,10 @@ def main() -> None:
     import uvicorn
 
     port = int(os.environ.get("VERRIERA_NOTES_PORT", "4177"))
-    lan = bool(load_settings().get("lanAccess", False))
+    lan = bool(load_settings().get("lanAccess", False)) and not PHONE_CONFIG_ERROR
+    system.PHONE_LISTENING = lan
+    if PHONE_CONFIG_ERROR:
+        print(f"Phone access is off: {PHONE_CONFIG_ERROR}")
     host = "0.0.0.0" if lan and not PHONE_AUTHORITY else "127.0.0.1"
     if lan and PHONE_AUTHORITY:
         print(f"Verriera Notes private phone access: https://{PHONE_AUTHORITY} (PIN protected)")

@@ -478,4 +478,9 @@ export interface PhoneInfo {
   url: string;
   pin: string;
   pairUrl: string;
+  /** This run of the server accepts phones. Changing the switch needs a restart. */
+  listening: boolean;
+  noNetwork: boolean;
+  otherUrls: string[];
+  configError: string;
 }

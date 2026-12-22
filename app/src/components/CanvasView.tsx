@@ -34,6 +34,13 @@ import { limitLocalRecording, resolveVoiceEngine, startBrowserDictation, type Br
 import { t } from '../lib/i18n';
 import { englishOnlyConflict, englishOnlyConflictMessage, liveDictationLanguage } from '../lib/languages';
 import { downloadSharePack } from './SharePackModal';
+import { createCanvasSaves } from '../lib/canvasSaves';
+import { SaveConflict } from './SaveConflict';
+
+const saves = createCanvasSaves((id, doc) => api.saveCanvas(id, doc));
+window.addEventListener('beforeunload', (event) => {
+  if (saves.status() !== 'saved') event.preventDefault();
+});
 
 type CanvasTool =
   | 'select'
@@ -227,7 +234,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const [editingText, setEditingText] = React.useState('');
   const [undoStack, setUndoStack] = React.useState<CanvasNode[][]>([]);
   const [redoStack, setRedoStack] = React.useState<CanvasNode[][]>([]);
-  const [saving, setSaving] = React.useState(false);
+  const [saveState, setSaveState] = React.useState(saves.status);
+  const [conflict, setConflict] = React.useState<CanvasDoc | null>(null);
   const [showMemoPicker, setShowMemoPicker] = React.useState(false);
   const [spaceDown, setSpaceDown] = React.useState(false);
   const [recording, setRecording] = React.useState(false);
@@ -252,9 +260,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const lang = settings.uiLanguage || 'en';
 
   const svgRef = React.useRef<SVGSVGElement | null>(null);
-  const pending = React.useRef(new Map<string, { timer: number; doc: CanvasDoc }>());
-  const writes = React.useRef(new Map<string, Promise<void>>());
-  const [failed, setFailed] = React.useState(false);
   const dragRef = React.useRef<{
     mode: 'pan' | 'move' | 'resize' | 'marquee' | 'draw-shape' | 'draw-edge' | 'draw-free' | 'erase';
     startClient: [number, number];
@@ -278,8 +283,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setDoc(null);
     if (!currentId) return;
     const load = async () => {
-      const queued = pending.current.get(currentId);
-      const canvas = queued ? queued.doc : (await api.getCanvas(currentId)).canvas;
+      const canvas = await saves.open(currentId, async (id) => (await api.getCanvas(id)).canvas);
       if (!current) return;
       setDoc(canvas);
       setUndoStack([]);
@@ -291,53 +295,58 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     return () => { current = false; };
   }, [currentId]);
 
-  // Keep the latest draft for each board until its own write succeeds.
-  const scheduleSave = React.useCallback((nextDoc: CanvasDoc) => {
-    const { id } = nextDoc;
-    const queue = pending.current;
-    window.clearTimeout(queue.get(id)?.timer);
-    setSaving(true);
-    const timer = window.setTimeout(() => {
-      const write = (writes.current.get(id) || Promise.resolve()).then(async () => {
-        if (queue.get(id)?.doc !== nextDoc) return;
-        try {
-          const res = await api.saveCanvas(id, nextDoc);
-          if (queue.get(id)?.doc === nextDoc) queue.delete(id);
-          onCanvasesChanged(res.list);
-        } catch (err: any) {
-          setFailed(true);
-          onToast('Could not save ' + nextDoc.title + ': ' + err.message);
-        }
-      });
-      writes.current.set(id, write);
-      write.finally(() => {
-        if (writes.current.get(id) === write) writes.current.delete(id);
-        if (!queue.size) {
-          setSaving(false);
-          setFailed(false);
-        }
-      });
-    }, 450);
-    queue.set(id, { timer, doc: nextDoc });
-  }, [onCanvasesChanged, onToast]);
+  // The latest drawing of each board is kept until its own save succeeds.
+  const scheduleSave = saves.schedule;
 
+  // Show the version from the other device. The old nodes must not come back through a drag or Undo.
+  const showOther = (next: CanvasDoc, undo: CanvasNode[][]) => {
+    dragRef.current = null;
+    setPreviewNode(null);
+    setMarquee(null);
+    setEditingId(null);
+    setSelectedIds([]);
+    setUndoStack(undo);
+    setRedoStack([]);
+    setDoc(next);
+  };
+
+  const mounted = React.useRef(true);
   React.useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => {
-      if (pending.current.size) event.preventDefault();
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
+    mounted.current = true;
+    return () => { mounted.current = false; };
   }, []);
 
+  React.useEffect(() => {
+    const onChange = () => {
+      setSaveState(saves.status());
+      setConflict(saves.conflict(currentId));
+    };
+    saves.listen({
+      onChange,
+      onSaved: onCanvasesChanged,
+      onError: (failedDoc, err) => onToast('Could not save ' + failedDoc.title + ': ' + err.message),
+      onNewer: (next) => {
+        if (next.id !== currentId) return true;
+        if (editingId || (dragRef.current && dragRef.current.mode !== 'pan')) return false;
+        showOther(next, []);
+        return true;
+      },
+      onConflict: (mine) => {
+        if (!mounted.current || mine.id !== currentId) onToast(`${mine.title}: ${t(lang, 'canvasConflict')}`);
+      },
+    });
+    onChange();
+  }, [currentId, editingId, lang, onCanvasesChanged, onToast]);
+
   const commitNodes = React.useCallback(
-    (nextNodes: CanvasNode[], pushHistory = true) => {
+    (change: CanvasNode[] | ((nodes: CanvasNode[]) => CanvasNode[]), pushHistory = true) => {
       setDoc((prev) => {
         if (!prev) return prev;
         if (pushHistory) {
           setUndoStack((u) => [...u.slice(-40), prev.nodes]);
           setRedoStack([]);
         }
-        const updated = { ...prev, nodes: nextNodes };
+        const updated = { ...prev, nodes: typeof change === 'function' ? change(prev.nodes) : change };
         scheduleSave(updated);
         return updated;
       });
@@ -856,7 +865,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         fill: 'rgba(229,169,76,0.14)',
         strokeWidth: 1.8,
       };
-      commitNodes([...doc.nodes, node]);
+      // The board may have changed while the recording was running.
+      commitNodes((nodes) => [...nodes, node]);
       setSelectedIds([node.id]);
       onToast(`Added voice concept (${label})`);
     };
@@ -965,14 +975,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       danger: true,
     });
     if (!ok) return;
-    window.clearTimeout(pending.current.get(doc.id)?.timer);
-    pending.current.delete(doc.id);
-    await writes.current.get(doc.id);
+    await saves.discard(doc.id);
     const res = await api.deleteCanvas(doc.id);
-    if (!pending.current.size) {
-      setSaving(false);
-      setFailed(false);
-    }
     onCanvasesChanged(res.list);
     onSelectCanvas(res.list[0]?.id || '');
   };
@@ -1212,7 +1216,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-            {failed ? 'Unsaved changes' : saving ? t(lang, 'saving') : t(lang, 'synced')}
+            {t(lang, saveState === 'unsaved' ? 'docUnsaved' : saveState === 'saving' ? 'saving' : 'synced')}
           </span>
           <button
             type="button"
@@ -1252,6 +1256,21 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
           </button>
         </div>
       </div>
+
+      {conflict && conflict.id === doc.id && (
+        <SaveConflict
+          lang={lang}
+          message={t(lang, 'canvasConflict')}
+          updated={conflict.updated}
+          preview={t(lang, 'canvasItems').replace('{n}', String(conflict.nodes.length))}
+          onMine={() => saves.keepMine(doc.id)}
+          onOther={() => {
+            const other = saves.keepOther(doc.id);
+            // Undo brings the replaced drawing back.
+            if (other) showOther({ ...other, viewport: doc.viewport }, [doc.nodes]);
+          }}
+        />
+      )}
 
       {/* Main Infinite SVG Canvas */}
       <div className="canvas-stage" style={bgStyle}>

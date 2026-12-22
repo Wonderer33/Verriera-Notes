@@ -6,8 +6,9 @@ import hashlib
 import json
 import secrets
 import re
+import time
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -20,16 +21,25 @@ from .settings import load_settings
 
 
 def phone_authority() -> str:
+    """The HTTPS host name (and port, unless 443) phones use, from phone-https.txt next to server.py."""
     path = Path(__file__).resolve().parents[1] / "phone-https.txt"
     if not path.is_file():
         return ""
-    authority = path.read_text(encoding="utf-8-sig").strip().lower()
-    if not re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net:8443", authority):
-        raise ValueError("Invalid Tailscale phone authority")
+    authority = path.read_text(encoding="utf-8-sig").strip().lower().removesuffix(":443")
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if not re.fullmatch(rf"{label}(?:\.{label})+(?::[1-9][0-9]{{0,4}})?", authority):
+        raise ValueError("phone-https.txt must hold one line such as my-pc.example.ts.net:8443")
     return authority
 
 
-PHONE_AUTHORITY = phone_authority()
+# A mistake in the file turns phone access off. It must not stop the notebook from opening,
+# and must not fall back to unencrypted Wi-Fi access.
+PHONE_CONFIG_ERROR = ""
+try:
+    PHONE_AUTHORITY = phone_authority()
+except (OSError, ValueError) as exc:
+    PHONE_AUTHORITY = ""
+    PHONE_CONFIG_ERROR = str(exc)
 PHONE_PORT = 4188
 REVISION = secrets.token_hex(12)
 
@@ -40,14 +50,26 @@ def bump_revision() -> str:
     return REVISION
 
 
-def get_vault_id() -> str:
-    if VAULT_ID_FILE.is_file():
+def _read_identity(path: Path) -> Dict[str, Any]:
+    """Read a pairing file. A file that exists but is locked (backup, antivirus, sync) raises:
+    replacing it would unpair every phone and strand the entries waiting on them."""
+    for attempt in range(4):
         try:
-            data = json.loads(VAULT_ID_FILE.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("vaultId"), str) and re.fullmatch(r"v_[a-f0-9]{24}", data["vaultId"]):
-                return data["vaultId"]
-        except (OSError, ValueError):
-            pass
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (FileNotFoundError, ValueError):
+            return {}
+        except OSError:
+            if attempt == 3:
+                raise
+            time.sleep(0.05)
+    return {}
+
+
+def get_vault_id() -> str:
+    saved = _read_identity(VAULT_ID_FILE).get("vaultId")
+    if isinstance(saved, str) and re.fullmatch(r"v_[a-f0-9]{24}", saved):
+        return saved
     vid = f"v_{secrets.token_hex(12)}"
     VAULT_ID_FILE.parent.mkdir(parents=True, exist_ok=True)
     write_text_atomic(VAULT_ID_FILE, json.dumps({"vaultId": vid}, indent=2))
@@ -69,26 +91,38 @@ def get_scope_info(request: Request) -> Dict[str, str]:
     return {"vaultId": vid, "pairingId": pid, "scopeId": f"remote:{vid}:{pid}"}
 
 
-def _detect_lan_ip() -> str:
+def lan_addresses() -> List[str]:
+    """This PC's home-network IPv4 addresses, most likely one first. Sends nothing over the network."""
+    import ipaddress
     import socket
+    found: List[str] = []
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "127.0.0.1"
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))  # UDP: only asks Windows which adapter it would use
+            found.append(s.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        found += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
+
+    def usable(value: str) -> bool:
+        ip = ipaddress.ip_address(value)
+        return ip.is_private and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified)
+
+    # A VPN can own the default route with an address no phone on the Wi-Fi can reach.
+    return [ip for ip in dict.fromkeys(found) if usable(ip)]
+
+
+def _detect_lan_ip() -> str:
+    return next(iter(lan_addresses()), "127.0.0.1")
 
 
 def _load_lan_auth() -> Dict[str, str]:
-    if LAN_AUTH_FILE.is_file():
-        try:
-            data = json.loads(LAN_AUTH_FILE.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("pin") and data.get("token"):
-                return {"pin": str(data["pin"]), "token": str(data["token"])}
-        except (OSError, ValueError):
-            pass
+    data = _read_identity(LAN_AUTH_FILE)
+    if data.get("pin") and data.get("token"):
+        return {"pin": str(data["pin"]), "token": str(data["token"])}
     return _rotate_lan_auth()
 
 
@@ -118,6 +152,9 @@ def _lan_cookie_valid(request: Request) -> bool:
     return hmac.compare_digest(cookie, auth["token"])
 
 _failed_pairs: Dict[str, List[float]] = {}
+# Wrong PINs from every address together, so changing address does not give more guesses.
+MAX_WRONG_PINS_PER_HOUR = 50
+_all_failed_pairs: deque = deque(maxlen=MAX_WRONG_PINS_PER_HOUR)
 
 
 class _LanAuthMiddleware(BaseHTTPMiddleware):
@@ -165,7 +202,7 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"} and response.status_code < 300 and (
             path.startswith(("/api/habits", "/api/memos", "/api/voice/memos", "/api/channels", "/api/categories", "/api/notes", "/api/daily", "/api/canvases",
                              "/api/docs", "/api/doc-trash", "/api/doc-folders"))
-            or path in {"/api/share/import", "/api/vault/import"}
+            or path in {"/api/share/import", "/api/vault/import", "/api/settings"}
         ):
             bump_revision()
         response.headers["Referrer-Policy"] = "no-referrer"

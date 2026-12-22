@@ -1021,6 +1021,90 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("only understands English", json.loads(response.body)["error"])
 
+    def test_network_paths_are_never_opened(self):
+        from starlette.requests import Request as HTTPRequest
+        base = self.app["VAULT_DIR"]
+        self.assertEqual(self.app["safe_child"](base, "notes/a.md"), (base / "notes" / "a.md").resolve())
+        paths = ["../x"]
+        if os.name == "nt":
+            paths += ["\\\\192.0.2.1\\share\\x", "//192.0.2.1/share/x", "C:/Windows/win.ini", "\\\\?\\UNC\\192.0.2.1\\s\\x"]
+        for path in paths[1:]:
+            # Resolving such a path would already contact the other computer.
+            with patch.object(Path, "resolve", side_effect=AssertionError("resolved " + path)):
+                with self.assertRaises(ValueError):
+                    self.app["safe_child"](base, path)
+        dist = self.app["DIST_DIR"]
+        dist.mkdir(parents=True, exist_ok=True)
+        for path in paths:
+            req = HTTPRequest({"type": "http", "method": "GET", "path": "/" + path, "headers": []})
+            if not path.startswith("/"):
+                self.assertEqual(asyncio.run(self.app["spa_fallback"](req)).status_code, 404, path)
+
+    def test_locked_pairing_files_keep_devices_paired(self):
+        from verriera_notes import security
+        vault_id, token = security.get_vault_id(), security._load_lan_auth()["token"]
+        read = Path.read_text
+
+        def locked(path, *args, **kwargs):
+            if path.name in ("vault-id.json", "lan_auth.json"):
+                raise PermissionError("in use")
+            return read(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", locked), patch.object(security.time, "sleep"):
+            self.assertRaises(OSError, security.get_vault_id)
+            self.assertRaises(OSError, security._load_lan_auth)
+        self.assertEqual(security.get_vault_id(), vault_id)
+        self.assertEqual(security._load_lan_auth()["token"], token)
+
+    def test_phone_https_file(self):
+        from verriera_notes import security
+        file = Path(security.__file__).resolve().parents[1] / "phone-https.txt"
+        self.addCleanup(lambda: file.unlink(missing_ok=True))
+        for text, expected in (("my-pc.example.ts.net:8443\n", "my-pc.example.ts.net:8443"),
+                               ("Notes.example.home:443", "notes.example.home"), ("notes.example.home", "notes.example.home")):
+            file.write_text(text, encoding="utf-8")
+            self.assertEqual(security.phone_authority(), expected)
+        for text in ("", "https://my-pc.example.ts.net", "localhost", "a.b/c", "a.b:99999999", "one.example two.example"):
+            file.write_text(text, encoding="utf-8")
+            self.assertRaises(ValueError, security.phone_authority)
+
+    def test_same_edit_sent_twice_is_not_a_conflict(self):
+        memo = self.app["create_memo"]({"body": "- [ ] milk", "channel": "inbox"})
+        base = memo["contentUpdated"]
+        first = self.app["update_memo"](memo["id"], {"body": "- [x] milk", "pinned": True}, expected_updated=base)
+        again = self.app["update_memo"](memo["id"], {"body": "- [x] milk", "pinned": True}, expected_updated=base)
+        self.assertEqual(again["contentUpdated"], first["contentUpdated"])
+        with self.assertRaises(self.app["MemoConflictError"]):
+            self.app["update_memo"](memo["id"], {"body": "- [x] bread"}, expected_updated=base)
+
+    def test_paired_device_is_remembered_and_guesses_are_limited(self):
+        from starlette.requests import Request as HTTPRequest
+        from verriera_notes import security
+        token = security._load_lan_auth()["token"]
+
+        def status(cookie):
+            req = HTTPRequest({"type": "http", "method": "GET", "scheme": "http", "path": "/api/auth/status",
+                               "client": ("192.0.2.5", 5000), "headers": [(b"cookie", cookie.encode())]})
+            return asyncio.run(self.app["api_auth_status"](req)).headers.get("set-cookie") or ""
+
+        self.assertIn(token, status("verriera_notes_lan=" + token))
+        self.assertEqual(status("verriera_notes_lan=wrong"), "")
+
+        def pair(client, pin):
+            async def receive():
+                return {"type": "http.request", "body": json.dumps({"pin": pin}).encode(), "more_body": False}
+            req = HTTPRequest({"type": "http", "method": "POST", "scheme": "http", "path": "/api/auth/pair",
+                               "headers": [], "client": (client, 5000)}, receive)
+            return asyncio.run(self.app["api_auth_pair"](req)).status_code
+
+        security._all_failed_pairs.clear()
+        self.addCleanup(security._all_failed_pairs.clear)
+        codes = [pair(f"192.0.2.{i}", "0") for i in range(51)]
+        self.assertEqual(codes, [403] * 50 + [429])
+        local = HTTPRequest({"type": "http", "method": "POST", "path": "/", "client": ("127.0.0.1", 5000), "headers": []})
+        fresh = json.loads(asyncio.run(self.app["api_phone_regenerate_pin"](local)).body)["pin"]
+        self.assertEqual(pair("192.0.2.99", fresh), 200)
+
     def test_pair_endpoint_hardening(self):
         from starlette.requests import Request as HTTPRequest
 
@@ -1158,6 +1242,60 @@ class ReleaseTests(unittest.TestCase):
                     queue.start()
                     self.assertTrue(queue.wait_idle(5.0))
                 self.assertEqual(heard.call_args.args[1], "bg")
+
+    def test_note_saved_on_two_devices(self):
+        note = self.api("notes", {"title": "Plan", "body": "Start", "channel": "ideas"}, 201)["note"]
+        save = lambda status=200, **data: self.api(
+            "note_detail", {"title": "Plan", "channel": "ideas", **data}, status, method="PUT", params={"note_id": note["id"]})
+        pc = save(body="PC text", expectedUpdated=note["updated"])["note"]
+        self.assertGreater(pc["updated"], note["updated"])
+        # The same save again (its reply got lost) is fine, and does not count as another change.
+        again = save(body="PC text\r\n", expectedUpdated=note["updated"])["note"]
+        self.assertEqual(again["updated"], pc["updated"])
+        # The phone still has the first version.
+        refused = save(409, body="Phone text", expectedUpdated=note["updated"])
+        self.assertTrue(refused["conflict"])
+        self.assertEqual(refused["current"]["body"].strip(), "PC text")
+        self.assertEqual(refused["current"]["updated"], pc["updated"])
+        for changed in ({"title": "Plan B"}, {"channel": "inbox"}):
+            save(409, **{"body": "PC text", "expectedUpdated": note["updated"], **changed})
+        # Several saves in the same second still get different, growing versions.
+        versions = [pc["updated"]]
+        for n in range(4):
+            versions.append(save(body=f"Phone {n}", expectedUpdated=versions[-1])["note"]["updated"])
+        self.assertEqual(versions, sorted(set(versions)))
+        # An older page that sends no version keeps working.
+        self.assertEqual(save(body="No version")["note"]["body"].strip(), "No version")
+
+    def test_canvas_saved_on_two_devices(self):
+        box = lambda text: [{"id": "n1", "type": "rect", "x": 1.5, "y": 2, "w": 10, "h": 10, "text": text}]
+        first = self.api("canvases", {"title": "Board", "nodes": box("start")}, 201)["canvas"]
+        save = lambda status=200, **data: self.api(
+            "canvas_detail", {**first, **data}, status, method="PUT", params={"canvas_id": first["id"]})
+        stored = lambda: self.api("canvas_detail", {}, method="GET", params={"canvas_id": first["id"]})["canvas"]
+        pc = save(nodes=box("PC"), expectedUpdated=first["updated"])["canvas"]
+        self.assertGreater(pc["updated"], first["updated"])
+        self.assertEqual(save(nodes=box("PC"), expectedUpdated=first["updated"])["canvas"]["updated"], pc["updated"])
+        refused = save(409, nodes=box("Phone"), expectedUpdated=first["updated"])
+        self.assertEqual(refused["current"]["nodes"], box("PC"))
+        self.assertEqual(stored()["nodes"], box("PC"))
+        # Moving the view is saved, but does not turn the other device's next drawing into a conflict.
+        view = {"x": 5, "y": 6, "zoom": 2}
+        moved = save(nodes=box("PC"), viewport=view, expectedUpdated=pc["updated"])["canvas"]
+        self.assertEqual((moved["updated"], stored()["viewport"]), (pc["updated"], view))
+        versions = [pc["updated"]]
+        for n in range(4):
+            versions.append(save(nodes=box(str(n)), expectedUpdated=versions[-1])["canvas"]["updated"])
+        self.assertEqual(versions, sorted(set(versions)))
+        self.assertEqual(save(nodes=box("No version"))["canvas"]["nodes"], box("No version"))
+        # A canvas file without a version (written by hand) still gets one to compare with.
+        path = self.app["CANVASES_DIR"] / f"{first['id']}.canvas.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["updated"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        opened = stored()["updated"]
+        save(nodes=box("PC again"), expectedUpdated=opened)
+        save(409, nodes=box("Phone again"), expectedUpdated=opened)
 
     def test_voice_edit_during_transcription_and_conflict_detection(self):
         import threading

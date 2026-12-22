@@ -36,9 +36,12 @@ export class ApiError extends Error {
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const timeoutMs =
     url === '/api/auth/status' ? 5000
+    : url === '/api/auth/pair' ? 10000
     : url === '/api/bootstrap' ? 10000
     : url === '/api/memos' ? 15000
     : url === '/api/upload' || url === '/api/doc-convert' || url === '/api/voice/memos' || url.endsWith('/transcribe') ? 180000
+    // Without a limit, an edit sent to a PC that is off can hold up the whole sync for minutes.
+    : url.startsWith('/api/memos/') ? 15000
     : undefined;
   const res = await fetch(url, {
     credentials: 'same-origin',
@@ -177,7 +180,8 @@ export const api = {
     req<{ ok: boolean; stats: StatsData }>(`/api/memos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   listNotes: () => req<{ notes: Note[] }>('/api/notes'),
-  saveNote: (id: string | null, payload: { title: string; body: string; channel?: string; kind?: string }) =>
+  /** With expectedUpdated, rejects with ApiError status 409 (data.current) when the note changed elsewhere. */
+  saveNote: (id: string | null, payload: { title: string; body: string; channel?: string; kind?: string; expectedUpdated?: string }) =>
     id
       ? req<{ note: Note; stats: StatsData }>(`/api/notes/${encodeURIComponent(id)}`, {
           method: 'PUT',
@@ -230,7 +234,8 @@ export const api = {
 
   listCanvases: () => req<{ canvases: CanvasSummary[] }>('/api/canvases'),
   getCanvas: (id: string) => req<{ canvas: CanvasDoc }>(`/api/canvases/${encodeURIComponent(id)}`),
-  saveCanvas: (id: string | null, payload: Partial<CanvasDoc>) =>
+  /** With expectedUpdated, rejects with ApiError status 409 (data.current) when the canvas changed elsewhere. */
+  saveCanvas: (id: string | null, payload: Partial<CanvasDoc> & { expectedUpdated?: string }) =>
     id
       ? req<{ canvas: CanvasDoc; list: CanvasSummary[]; stats: StatsData }>(
           `/api/canvases/${encodeURIComponent(id)}`,

@@ -83,7 +83,7 @@ This edition keeps your notes **inside** the app folder, in a folder named `vaul
 
 ### On your phone
 
-After the PC is updated, refresh the page on your phone, or tap **Update ready → Refresh** when it appears. If you added the app to your home screen, close it and open it again. You do not need to pair again unless you changed networks or reset the PIN.
+After the PC is updated, refresh the page on your phone, or tap **Update ready → Refresh** when it appears. If you added the app to your home screen, close it and open it again. You do not need to pair again unless the PC's address changed, you made a new PIN, or the phone was unused for 30 days.
 
 ### Running from source with Git
 
@@ -184,18 +184,30 @@ New installations bind to localhost and work fully as a desktop app without Tail
 
 ### Phone connectivity modes (Tailscale is optional)
 
-Local users and programs on the PC can access the running desktop service. A paired phone can read and change the vault, so keep the PIN and QR code private and regenerate the PIN to revoke access.
+Local users and programs on the PC can access the running desktop service. A paired phone can read and change the vault, so keep the PIN and QR code private. Making a new PIN in Settings disconnects every paired device at once; there is no way to disconnect just one. A device you use stays paired, and one left unused for 30 days asks for the PIN again. After 50 wrong PINs in an hour, pairing pauses until the hour passes or you make a new PIN; devices that are already paired keep working.
 
 | Mode | Setup | Text capture & sync | Offline queue (tab open) | Native recorder / audio file + PC Whisper | Direct browser mic | Offline cold launch & installable PWA | Away from home |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **1. Standard local Wi-Fi (HTTP)** | Enable Phone Access, scan QR + PIN on same Wi-Fi | Yes | Yes | Yes (`<input capture>` / file picker) | No (browser security) | No (requires HTTPS) | No |
-| **2. Optional trusted HTTPS** | Your own trusted local TLS proxy → port `4188` only | Yes | Yes | Yes | Yes | Yes | LAN only (unless routed privately) |
+| **2. Optional trusted HTTPS** | `phone-https.txt` + your own trusted TLS proxy on this PC → port `4188` only | Yes | Yes | Yes | Yes | Yes | LAN only (unless routed privately) |
 | **3. Optional Tailscale HTTPS** | Tailscale + `phone-https.txt` + `tailscale serve` → `4188` | Yes | Yes | Yes | Yes | Yes | Yes (private tailnet) |
 
 On Android Chrome/Brave and iOS Safari over ordinary HTTP LAN addresses:
 - Direct `getUserMedia` microphone capture, Service Workers, offline cold launches from the home-screen icon, and full installable PWAs are blocked by browser security rules (not a Verriera limitation). Do **not** disable TLS validation or rely on unsafe browser flags.
 - Tapping **Voice** on plain HTTP opens the device's native recorder or audio picker (`<input type="file" accept="audio/*" capture>`), and the separate **Audio file** button lets you select any existing recording (`.m4a`, `.mp4`, `.aac`, `.3gp`, `.amr`, `.ogg`, `.opus`, `.wav`, `.flac`, `.mp3`, `.webm`). Uploaded recordings still save durably with any typed text and trigger local Whisper background transcription on the PC.
 - Never forward an external proxy to the privileged desktop port (`4177` / `4187`). Forward only to the dedicated phone listener (`4188`).
+- For mode 2, put the address phones open, such as `notes.example.home:8443`, in `phone-https.txt` (leave out the port if it is 443), then restart. The proxy must run on this PC and pass the original `Host` header on. Port 4188 is open only while this file exists. A mistake in the file turns phone access off and Settings says so.
+
+### If the phone does not connect
+
+1. After turning on Phone Access, restart Verriera: right-click its icon near the clock and choose **Restart Server**. The QR code appears only when the PC is ready for it.
+2. Put both devices on the same Wi-Fi, not a guest network. Pause any VPN and try again.
+3. In Windows, set the Wi-Fi network to **Private**, and allow Verriera Notes (it may be listed as Python) on private networks in Windows Firewall.
+4. If it worked before, the router may have given the PC a new address. Scan the QR code again. To stop this from happening, reserve an address for the PC in your router's settings. Browsers keep unsent entries with the old address, so if some were waiting, give the PC its old address back in the router and open the old page to send them.
+
+### When the PC is off
+
+You can keep reading and writing entries on the phone while the page is open. They are saved on the phone, sent when the PC answers again, and shown as waiting until then. If the same entry changed on both devices, you choose which version to keep. Notes, canvases and documents need the PC to save. If a canvas or document was changed on another device after you opened it, your save does not replace that change: you choose your version or the other one. If a note is open on two devices at once, the last save wins, so edit a note on one device at a time.
 
 ### Private HTTPS for phone recording (optional Tailscale mode)
 

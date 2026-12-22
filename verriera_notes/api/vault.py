@@ -51,6 +51,7 @@ from ..settings import load_settings, save_settings
 from ..transcription import audio_filename_from_url, check_local_transcription_ready, transcription_queue
 from ..vault import (
     MemoConflictError,
+    SaveConflictError,
     VAULT_LOCK,
     _find_memo_file,
     _memo_path,
@@ -703,7 +704,10 @@ async def api_note_detail(request: Request):
         payload = await request.json()
         if nid != slugify(nid) or not (NOTES_DIR / f"{nid}.md").is_file():
             return JSONResponse({"error": "note not found"}, status_code=404)
-        note = save_note(nid, payload)
+        try:
+            note = save_note(nid, payload, expected_updated=str(payload.get("expectedUpdated") or "") or None)
+        except SaveConflictError as exc:
+            return JSONResponse({"error": str(exc), "conflict": True, "current": exc.current}, status_code=409)
         return JSONResponse({"note": note, "stats": build_heatmap_and_stats()})
     if request.method == "DELETE":
         ok = delete_note(nid)
@@ -743,7 +747,10 @@ async def api_canvas_detail(request: Request):
         payload = await request.json()
         if cid != slugify(cid) or not (CANVASES_DIR / f"{cid}.canvas.json").is_file():
             return JSONResponse({"error": "canvas not found"}, status_code=404)
-        doc = save_canvas(cid, payload)
+        try:
+            doc = save_canvas(cid, payload, expected_updated=str(payload.get("expectedUpdated") or "") or None)
+        except SaveConflictError as exc:
+            return JSONResponse({"error": str(exc), "conflict": True, "current": exc.current}, status_code=409)
         return JSONResponse({"canvas": doc, "list": list_canvases(), "stats": build_heatmap_and_stats()})
     if request.method == "DELETE":
         ok = delete_canvas(cid)

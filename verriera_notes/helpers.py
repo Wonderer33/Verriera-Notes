@@ -70,6 +70,9 @@ def short_id(prefix: str = "m") -> str:
 
 
 def safe_child(base: Path, rel: str) -> Path:
+    # Check before resolve(): on Windows, resolving a \\server\share path already contacts that server.
+    if os.name == "nt" and Path(rel).anchor:
+        raise ValueError("Invalid path")
     resolved_base = base.resolve()
     target = (resolved_base / rel).resolve()
     if resolved_base != target and resolved_base not in target.parents:

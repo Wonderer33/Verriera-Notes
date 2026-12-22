@@ -626,7 +626,158 @@ async function test() {
   await assert.rejects(offlineStore.rebindScopeEntries('v_1', scopeB), /different vault/i);
   assert.equal(await offlineStore.rebindScopeEntries('v_1', scopeA2), 2);
   console.log('IndexedDB offline store, recovery, isolation, conflicts and sync engine passed.');
+
+  // Typing again while the previous version is on its way to the PC must not lose the newer text.
+  for (const e of await offlineStore.listOfflineEntries()) await offlineStore.removeOfflineEntry(e.localId);
+  for (const e of await offlineStore.listPendingEdits()) await offlineStore.removePendingEdit(e.editId);
+  const until = async (ready) => { while (!ready()) await new Promise(r => setTimeout(r, 2)); };
+  const edit = { editId: 'memo:m1', ...scopeA, memoId: 'm1', op: 'patch', baseUpdated: 'v0', retryCount: 0, nextRetryAt: 0, createdAt: '', updatedAt: '' };
+  const patches = [];
+  let finishSend;
+  mockApi.updateMemo = async (id, patch) => {
+    patches.push([patch.body, patch.expectedUpdated]);
+    if (patches.length === 1) await new Promise(r => { finishSend = r; });
+    return { memo: { id, body: patch.body, contentUpdated: 'v' + patches.length }, stats: {} };
+  };
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'one' } });
+  const firstPass = syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  await until(() => finishSend);
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'one two' } });
+  const secondPass = syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  finishSend();
+  await firstPass;
+  assert.equal((await secondPass).remaining, 0);
+  assert.deepEqual(patches, [['one', 'v0'], ['one two', 'v1']]);
+  // An edit built on the version from before our own save is not someone else's change.
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'one two three' } });
+  await syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  assert.deepEqual(patches[2], ['one two three', 'v2']);
+
+  // A failed send keeps the newer text too.
+  finishSend = undefined;
+  mockApi.updateMemo = async () => { await new Promise(r => { finishSend = r; }); throw new TypeError('Failed to fetch'); };
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'old' } });
+  const failing = syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  await until(() => finishSend);
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'new' } });
+  finishSend();
+  await failing;
+  assert.equal((await offlineStore.listPendingEdits())[0].patch.body, 'new');
+  await offlineStore.removePendingEdit('memo:m1');
+
+  // The same for a new entry corrected while it uploads: the correction follows as an edit.
+  finishSend = undefined;
+  mockApi.createMemo = async (p) => {
+    await new Promise(r => { finishSend = r; });
+    return { memo: { id: offlineStore.memoKeyLocal(p.id), body: p.body, contentUpdated: 'c1' }, stats: {} };
+  };
+  const followUp = [];
+  mockApi.updateMemo = async (id, p) => { followUp.push([id, p.body, p.expectedUpdated]); return { memo: { id, body: p.body }, stats: {} }; };
+  await offlineStore.commitOfflineEntry({ ...recovered[0], ...scopeA, localId: 'offline-9-new', hasAudio: false, kind: 'text', body: 'draft', syncState: 'waiting', nextRetryAt: 0 });
+  const upload = syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  await until(() => finishSend);
+  await offlineStore.updateOfflineEntry('offline-9-new', { body: 'draft, corrected' });
+  finishSend();
+  assert.equal((await upload).remaining, 0);
+  assert.deepEqual(followUp, [['offline_9_new', 'draft, corrected', 'c1']]);
+  console.log('Edits made during a sync are kept passed.');
   if (typeof syncEngine.closeSyncTabChannel === 'function') syncEngine.closeSyncTabChannel();
+
+  // A stand-in for the PC with the same version rules as save_canvas.
+  const makePc = (stored) => {
+    const pc = { stored: { ...stored, updated: 'v0' }, count: 0, sent: [], lose: '' };
+    pc.write = (data) => { pc.stored = { ...pc.stored, ...data, updated: 'v' + ++pc.count }; return pc.stored; };
+    pc.save = async (id, { expectedUpdated, updated, ...data }) => {
+      pc.sent.push(expectedUpdated);
+      if (pc.lose === 'request') throw new TypeError('Failed to fetch');
+      const plain = ({ viewport, updated: _, ...rest }) => JSON.stringify(Object.entries(rest).sort());
+      if (plain({ ...pc.stored, ...data }) !== plain(pc.stored)) {
+        if (expectedUpdated && expectedUpdated !== pc.stored.updated) {
+          throw new TestApiError('Changed', 409, false, { conflict: true, current: pc.stored });
+        }
+        pc.write(data);
+      }
+      if (pc.lose === 'reply') throw new TypeError('Failed to fetch');
+      return pc.stored;
+    };
+    return pc;
+  };
+
+  // Canvases save by themselves, so one device's own saves must never conflict with each other.
+  const canvasSaves = load('lib/canvasSaves.ts');
+  const board = { id: 'b1', title: 'Board', channel: 'projects', description: '', background: 'dots', viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], updated: 'v0' };
+  const node = (id) => ({ id, type: 'rect', x: 0, y: 0 });
+  const settle = () => new Promise(r => setTimeout(r, 15));
+  let pc;
+  const start = async () => {
+    pc = makePc(board);
+    const shown = [];
+    const queue = canvasSaves.createCanvasSaves(async (id, d) => ({ canvas: await pc.save(id, d), list: [] }), 1);
+    queue.listen({ onNewer: d => { shown.push(d); return true; } });
+    const opened = await queue.open('b1', async () => pc.stored);
+    const draw = async (...names) => { queue.schedule({ ...opened, nodes: names.map(node) }); await settle(); };
+    return { queue, opened, draw, shown, names: () => pc.stored.nodes.map(n => n.id).join(' ') };
+  };
+  let c = await start();
+  await c.draw('a');
+  await c.draw('a', 'b');
+  await c.draw('a', 'b', 'c');
+  assert.deepEqual(pc.sent, ['v0', 'v1', 'v2']);
+  assert.equal(c.names(), 'a b c');
+  assert.equal(c.queue.status(), 'saved');
+  // The reply to one save is lost and the next sends fail; the drawing goes on.
+  pc.lose = 'reply';
+  await c.draw('a', 'b', 'c', 'd');
+  pc.lose = 'request';
+  await c.draw('a', 'b', 'c', 'd', 'e');
+  assert.equal(c.queue.status(), 'unsaved');
+  assert.equal((await c.queue.open('b1', async () => assert.fail('must not load'))).nodes.length, 5, 'unsaved work is shown again');
+  pc.lose = '';
+  await c.draw('a', 'b', 'c', 'd', 'e', 'f');
+  assert.equal(c.queue.conflict('b1'), null);
+  assert.equal(c.names(), 'a b c d e f');
+
+  // The other device drew something: keep mine.
+  pc.write({ nodes: [node('other')] });
+  await c.draw('mine');
+  assert.equal(c.names(), 'other');
+  assert.equal(c.queue.conflict('b1').nodes[0].id, 'other');
+  assert.equal(c.queue.status(), 'unsaved');
+  const sentBefore = pc.sent.length;
+  await c.draw('mine', 'more');
+  assert.equal(pc.sent.length, sentBefore, 'nothing is sent until the user chooses');
+  c.queue.keepMine('b1');
+  await settle();
+  assert.equal(c.names(), 'mine more');
+  await c.draw('mine', 'more', 'again');
+  assert.equal(c.names(), 'mine more again');
+  assert.equal(c.queue.status(), 'saved');
+
+  // Keep the other version, then draw on it.
+  c = await start();
+  pc.write({ nodes: [node('other')] });
+  await c.draw('mine');
+  const other = c.queue.keepOther('b1');
+  assert.equal(other.nodes[0].id, 'other');
+  assert.equal(c.queue.status(), 'saved');
+  c.queue.schedule({ ...other, nodes: [...other.nodes, node('new')] });
+  await settle();
+  assert.equal(c.names(), 'other new');
+  // A leftover change based on the replaced drawing cannot slip through.
+  await c.draw('mine', 'late');
+  assert.equal(c.names(), 'other new');
+  assert.ok(c.queue.conflict('b1'));
+
+  // Only the view moved here: show the newer drawing without a question.
+  c = await start();
+  pc.write({ nodes: [node('other')] });
+  c.queue.schedule({ ...c.opened, viewport: { x: 9, y: 9, zoom: 2 } });
+  await settle();
+  assert.equal(c.shown[0].nodes[0].id, 'other');
+  assert.equal(c.shown[0].viewport.x, 9);
+  assert.equal(c.queue.conflict('b1'), null);
+  assert.equal(c.names(), 'other');
+  console.log('Canvases edited on two devices passed.');
 }
 let frontendTestFinished = false;
 process.on('beforeExit', () => {

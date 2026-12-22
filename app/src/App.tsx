@@ -50,7 +50,7 @@ import { toIsoDate } from './lib/tts';
 import { todoRoomOf } from './lib/tasks';
 import { useColumnResize } from './lib/useColumnResize';
 import { resolveVoiceEngine, voiceEngineBadge } from './lib/voice';
-import { t } from './lib/i18n';
+import { t, UI_LANGUAGES } from './lib/i18n';
 import { useAppearance } from './lib/appearance';
 import { WHISPER_LANGUAGES, type DictationLanguage } from './lib/languages';
 import {
@@ -126,6 +126,12 @@ const DEFAULT_STATS: StatsData = {
   channelCounts: {},
   totals: { memos: 0, today: 0, notes: 0, canvases: 0, openTasks: 0, doneTasks: 0 },
 };
+
+// Before pairing, the PC's language is unknown, so use the browser's.
+function deviceLanguage() {
+  const code = navigator.language.slice(0, 2).toLowerCase();
+  return UI_LANGUAGES.find((l) => l.code === code)?.code || 'en';
+}
 
 const DEFAULT_SETTINGS: Settings = {
   uiLanguage: 'en',
@@ -731,7 +737,8 @@ export function App() {
 
   // Check a small change token while reading (also live-updates when Whisper finishes on desktop or phone).
   React.useEffect(() => {
-    if (!loaded || needsPair || syncing || (!settings.lanAccess && !hasPendingTranscripts) || (view !== 'home' && view !== 'stream')) return;
+    if (!loaded || needsPair || syncing || (!settings.lanAccess && !hasPendingTranscripts)) return;
+    if (view !== 'home' && view !== 'stream' && !isOffline) return;
     let active = true;
     let checking = false;
     const idle = () => document.visibilityState === 'visible' &&
@@ -742,8 +749,9 @@ export function App() {
       checking = true;
       try {
         const latest = await api.revision();
-        if (active && idle() && latest.revision && revision.current !== latest.revision) {
-          await handleSync({ silent: true });
+        if (active && idle() && latest.revision && (isOffline || revision.current !== latest.revision)) {
+          // The PC is back: send what is waiting now instead of at its next retry time.
+          await handleSync({ silent: true, force: isOffline });
         }
       } catch (err) {
         if (active && err instanceof ApiError && err.needsPair) setNeedsPair(true);
@@ -751,7 +759,7 @@ export function App() {
       } finally { checking = false; }
     }, 5000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [loaded, needsPair, syncing, settings.lanAccess, hasPendingTranscripts, view, handleSync]);
+  }, [loaded, needsPair, syncing, isOffline, settings.lanAccess, hasPendingTranscripts, view, handleSync]);
 
   const homeStats = React.useMemo(() => overlayHabits(stats, habitQueue, activeScope?.scopeId),
     [stats, habitQueue, activeScope?.scopeId]);
@@ -909,26 +917,35 @@ export function App() {
     notifySyncTabs('QUEUE_CHANGED');
 
     if (typeof navigator !== 'undefined' && navigator.onLine && !needsPair) {
-      const flushed = await flushOfflineQueue({
+      const sending = flushOfflineQueue({
         scope,
         force: true,
         onEntryChange: () => { void refreshLocalState(scope); },
-      });
-      if (flushed.needsPair) {
-        setNeedsPair(true);
-        return false;
-      }
-      if (flushed.syncedMemos.length) {
-        const byId = new Map(rawServerMemosRef.current.map((m) => [m.id, m]));
-        for (const m of flushed.syncedMemos) byId.set(m.id, m);
-        rawServerMemosRef.current = Array.from(byId.values());
-        if (flushed.latestStats) setStats(flushed.latestStats);
+      }).then(async (flushed) => {
+        if (flushed.needsPair) {
+          setNeedsPair(true);
+          return false;
+        }
+        if (flushed.syncedMemos.length) {
+          const byId = new Map(rawServerMemosRef.current.map((m) => [m.id, m]));
+          for (const m of flushed.syncedMemos) byId.set(m.id, m);
+          rawServerMemosRef.current = Array.from(byId.values());
+          if (flushed.latestStats) setStats(flushed.latestStats);
+          await refreshLocalState(scope);
+          setIsOffline(false);
+          return true;
+        }
         await refreshLocalState(scope);
-        setIsOffline(false);
-        return true;
-      }
-      await refreshLocalState(scope);
-      return false;
+        return false;
+      }).catch(() => false);
+      // The entry is already safe on this device. When the PC does not answer quickly, keep sending
+      // in the background instead of locking the composer until the request times out.
+      const sent = await Promise.race([
+        sending,
+        new Promise<false>((resolve) => window.setTimeout(() => resolve(false), 2500)),
+      ]);
+      if (!sent) showToast(scope.isRemote ? t(lang, 'savedOnPhone') : t(lang, 'savedLocally'));
+      return sent;
     }
     setIsOffline(true);
     showToast(scope.isRemote ? t(lang, 'savedOnPhone') : t(lang, 'savedLocally'));
@@ -1023,7 +1040,7 @@ export function App() {
     const localMatch = localEntries.find((e) => e.localId === id);
     if (localMatch) {
       const nextBody = patch.body !== undefined ? patch.body : localMatch.body;
-      await updateOfflineEntry(id, {
+      const kept = await updateOfflineEntry(id, {
         body: nextBody,
         channel: patch.channel ?? localMatch.channel,
         pinned: patch.pinned ?? localMatch.pinned,
@@ -1032,9 +1049,13 @@ export function App() {
         links: extractWikilinksLocal(nextBody),
         nextRetryAt: 0,
       });
-      await refreshLocalState(scope);
-      notifySyncTabs('QUEUE_CHANGED');
-      return;
+      if (kept) {
+        await refreshLocalState(scope);
+        notifySyncTabs('QUEUE_CHANGED');
+        return;
+      }
+      // It reached the PC while being edited, so this is now an edit of the saved entry.
+      id = memoKeyLocal(id);
     }
 
     const raw = rawServerMemosRef.current.find((m) => m.id === id);
@@ -1184,7 +1205,17 @@ export function App() {
         await handleSync({ force: true });
         return;
       }
-      await updateOfflineEntry(memo.id, { syncState: 'waiting', lastError: null, nextRetryAt: 0 });
+      // The PC already has an entry with this ID, so sending it again would only conflict again.
+      const mine = localEntries.find((e) => e.localId === memo.id)!;
+      const memoId = memoKeyLocal(mine.localId);
+      const now = localIsoNow();
+      await putPendingEdit({
+        editId: `memo:${memoId}`, memoId, op: 'patch',
+        scopeId: mine.scopeId, vaultId: mine.vaultId, pairingId: mine.pairingId,
+        patch: { body: mine.body, channel: mine.channel, pinned: mine.pinned, highlights: mine.highlights },
+        baseUpdated: null, retryCount: 0, nextRetryAt: 0, createdAt: now, updatedAt: now,
+      });
+      await removeOfflineEntry(mine.localId);
       await handleSync({ force: true });
       return;
     }
@@ -1814,7 +1845,7 @@ export function App() {
       <>
       <div style={{ position: 'fixed', inset: '0 0 auto', zIndex: 1100 }}>{recovery}</div>
       <PairScreen
-        lang={lang}
+        lang={settings === DEFAULT_SETTINGS ? deviceLanguage() : lang}
         initialPin={pairInitialPin}
         onPaired={() => {
           setNeedsPair(false);

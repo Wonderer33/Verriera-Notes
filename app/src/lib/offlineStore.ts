@@ -626,6 +626,64 @@ export async function putPendingEdit(edit: PendingEdit): Promise<void> {
   });
 }
 
+// The user can edit an entry again while its previous version is being sent. These two finish a
+// send without touching anything that was typed in the meantime.
+const samePatch = (a: PendingEdit, b: PendingEdit) =>
+  a.op === b.op && JSON.stringify(a.patch || null) === JSON.stringify(b.patch || null);
+
+export async function settlePendingEdit(
+  sent: PendingEdit,
+  result: { savedVersion: string | null } | { failed: Partial<PendingEdit> }
+): Promise<void> {
+  return withDb(async (db) => {
+    const tx = db.transaction('pendingEdits', 'readwrite');
+    const store = tx.objectStore('pendingEdits');
+    const get = store.get(sent.editId);
+    get.onsuccess = () => {
+      const current = get.result as PendingEdit | undefined;
+      if (!current) return;
+      if ('failed' in result) {
+        // A delete queued during a failed edit still has to run.
+        if (current.op === sent.op) store.put({ ...current, ...result.failed, updatedAt: localIsoNow() });
+      } else if (samePatch(current, sent)) {
+        store.delete(sent.editId);
+      } else if (current.op === 'patch') {
+        store.put({ ...current, baseUpdated: result.savedVersion, nextRetryAt: 0 });
+      }
+    };
+    await waitTx(tx, () => undefined);
+  });
+}
+
+export async function settleOfflineEntry(sent: OfflineEntry, saved: Memo | null): Promise<void> {
+  return withDb(async (db) => {
+    const tx = db.transaction(['entries', 'audioBlobs', 'pendingEdits'], 'readwrite');
+    const entries = tx.objectStore('entries');
+    const get = entries.get(sent.localId);
+    get.onsuccess = () => {
+      const current = get.result as OfflineEntry | undefined;
+      if (!current) return;
+      const patch: Partial<Memo> = {};
+      if (current.body !== sent.body) patch.body = current.body;
+      if (current.channel !== sent.channel) patch.channel = current.channel;
+      if (current.pinned !== sent.pinned) patch.pinned = current.pinned;
+      if (JSON.stringify(current.highlights) !== JSON.stringify(sent.highlights)) patch.highlights = current.highlights;
+      entries.delete(sent.localId);
+      tx.objectStore('audioBlobs').delete(sent.localId);
+      if (saved && Object.keys(patch).length) {
+        const now = localIsoNow();
+        tx.objectStore('pendingEdits').put({
+          editId: 'memo:' + saved.id, memoId: saved.id, op: 'patch', patch,
+          scopeId: sent.scopeId, vaultId: sent.vaultId, pairingId: sent.pairingId,
+          baseUpdated: saved.contentUpdated || saved.updated || null,
+          retryCount: 0, nextRetryAt: 0, createdAt: now, updatedAt: now,
+        } satisfies PendingEdit);
+      }
+    };
+    await waitTx(tx, () => undefined);
+  });
+}
+
 export async function removePendingEdit(editId: string): Promise<void> {
   return withDb(async (db) => {
     const tx = db.transaction('pendingEdits', 'readwrite');
