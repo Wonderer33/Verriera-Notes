@@ -256,4 +256,5 @@ async def api_checks(request):
         changed = True
     if changed:
         write_text_atomic(CHECKS, json.dumps(history, ensure_ascii=False))
+        security.bump_revision()  # Home on the other device refreshes its ticks
     return JSONResponse(history.get(day, {}))

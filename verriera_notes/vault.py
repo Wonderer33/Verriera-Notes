@@ -477,6 +477,17 @@ def create_memo(payload: Dict[str, Any]) -> Dict[str, Any]:
         return _parse_memo_file(p)
 
 
+def _patch_already_saved(memo: Dict[str, Any], patch: Dict[str, Any]) -> bool:
+    def same(key: str, value: Any) -> bool:
+        if key == "body":
+            return str(value or "").replace("\r\n", "\n").strip() == memo["body"].strip()
+        if key == "tags":
+            return set(value or []) <= set(memo["tags"])
+        return (memo.get(key) or None) == (value or None)
+
+    return bool(patch) and all(same(key, value) for key, value in patch.items())
+
+
 def update_memo(memo_id: str, patch: Dict[str, Any], *, expected_updated: Optional[str] = None) -> Dict[str, Any]:
     with VAULT_LOCK:
         p = _find_memo_file(memo_id)
@@ -487,7 +498,11 @@ def update_memo(memo_id: str, patch: Dict[str, Any], *, expected_updated: Option
         before = meta.copy()
         current_content_updated = str(meta.get("contentUpdated") or meta.get("updated") or "")
         if expected_updated and current_content_updated and expected_updated != current_content_updated:
-            raise MemoConflictError(_parse_memo_file(p))
+            current = _parse_memo_file(p)
+            if _patch_already_saved(current, patch):
+                # The same edit sent again because the first reply never reached the phone.
+                return current
+            raise MemoConflictError(current)
         if "body" in patch and patch["body"] is not None:
             body = str(patch["body"])
         content_keys = ("channel", "pinned", "kind", "canvasRef", "replyTo", "attachments", "highlights", "transcriptCorrection", "timezone")

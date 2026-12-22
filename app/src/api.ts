@@ -36,9 +36,12 @@ export class ApiError extends Error {
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const timeoutMs =
     url === '/api/auth/status' ? 5000
+    : url === '/api/auth/pair' ? 10000
     : url === '/api/bootstrap' ? 10000
     : url === '/api/memos' ? 15000
     : url === '/api/upload' || url === '/api/doc-convert' || url === '/api/voice/memos' || url.endsWith('/transcribe') ? 180000
+    // Without a limit, an edit sent to a PC that is off can hold up the whole sync for minutes.
+    : url.startsWith('/api/memos/') ? 15000
     : undefined;
   const res = await fetch(url, {
     credentials: 'same-origin',

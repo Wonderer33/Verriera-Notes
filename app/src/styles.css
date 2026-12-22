@@ -3532,6 +3532,30 @@ select.lang-chip:focus {
   line-height: 1.45;
 }
 
+.phone-notice {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.phone-more {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.phone-more summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.phone-more p {
+  margin: 6px 0;
+}
+
 /* Settings: Phone Access & QR Pairing */
 .phone-pair-box {
   display: flex;

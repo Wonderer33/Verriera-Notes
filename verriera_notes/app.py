@@ -67,7 +67,10 @@ from .security import _BodyLimitMiddleware, _LanAuthMiddleware
 async def spa_fallback(request: Request):
     req_path = request.url.path.lstrip("/")
     if req_path and DIST_DIR.is_dir():
-        candidate = safe_child(DIST_DIR, req_path)
+        try:
+            candidate = safe_child(DIST_DIR, req_path)
+        except ValueError:
+            return Response("Not found", status_code=404)
         if candidate.is_file():
             headers = {}
             if req_path in ("sw.js", "index.html"):

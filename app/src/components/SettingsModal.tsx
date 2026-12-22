@@ -1,5 +1,6 @@
 import React from 'react';
 import { AppearancePanel } from './AppearancePanel';
+import { appConfirm } from './AppDialog';
 import type { useAppearance } from '../lib/appearance';
 import QRCode from 'qrcode';
 import { ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, Globe, Mic, RefreshCw, Settings2, Smartphone, Volume2, X } from 'lucide-react';
@@ -238,7 +239,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onToast('Removed cloud Whisper API key');
   };
 
+  const isHttps = Boolean(phoneInfo?.url.startsWith('https://'));
+  const phoneReady = Boolean(settings.lanAccess && phoneInfo?.listening);
+  // Show the QR code only when scanning it would work; otherwise say what is missing.
+  const phoneNotice = !phoneInfo ? ''
+    : phoneInfo.configError ? t(lang, 'phoneConfigError')
+    : !settings.lanAccess ? t(lang, 'phoneOffHint')
+    : !phoneInfo.listening ? t(lang, 'phoneRestartNeeded')
+    : phoneInfo.noNetwork ? t(lang, 'phoneNoNetwork')
+    : '';
+
   const handleRegeneratePin = async () => {
+    const ok = await appConfirm({
+      title: t(lang, 'phoneNewPinTitle'), message: t(lang, 'phoneNewPinImpact'),
+      confirmText: t(lang, 'regeneratePin'), cancelText: t(lang, 'cancel'), danger: true,
+    });
+    if (!ok) return;
     setRotatingPin(true);
     try {
       const res = await api.regeneratePin();
@@ -554,8 +570,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Smartphone size={14} style={{ color: 'var(--accent)' }} />
                 <span className="settings-sec-title">{t(lang, 'phoneAccess')}</span>
                 {phoneInfo && (
-                  <span className={`memo-badge ${settings.lanAccess ? 'voice' : ''}`}>
-                    {!settings.lanAccess ? 'PC Only' : phoneInfo.url.startsWith('https://') ? 'HTTPS ON' : 'Wi-Fi HTTP'}
+                  <span className={`memo-badge ${phoneReady ? 'voice' : ''}`}>
+                    {!phoneReady ? 'PC Only' : phoneInfo.url.startsWith('https://') ? 'HTTPS ON' : 'Wi-Fi HTTP'}
                   </span>
                 )}
               </button>
@@ -568,8 +584,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onSave({ lanAccess: e.target.checked });
                       onToast(
                         e.target.checked
-                          ? `${t(lang, 'phoneHttpsNote')} ${t(lang, 'lanRestartHint')}`
-                          : t(lang, 'lanRestartHint')
+                          ? phoneInfo?.listening ? t(lang, 'phoneHttpsNote') : `${t(lang, 'phoneHttpsNote')} ${t(lang, 'lanRestartHint')}`
+                          : t(lang, 'phoneOffNow')
                       );
                     }}
                   />
@@ -601,30 +617,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="phone-guide-box" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="phone-guide-box">
                       <div className="phone-guide-title">
-                        {phoneInfo?.url.startsWith('https://') ? 'Tailscale · HTTPS active' : t(lang, 'phoneGuideTitle')}
+                        {!isHttps ? t(lang, 'phoneGuideTitle') : phoneInfo!.url.includes('.ts.net') ? 'Tailscale · HTTPS' : 'HTTPS'}
                       </div>
-                      <div style={{ fontSize: 11.8, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                        <strong>{t(lang, 'modeWifiTitle')}</strong><br />
-                        {t(lang, 'modeWifiDesc')}
-                      </div>
-                      <div style={{ fontSize: 11.8, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                        <strong>{t(lang, 'modeHttpsTitle')}</strong><br />
-                        {t(lang, 'modeHttpsDesc')}
-                      </div>
-                      <div style={{ fontSize: 11.8, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                        <strong>{t(lang, 'modeTailscaleTitle')}</strong><br />
-                        {t(lang, 'modeTailscaleDesc')}
-                      </div>
-                      {phoneInfo?.url.startsWith('https://') && (
-                        <div style={{ fontSize: 11.8, color: 'var(--accent)', lineHeight: 1.45, paddingTop: 4, borderTop: '1px solid rgba(255,255,255,0.07)' }}>
-                          {t(lang, 'privatePhoneGuide')}
-                        </div>
+                      {isHttps ? (
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>{t(lang, 'privatePhoneGuide')}</div>
+                      ) : (
+                        <ol className="phone-steps">
+                          {(['phoneStep1', 'phoneStep2', 'phoneStep3', 'phoneStep4'] as const).map((step) => <li key={step}>{t(lang, step)}</li>)}
+                        </ol>
                       )}
-                      <div style={{ fontSize: 11.3, color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                        {t(lang, 'bgSyncDisclosure')}
-                      </div>
                     </div>
                     {caps.secureContext && !isStandalone && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
@@ -638,7 +641,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                     )}
 
-                    {phoneInfo && (
+                    {phoneNotice && <div className="phone-notice" role="status">{phoneNotice}</div>}
+
+                    {phoneInfo && !phoneNotice && (
                       <div className="phone-pair-box">
                         {qrDataUrl && (
                           <div className="phone-qr-wrap">
@@ -667,6 +672,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                       </div>
                     )}
+
+                    <details className="phone-more">
+                      <summary>{t(lang, 'phoneHelpTitle')}</summary>
+                      <ul className="phone-steps">
+                        <li>{t(lang, 'phoneHelpWifi')}</li>
+                        <li>{t(lang, 'phoneHelpFirewall')}</li>
+                        <li>{t(lang, 'phoneHelpAddress')}</li>
+                        {Boolean(phoneInfo?.otherUrls?.length) && (
+                          <li>{t(lang, 'phoneOtherAddresses')} {phoneInfo!.otherUrls.map((u) => <code key={u} className="phone-code" style={{ marginRight: 4 }}>{u}</code>)}</li>
+                        )}
+                      </ul>
+                    </details>
+                    <details className="phone-more">
+                      <summary>{t(lang, 'phoneModesTitle')}</summary>
+                      {(['Wifi', 'Https', 'Tailscale'] as const).map((mode) => (
+                        <p key={mode}><strong>{t(lang, `mode${mode}Title`)}</strong><br />{t(lang, `mode${mode}Desc`)}</p>
+                      ))}
+                      <p>{t(lang, 'bgSyncDisclosure')}</p>
+                    </details>
                   </>
                 )}
               </div>

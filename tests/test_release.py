@@ -1021,6 +1021,90 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("only understands English", json.loads(response.body)["error"])
 
+    def test_network_paths_are_never_opened(self):
+        from starlette.requests import Request as HTTPRequest
+        base = self.app["VAULT_DIR"]
+        self.assertEqual(self.app["safe_child"](base, "notes/a.md"), (base / "notes" / "a.md").resolve())
+        paths = ["../x"]
+        if os.name == "nt":
+            paths += ["\\\\192.0.2.1\\share\\x", "//192.0.2.1/share/x", "C:/Windows/win.ini", "\\\\?\\UNC\\192.0.2.1\\s\\x"]
+        for path in paths[1:]:
+            # Resolving such a path would already contact the other computer.
+            with patch.object(Path, "resolve", side_effect=AssertionError("resolved " + path)):
+                with self.assertRaises(ValueError):
+                    self.app["safe_child"](base, path)
+        dist = self.app["DIST_DIR"]
+        dist.mkdir(parents=True, exist_ok=True)
+        for path in paths:
+            req = HTTPRequest({"type": "http", "method": "GET", "path": "/" + path, "headers": []})
+            if not path.startswith("/"):
+                self.assertEqual(asyncio.run(self.app["spa_fallback"](req)).status_code, 404, path)
+
+    def test_locked_pairing_files_keep_devices_paired(self):
+        from verriera_notes import security
+        vault_id, token = security.get_vault_id(), security._load_lan_auth()["token"]
+        read = Path.read_text
+
+        def locked(path, *args, **kwargs):
+            if path.name in ("vault-id.json", "lan_auth.json"):
+                raise PermissionError("in use")
+            return read(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", locked), patch.object(security.time, "sleep"):
+            self.assertRaises(OSError, security.get_vault_id)
+            self.assertRaises(OSError, security._load_lan_auth)
+        self.assertEqual(security.get_vault_id(), vault_id)
+        self.assertEqual(security._load_lan_auth()["token"], token)
+
+    def test_phone_https_file(self):
+        from verriera_notes import security
+        file = Path(security.__file__).resolve().parents[1] / "phone-https.txt"
+        self.addCleanup(lambda: file.unlink(missing_ok=True))
+        for text, expected in (("my-pc.example.ts.net:8443\n", "my-pc.example.ts.net:8443"),
+                               ("Notes.example.home:443", "notes.example.home"), ("notes.example.home", "notes.example.home")):
+            file.write_text(text, encoding="utf-8")
+            self.assertEqual(security.phone_authority(), expected)
+        for text in ("", "https://my-pc.example.ts.net", "localhost", "a.b/c", "a.b:99999999", "one.example two.example"):
+            file.write_text(text, encoding="utf-8")
+            self.assertRaises(ValueError, security.phone_authority)
+
+    def test_same_edit_sent_twice_is_not_a_conflict(self):
+        memo = self.app["create_memo"]({"body": "- [ ] milk", "channel": "inbox"})
+        base = memo["contentUpdated"]
+        first = self.app["update_memo"](memo["id"], {"body": "- [x] milk", "pinned": True}, expected_updated=base)
+        again = self.app["update_memo"](memo["id"], {"body": "- [x] milk", "pinned": True}, expected_updated=base)
+        self.assertEqual(again["contentUpdated"], first["contentUpdated"])
+        with self.assertRaises(self.app["MemoConflictError"]):
+            self.app["update_memo"](memo["id"], {"body": "- [x] bread"}, expected_updated=base)
+
+    def test_paired_device_is_remembered_and_guesses_are_limited(self):
+        from starlette.requests import Request as HTTPRequest
+        from verriera_notes import security
+        token = security._load_lan_auth()["token"]
+
+        def status(cookie):
+            req = HTTPRequest({"type": "http", "method": "GET", "scheme": "http", "path": "/api/auth/status",
+                               "client": ("192.0.2.5", 5000), "headers": [(b"cookie", cookie.encode())]})
+            return asyncio.run(self.app["api_auth_status"](req)).headers.get("set-cookie") or ""
+
+        self.assertIn(token, status("verriera_notes_lan=" + token))
+        self.assertEqual(status("verriera_notes_lan=wrong"), "")
+
+        def pair(client, pin):
+            async def receive():
+                return {"type": "http.request", "body": json.dumps({"pin": pin}).encode(), "more_body": False}
+            req = HTTPRequest({"type": "http", "method": "POST", "scheme": "http", "path": "/api/auth/pair",
+                               "headers": [], "client": (client, 5000)}, receive)
+            return asyncio.run(self.app["api_auth_pair"](req)).status_code
+
+        security._all_failed_pairs.clear()
+        self.addCleanup(security._all_failed_pairs.clear)
+        codes = [pair(f"192.0.2.{i}", "0") for i in range(51)]
+        self.assertEqual(codes, [403] * 50 + [429])
+        local = HTTPRequest({"type": "http", "method": "POST", "path": "/", "client": ("127.0.0.1", 5000), "headers": []})
+        fresh = json.loads(asyncio.run(self.app["api_phone_regenerate_pin"](local)).body)["pin"]
+        self.assertEqual(pair("192.0.2.99", fresh), 200)
+
     def test_pair_endpoint_hardening(self):
         from starlette.requests import Request as HTTPRequest
 

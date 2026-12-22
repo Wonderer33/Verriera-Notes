@@ -524,6 +524,61 @@ async function test() {
   await assert.rejects(offlineStore.rebindScopeEntries('v_1', scopeB), /different vault/i);
   assert.equal(await offlineStore.rebindScopeEntries('v_1', scopeA2), 2);
   console.log('IndexedDB offline store, recovery, isolation, conflicts and sync engine passed.');
+
+  // Typing again while the previous version is on its way to the PC must not lose the newer text.
+  for (const e of await offlineStore.listOfflineEntries()) await offlineStore.removeOfflineEntry(e.localId);
+  for (const e of await offlineStore.listPendingEdits()) await offlineStore.removePendingEdit(e.editId);
+  const until = async (ready) => { while (!ready()) await new Promise(r => setTimeout(r, 2)); };
+  const edit = { editId: 'memo:m1', ...scopeA, memoId: 'm1', op: 'patch', baseUpdated: 'v0', retryCount: 0, nextRetryAt: 0, createdAt: '', updatedAt: '' };
+  const patches = [];
+  let finishSend;
+  mockApi.updateMemo = async (id, patch) => {
+    patches.push([patch.body, patch.expectedUpdated]);
+    if (patches.length === 1) await new Promise(r => { finishSend = r; });
+    return { memo: { id, body: patch.body, contentUpdated: 'v' + patches.length }, stats: {} };
+  };
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'one' } });
+  const firstPass = syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  await until(() => finishSend);
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'one two' } });
+  const secondPass = syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  finishSend();
+  await firstPass;
+  assert.equal((await secondPass).remaining, 0);
+  assert.deepEqual(patches, [['one', 'v0'], ['one two', 'v1']]);
+  // An edit built on the version from before our own save is not someone else's change.
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'one two three' } });
+  await syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  assert.deepEqual(patches[2], ['one two three', 'v2']);
+
+  // A failed send keeps the newer text too.
+  finishSend = undefined;
+  mockApi.updateMemo = async () => { await new Promise(r => { finishSend = r; }); throw new TypeError('Failed to fetch'); };
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'old' } });
+  const failing = syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  await until(() => finishSend);
+  await offlineStore.putPendingEdit({ ...edit, patch: { body: 'new' } });
+  finishSend();
+  await failing;
+  assert.equal((await offlineStore.listPendingEdits())[0].patch.body, 'new');
+  await offlineStore.removePendingEdit('memo:m1');
+
+  // The same for a new entry corrected while it uploads: the correction follows as an edit.
+  finishSend = undefined;
+  mockApi.createMemo = async (p) => {
+    await new Promise(r => { finishSend = r; });
+    return { memo: { id: offlineStore.memoKeyLocal(p.id), body: p.body, contentUpdated: 'c1' }, stats: {} };
+  };
+  const followUp = [];
+  mockApi.updateMemo = async (id, p) => { followUp.push([id, p.body, p.expectedUpdated]); return { memo: { id, body: p.body }, stats: {} }; };
+  await offlineStore.commitOfflineEntry({ ...recovered[0], ...scopeA, localId: 'offline-9-new', hasAudio: false, kind: 'text', body: 'draft', syncState: 'waiting', nextRetryAt: 0 });
+  const upload = syncEngine.flushOfflineQueue({ scope: scopeA, force: true });
+  await until(() => finishSend);
+  await offlineStore.updateOfflineEntry('offline-9-new', { body: 'draft, corrected' });
+  finishSend();
+  assert.equal((await upload).remaining, 0);
+  assert.deepEqual(followUp, [['offline_9_new', 'draft, corrected', 'c1']]);
+  console.log('Edits made during a sync are kept passed.');
   if (typeof syncEngine.closeSyncTabChannel === 'function') syncEngine.closeSyncTabChannel();
 }
 let frontendTestFinished = false;

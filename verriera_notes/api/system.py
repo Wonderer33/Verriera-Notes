@@ -11,16 +11,34 @@ from starlette.responses import JSONResponse
 
 from ..security import (
     _detect_lan_ip,
+    MAX_WRONG_PINS_PER_HOUR,
     PHONE_AUTHORITY,
+    PHONE_CONFIG_ERROR,
+    _all_failed_pairs,
     _failed_pairs,
     _is_loopback,
     _lan_cookie_valid,
     _load_lan_auth,
     _rotate_lan_auth,
     get_scope_info,
+    lan_addresses,
 )
 from ..settings import load_settings
 
+# Set by server.py when this run opened the phone listener. The switch in Settings needs a restart.
+PHONE_LISTENING = False
+
+
+def _remember_device(resp: JSONResponse, request: Request) -> None:
+    resp.set_cookie(
+        "verriera_notes_lan",
+        _load_lan_auth()["token"],
+        max_age=60 * 60 * 24 * 30,
+        httponly=True,
+        secure=request.scope.get("scheme") == "https",
+        samesite="lax",
+        path="/",
+    )
 
 
 async def api_auth_status(request: Request):
@@ -29,7 +47,11 @@ async def api_auth_status(request: Request):
     payload = {"remote": remote, "needsPair": needs_pair}
     if not needs_pair:
         payload.update(get_scope_info(request))
-    return JSONResponse(payload)
+    resp = JSONResponse(payload)
+    if remote and not needs_pair:
+        # Every sync starts here, so a device in use stays paired. One unused for 30 days asks for the PIN.
+        _remember_device(resp, request)
+    return resp
 
 
 async def api_auth_pair(request: Request):
@@ -48,22 +70,18 @@ async def api_auth_pair(request: Request):
     recent = [t for t in _failed_pairs.get(host, []) if t > now - 60]
     if len(recent) >= 5:
         return JSONResponse({"error": "Wait one minute before trying again."}, status_code=429)
+    if len(_all_failed_pairs) == MAX_WRONG_PINS_PER_HOUR and _all_failed_pairs[0] > now - 3600:
+        return JSONResponse({"error": "Too many wrong PINs. Make a new PIN on your PC, or try again in an hour."},
+                            status_code=429)
     pin = re.sub(r"[^0-9]", "", str(body.get("pin") or ""))
     auth = _load_lan_auth()
     if not hmac.compare_digest(pin, auth["pin"]):
         _failed_pairs[host] = [*recent, now]
+        _all_failed_pairs.append(now)
         return JSONResponse({"error": "Incorrect PIN. Check Settings → Phone Access on your PC."}, status_code=403)
     _failed_pairs.pop(host, None)
     resp = JSONResponse({"ok": True, **get_scope_info(request)})
-    resp.set_cookie(
-        "verriera_notes_lan",
-        auth["token"],
-        max_age=60 * 60 * 24 * 30,
-        httponly=True,
-        secure=request.scope.get("scheme") == "https",
-        samesite="lax",
-        path="/",
-    )
+    _remember_device(resp, request)
     return resp
 
 
@@ -72,7 +90,8 @@ async def api_phone_info(request: Request):
         return JSONResponse({"error": "Phone pairing info is only visible on the host PC."}, status_code=403)
     st = load_settings()
     auth = _load_lan_auth()
-    ip = _detect_lan_ip()
+    addresses = [] if PHONE_AUTHORITY else lan_addresses()
+    ip = next(iter(addresses), "") or _detect_lan_ip()
     port = int(os.environ.get("VERRIERA_NOTES_PORT", "4177"))
     url = f"https://{PHONE_AUTHORITY}" if PHONE_AUTHORITY else f"http://{ip}:{port}"
     return JSONResponse({
@@ -82,6 +101,10 @@ async def api_phone_info(request: Request):
         "url": url,
         "pin": auth["pin"],
         "pairUrl": f"{url}/#pair={auth['pin']}",
+        "listening": PHONE_LISTENING,
+        "noNetwork": not PHONE_AUTHORITY and not addresses,
+        "otherUrls": [f"http://{other}:{port}" for other in addresses[1:]],
+        "configError": PHONE_CONFIG_ERROR,
     })
 
 
@@ -89,6 +112,7 @@ async def api_phone_regenerate_pin(request: Request):
     if not _is_loopback(request):
         return JSONResponse({"error": "Only allowed from the host PC."}, status_code=403)
     auth = _rotate_lan_auth()
+    _all_failed_pairs.clear()
     ip = _detect_lan_ip()
     port = int(os.environ.get("VERRIERA_NOTES_PORT", "4177"))
     url = f"https://{PHONE_AUTHORITY}" if PHONE_AUTHORITY else f"http://{ip}:{port}"

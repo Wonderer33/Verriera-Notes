@@ -11,9 +11,8 @@ import {
   localIsoNow,
   memoKeyLocal,
   offlineEntryToMemo,
-  putPendingEdit,
-  removeOfflineEntry,
-  removePendingEdit,
+  settleOfflineEntry,
+  settlePendingEdit,
   updateOfflineEntry,
   type OfflineEntry,
   type PendingEdit,
@@ -60,6 +59,22 @@ export function closeSyncTabChannel(): void {
 }
 
 let inFlightFlush: Promise<FlushResult> | null = null;
+let nextFlush: Promise<FlushResult> | null = null;
+let nextFlushForced = false;
+
+// The phone may build an edit on the version it had just before its previous edit was accepted.
+// Follow our own saves to the current version, so they are not reported as someone else's change.
+const ownSaves = new Map<string, string>();
+
+function currentBase(memoId: string, base: string | null | undefined): string | undefined {
+  let version = base || undefined;
+  for (let i = 0; version && i < 100; i++) {
+    const next = ownSaves.get(`${memoId}|${version}`);
+    if (!next || next === version) break;
+    version = next;
+  }
+  return version;
+}
 
 export interface FlushResult {
   pushed: number;
@@ -96,7 +111,17 @@ export function flushOfflineQueue(opts: {
   force?: boolean;
   onEntryChange?: () => void;
 }): Promise<FlushResult> {
-  if (inFlightFlush) return inFlightFlush;
+  if (inFlightFlush) {
+    // The running pass has already read the queue. Run once more for what was added since.
+    nextFlushForced ||= Boolean(opts.force);
+    nextFlush ??= inFlightFlush.catch(() => {}).then(() => {
+      const force = nextFlushForced;
+      nextFlush = null;
+      nextFlushForced = false;
+      return flushOfflineQueue({ ...opts, force });
+    });
+    return nextFlush;
+  }
   inFlightFlush = (async (): Promise<FlushResult> => {
     const locked = await runWithTabLock(() => flushInsideLock(opts.scope, Boolean(opts.force), opts.onEntryChange));
     if (!locked.ran || !locked.value) {
@@ -219,7 +244,7 @@ async function flushInsideLock(
 
     const outcome = await pushSingleEntry(entry);
     if (outcome.status === 'synced' || outcome.status === 'deleted') {
-      await removeOfflineEntry(entry.localId);
+      await settleOfflineEntry(entry, outcome.memo || null);
       if (outcome.memo) syncedMemos.push(outcome.memo);
       if (outcome.stats) latestStats = outcome.stats;
       pushed++;
@@ -265,16 +290,16 @@ async function flushInsideLock(
         if (edit.op === 'delete') {
           const res = await api.deleteMemo(edit.memoId);
           latestStats = res.stats;
-          await removePendingEdit(edit.editId);
+          await settlePendingEdit(edit, { savedVersion: null });
           pushed++;
         } else if (edit.patch) {
-          const res = await api.updateMemo(edit.memoId, {
-            ...edit.patch,
-            expectedUpdated: edit.baseUpdated || undefined,
-          });
+          const base = currentBase(edit.memoId, edit.baseUpdated);
+          const res = await api.updateMemo(edit.memoId, { ...edit.patch, expectedUpdated: base });
+          const saved = res.memo.contentUpdated || res.memo.updated || null;
+          if (base && saved) ownSaves.set(`${edit.memoId}|${base}`, saved);
           latestStats = res.stats;
           syncedMemos.push(res.memo);
-          await removePendingEdit(edit.editId);
+          await settlePendingEdit(edit, { savedVersion: saved });
           pushed++;
         }
         onEntryChange?.();
@@ -286,51 +311,43 @@ async function flushInsideLock(
           }
           if (edit.op === 'delete' && err.status === 404) {
             // Already deleted on server — tombstone goal achieved.
-            await removePendingEdit(edit.editId);
+            await settlePendingEdit(edit, { savedVersion: null });
             continue;
           }
           if (err.status === 404 && edit.op === 'patch') {
-            await putPendingEdit({
-              ...edit,
+            await settlePendingEdit(edit, { failed: {
               conflict: true,
               conflictKind: 'deleted',
               serverMemo: null,
               lastError: 'This entry was deleted on the PC.',
-              updatedAt: localIsoNow(),
-            });
+            } });
             continue;
           }
           if (err.status === 409) {
-            await putPendingEdit({
-              ...edit,
+            await settlePendingEdit(edit, { failed: {
               conflict: true,
               conflictKind: 'edit',
               serverMemo: err.data?.current || null,
               lastError: err.message || 'Changed on another device.',
-              updatedAt: localIsoNow(),
-            });
+            } });
             continue;
           }
           if (err.status < 500) {
             const retryCount = edit.retryCount + 1;
-            await putPendingEdit({
-              ...edit,
+            await settlePendingEdit(edit, { failed: {
               retryCount,
               nextRetryAt: Date.now() + nextBackoffMs(retryCount),
               lastError: err.message,
-              updatedAt: localIsoNow(),
-            });
+            } });
             continue;
           }
         }
         const retryCount = edit.retryCount + 1;
-        await putPendingEdit({
-          ...edit,
+        await settlePendingEdit(edit, { failed: {
           retryCount,
           nextRetryAt: Date.now() + nextBackoffMs(retryCount),
           lastError: isNetworkError(err) ? 'Waiting for PC' : err?.message || 'Sync failed',
-          updatedAt: localIsoNow(),
-        });
+        } });
         break;
       }
     }

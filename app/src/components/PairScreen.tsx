@@ -1,8 +1,9 @@
 import React from 'react';
 import { Lock, ArrowRight } from 'lucide-react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import type { UILanguage } from '../types';
 import { t } from '../lib/i18n';
+import { isNetworkError } from '../lib/sync';
 import { VerrieraLogo } from './VerrieraLogo';
 
 interface PairScreenProps {
@@ -30,7 +31,12 @@ export const PairScreen: React.FC<PairScreenProps> = ({ lang, initialPin, onPair
         await api.pairPin(clean);
         onPaired();
       } catch (err: any) {
-        setError(err.message || t(lang, 'pairInvalid'));
+        setError(
+          isNetworkError(err) ? t(lang, 'pairUnreachable')
+            : err instanceof ApiError && err.status === 429 ? t(lang, 'pairWait')
+            : err instanceof ApiError && err.status === 403 && err.message.startsWith('Incorrect PIN') ? t(lang, 'pairInvalid')
+            : err.message || t(lang, 'pairInvalid')
+        );
       } finally {
         setSubmitting(false);
       }
