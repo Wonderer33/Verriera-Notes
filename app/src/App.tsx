@@ -2259,7 +2259,7 @@ export function App() {
         )}
 
         {view !== 'home' && (
-          <header className="topbar">
+          <header className={`topbar ${view === 'canvas' || view === 'docs' ? 'phone-only' : ''}`}>
             <div className="topbar-title">
               <button
                 type="button"

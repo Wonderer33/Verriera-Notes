@@ -760,7 +760,8 @@ def save_canvas(canvas_id: Optional[str], payload: Dict[str, Any], *, expected_u
             current = get_canvas(cid)
         except (FileNotFoundError, ValueError, AttributeError):
             current = None
-        if current and _canvas_fields(current) == fields:
+        same_drawing = bool(current) and _canvas_fields(current) == fields
+        if same_drawing:
             # A repeated save, or only the view moved. Panning on one device must not
             # count as a change that conflicts with drawing on the other.
             updated = current["updated"]
@@ -775,9 +776,13 @@ def save_canvas(canvas_id: Optional[str], payload: Dict[str, Any], *, expected_u
             "nodes": fields["nodes"],
             "updated": updated,
         }
-        write_text_atomic(p, json.dumps(doc, indent=2, ensure_ascii=False))
-        write_text_atomic((CANVASES_DIR / f"{cid}.md"), canvas_to_markdown(doc))
-        write_agents_and_index()
+        if doc != current:
+            write_text_atomic(p, json.dumps(doc, indent=2, ensure_ascii=False))
+        outline = CANVASES_DIR / f"{cid}.md"
+        if not same_drawing or not outline.is_file():
+            # The outline and the index do not contain the view, so moving it leaves them alone.
+            write_text_atomic(outline, canvas_to_markdown(doc))
+            write_agents_and_index()
         return doc
 
 
