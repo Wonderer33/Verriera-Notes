@@ -12,10 +12,11 @@ function field(lang: UILanguage, key: string, value: string) {
 }
 
 export function starterRooms(lang: UILanguage, doc: ChannelsDoc): ChannelsDoc {
-  if (lang === 'en') return doc;
   return {
     categories: doc.categories.map(c => ({ ...c, name: field(lang, c.id, c.name) })),
-    channels: doc.channels.map(c => ({ ...c, name: field(lang, c.id, c.name),
+    channels: doc.channels.map(c => ({ ...c,
+      // Older versions saved room names as slugs. Keep their IDs and raw link targets intact.
+      name: c.literalName ? c.name : field(lang, c.id, c.name).replace(/-+/g, ' '),
       description: field(lang, 'desc_' + c.id, c.description) })),
   };
 }

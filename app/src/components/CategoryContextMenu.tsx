@@ -134,7 +134,7 @@ export const CategoryContextMenu: React.FC<CategoryContextMenuProps> = ({
             onClick={() => { onClose(); onRename(category); }}
           >
             <Pencil size={14} className="ctx-ico" />
-            <span>{t(lang, 'renameCategory')}</span>
+            <span>{t(lang, 'editGroup')}</span>
             <span className="ctx-key">R</span>
           </button>
           <button

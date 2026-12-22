@@ -30,6 +30,11 @@ export const monos = {
 export const papers = { A4: [210, 297], A5: [148, 210], Letter: [216, 279], Legal: [216, 356] } as const;
 export type Appearance = {
   theme: keyof typeof themes;
+  scheduled: boolean;
+  dayTheme: keyof typeof themes;
+  nightTheme: keyof typeof themes;
+  dayStart: string;
+  nightStart: string;
   font: keyof typeof fonts;
   mono: keyof typeof monos;
   zoom: number;
@@ -40,6 +45,7 @@ export type Appearance = {
   margin: number;
 };
 export const defaults: Appearance = {
+  scheduled: false, dayTheme: 'Light', nightTheme: 'Dark', dayStart: '07:00', nightStart: '19:00',
   theme: 'Dark', font: 'System', mono: 'JetBrains Mono', zoom: 100, density: 'auto',
   page: false, paper: 'A4', landscape: false, margin: 20,
 };
@@ -51,11 +57,13 @@ export function readAppearance(): Appearance {
     const result = { ...defaults };
     for (const k of Object.keys(defaults) as (keyof Appearance)[]) {
       const v = saved[k];
-      const choices = { theme: themes, font: fonts, mono: monos, paper: papers,
+      const choices = { theme: themes, dayTheme: themes, nightTheme: themes, font: fonts, mono: monos, paper: papers,
         density: { auto: 1, compact: 1, comfortable: 1 } };
       if (k === 'zoom' || k === 'margin') {
         if (Number.isInteger(v)) result[k] = k === 'zoom' ? Math.min(175, Math.max(80, v)) : Math.min(35, Math.max(5, v));
-      } else if (k === 'landscape' || k === 'page') {
+      } else if (k === 'dayStart' || k === 'nightStart') {
+        if (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v)) result[k] = v;
+      } else if (k === 'landscape' || k === 'page' || k === 'scheduled') {
         if (typeof v === 'boolean') result[k] = v;
       } else if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(choices[k], v)) {
         Object.assign(result, { [k]: v });
@@ -65,12 +73,40 @@ export function readAppearance(): Appearance {
   } catch { return defaults; }
 }
 
+export function themeAt(a: Appearance, now: Date) {
+  if (!a.scheduled || a.dayStart === a.nightStart) return a.theme;
+  const time = now.toTimeString().slice(0, 5);
+  const day = a.dayStart < a.nightStart
+    ? time >= a.dayStart && time < a.nightStart
+    : time >= a.dayStart || time < a.nightStart;
+  return day ? a.dayTheme : a.nightTheme;
+}
+
 export function useAppearance() {
   const [value, setValue] = useState(readAppearance);
   const [sessionOnly, setSessionOnly] = useState(false);
+  const [theme, setTheme] = useState(() => themeAt(value, new Date()));
+  useLayoutEffect(() => {
+    let timer: number;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setTheme(themeAt(value, now));
+      if (value.scheduled) timer = window.setTimeout(refresh, 60000 - now.getTime() % 60000);
+    };
+    refresh();
+    if (!value.scheduled) return;
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [value]);
   useLayoutEffect(() => {
     const el = document.documentElement;
-    const { theme, font, mono, zoom, density, page, paper, landscape, margin } = value;
+    const { font, mono, zoom, density, page, paper, landscape, margin } = value;
     const light = theme === 'Light' || theme === 'High Contrast Light' || theme === 'Cactus Candy';
     el.dataset.theme = theme;
     el.dataset.scheme = light ? 'light' : 'dark';
@@ -89,7 +125,7 @@ export function useAppearance() {
     el.style.setProperty('--paper-ratio', width + ' / ' + (landscape ? w : h));
     el.style.setProperty('--paper-margin', margin + 'mm');
     el.style.setProperty('--paper-inset', (100 * margin / width) + '%');
-  }, [value]);
+  }, [value, theme]);
 
   const { page, paper, landscape, margin } = value;
   useLayoutEffect(() => {
@@ -106,5 +142,5 @@ export function useAppearance() {
     try { localStorage.setItem(key, JSON.stringify(next)); setSessionOnly(false); }
     catch { setSessionOnly(true); }
   };
-  return { value, update, sessionOnly };
+  return { value, update, sessionOnly, theme };
 }

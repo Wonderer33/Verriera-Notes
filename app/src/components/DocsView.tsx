@@ -349,6 +349,7 @@ export const DocsView: React.FC<ViewProps> = ({
   };
 
   const showEditor = !!activeDocId;
+  const trashButton = React.useRef<HTMLButtonElement>(null);
   const editorDoc = openDoc && openDoc.id === activeDocId ? openDoc : null;
   const editorInTrash = !!editorDoc && (lib?.trash ?? []).some((d) => d.id === editorDoc.id);
 
@@ -456,7 +457,16 @@ export const DocsView: React.FC<ViewProps> = ({
               tabIndex={0}
               className={`docs-item ${activeDocId === d.id ? 'active' : ''}`}
               onClick={() => onSelectDoc(d.id)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectDoc(d.id); } }}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectDoc(d.id);
+                } else if (e.key === 'Delete' && !e.repeat && !inTrash && editorDoc?.id === d.id) {
+                  e.preventDefault();
+                  trashButton.current?.click();
+                }
+              }}
             >
               <div className="docs-item-title">{d.title}</div>
               <div className="docs-item-excerpt">{d.excerpt || t(lang, 'docEmptyExcerpt')}</div>
@@ -500,6 +510,7 @@ export const DocsView: React.FC<ViewProps> = ({
             lang={lang}
             folders={lib?.folders ?? []}
             trashed={editorInTrash}
+            trashButtonRef={trashButton}
             onSaved={(doc) => {
               // Keep title/folder/version current; the editor itself holds the text being written.
               setOpenDoc((prev) => (prev && prev.id === doc.id ? { ...prev, ...doc, body: prev.body } : prev));

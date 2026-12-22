@@ -15,8 +15,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("Verriera Notes contributors")]
 [assembly: AssemblyProduct("Verriera Notes")]
 [assembly: AssemblyCopyright("MIT License - Verriera Notes contributors")]
-[assembly: AssemblyVersion("1.5.3.0")]
-[assembly: AssemblyFileVersion("1.5.3.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 namespace VerrieraNotesLauncher
 {
@@ -162,7 +162,7 @@ namespace VerrieraNotesLauncher
             tray = new NotifyIcon
             {
                 Icon = icon,
-                Text = "Verriera Notes — Second Brain Studio",
+                Text = "Verriera Notes",
                 Visible = true,
                 ContextMenuStrip = BuildMenu()
             };

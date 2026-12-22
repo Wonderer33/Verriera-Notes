@@ -65,6 +65,23 @@ class ReleaseTests(unittest.TestCase):
         with writer():
             pass
 
+    def test_room_display_names_and_markers(self):
+        cat = self.api("category_create", {"name": "Media", "icon": "star"}, 201)["category"]
+        self.assertEqual(cat["icon"], "star")
+        self.api("category_detail", {"icon": "emoji:🎬"}, method="PATCH", params={"category_id": cat["id"]})
+        room = self.api("channels", {"name": "YouTube Library Shorts", "category": cat["id"]}, 201)["channel"]
+        self.assertEqual(room["name"], "YouTube Library Shorts")
+        self.assertEqual(room["id"], "youtube-library-shorts")
+        params = {"channel_id": room["id"]}
+        self.api("channel_detail", {"name": "Клипове A-Z", "icon": "diamond"}, method="PATCH", params=params)
+        saved = self.app["load_channels_doc"]()
+        self.assertEqual(saved["categories"][-1]["icon"], "emoji:🎬")
+        self.assertEqual(saved["channels"][-1]["id"], room["id"])
+        self.assertEqual(saved["channels"][-1]["name"], "Клипове A-Z")
+        self.assertTrue(saved["channels"][-1]["literalName"])
+        fork = self.api("channel_fork", {"name": "New Library"}, 201, params=params)["channel"]
+        self.assertEqual((fork["name"], fork["icon"]), ("New Library", "diamond"))
+
     def test_channel_portability(self):
         import io
         import zipfile

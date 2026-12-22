@@ -1,12 +1,14 @@
 import type { DictationLanguage } from './lib/languages';
 
 export interface Category {
+  icon?: string;
   id: string;
   name: string;
   color: string;
 }
 
 export interface Channel {
+  literalName?: boolean;
   id: string;
   category: string;
   name: string;

@@ -213,24 +213,3 @@ ${content}
 `;
   return new Blob([html], { type: 'text/html;charset=utf-8' });
 }
-
-/** Opens the browser's print dialog for just the open page (where "Save as PDF" lives). */
-export function printDocPage() {
-  const done = () => {
-    document.body.classList.remove('printing-doc');
-    window.removeEventListener('afterprint', done);
-    window.removeEventListener('pointerdown', done, true);
-    window.removeEventListener('keydown', done, true);
-  };
-  document.body.classList.add('printing-doc');
-  window.addEventListener('afterprint', done);
-  window.setTimeout(() => {
-    window.print();
-    // Some phone browsers return from print() at once and never fire afterprint: there, print
-    // mode ends with the next tap or key press after the print screen closes.
-    window.setTimeout(() => {
-      window.addEventListener('pointerdown', done, true);
-      window.addEventListener('keydown', done, true);
-    }, 800);
-  }, 50);
-}

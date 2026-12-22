@@ -12,7 +12,6 @@ import {
   MessageSquareText,
   Network,
   Plus,
-  RefreshCw,
   RotateCcw,
   Search,
   Share2,
@@ -117,9 +116,6 @@ interface HomeViewProps {
   syncVersion: number;
   onStatsChange: (stats: StatsData) => void;
   onOpenShare: () => void;
-  onSync?: () => void;
-  syncing?: boolean;
-  pendingSyncCount?: number;
   onCreateMemo: (payload: Partial<Memo> & { body: string }, draftKey?: string) => Promise<boolean>;
   onUpdateMemo: (id: string, patch: Partial<Memo>) => Promise<void>;
   onToast: (msg: string) => void;
@@ -245,9 +241,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   syncVersion,
   onStatsChange,
   onOpenShare,
-  onSync,
-  syncing,
-  pendingSyncCount,
   onCreateMemo,
   onUpdateMemo,
   onToast,
@@ -1065,17 +1058,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button type="button" title={t(lang, 'shareBtn')} onClick={onOpenShare}>
               <Share2 size={15} />
             </button>
-            {onSync && (
-              <button
-                type="button"
-                className={pendingSyncCount ? 'hm-sync-pending' : ''}
-                title={t(lang, 'sync')}
-                disabled={syncing}
-                onClick={onSync}
-              >
-                <RefreshCw size={15} className={syncing ? 'spin' : ''} />
-              </button>
-            )}
             <button
               type="button"
               className={customizing ? 'active' : ''}

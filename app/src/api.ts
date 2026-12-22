@@ -109,7 +109,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ order, moves }),
     }),
-  createCategory: (payload: { name: string; color?: string }) =>
+  createCategory: (payload: { name: string; color?: string; icon?: string }) =>
     req<{ category: any; channelsDoc: ChannelsDoc }>('/api/categories', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -138,7 +138,7 @@ export const api = {
     req<{ channel: any; filename: string; markdown: string }>(
       `/api/channels/${encodeURIComponent(id)}/export`
     ),
-  updateCategory: (id: string, patch: { name?: string; color?: string }) =>
+  updateCategory: (id: string, patch: { name?: string; color?: string; icon?: string }) =>
     req<{ category: any; channelsDoc: ChannelsDoc }>(`/api/categories/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),

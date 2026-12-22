@@ -1,3 +1,4 @@
+import { RoomMark } from './RoomEditor';
 import React from 'react';
 import {
   Archive,
@@ -187,7 +188,7 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
 
         <button type="button" className="ctx-item" onClick={() => { onRename(channel); onClose(); }}>
           <Pencil size={14} className="ctx-ico" />
-          <span>{t(lang, 'rename')}</span>
+          <span>{t(lang, 'editRoom')}</span>
           <span className="ctx-key">R</span>
         </button>
 
@@ -223,7 +224,7 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
                   style={cat.id === channel.category ? { opacity: 0.45 } : undefined}
                   onClick={() => { onMove(channel, cat.id); onClose(); }}
                 >
-                  <span className="ch-dot" style={{ width: 7, height: 7, borderRadius: '50%', background: cat.color, flexShrink: 0 }} />
+                  <RoomMark icon={cat.icon || "dot"} color={cat.color} />
                   <span>{cat.name}</span>
                 </button>
               ))}

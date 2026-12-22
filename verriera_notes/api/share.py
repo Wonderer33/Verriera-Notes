@@ -218,6 +218,7 @@ async def api_share_import(request: Request):
             ch_doc["categories"].append({
                 "id": cid,
                 "name": str(cat.get("name") or cid),
+                "icon": str(cat.get("icon") or "none")[:128],
                 "color": str(cat.get("color") or "#e5a94c"),
             })
             existing_cats.add(cid)
@@ -235,7 +236,8 @@ async def api_share_import(request: Request):
             ch_doc["channels"].append({
                 "id": cid,
                 "category": cat_id,
-                "name": slugify(str(ch.get("name") or cid), cid),
+                "name": str(ch.get("name") or cid).strip() or cid,
+                "literalName": ch.get("literalName") is True,
                 "icon": str(ch.get("icon") or "hash"),
                 "description": str(ch.get("description") or ""),
                 "color": str(ch.get("color") or "#e5a94c"),

@@ -199,7 +199,7 @@ body.col-resizing * {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 13px 14px 10px;
+  padding: 13px 10px 10px;
   gap: 8px;
 }
 
@@ -209,7 +209,7 @@ body.col-resizing * {
   gap: 4px;
 }
 
-/* Collapsed: the expand button sits on top, Screen Pen and Settings below it. */
+/* Collapsed: the expand button sits on top, sidebar tools below it. */
 .app-shell.rail-collapsed .brand-row {
   flex-direction: column-reverse;
 }
@@ -346,8 +346,7 @@ body.col-resizing * {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  padding: 10px 8px 4px;
+  padding: 0 8px 0 0;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.07em;
@@ -363,12 +362,14 @@ body.col-resizing * {
 
 .cat-toggle {
   display: flex;
+  flex: 1;
+  align-self: stretch;
   align-items: center;
   gap: 5px;
   min-width: 0;
   background: transparent;
   border: 0;
-  padding: 0;
+  padding: 10px 4px 4px 8px;
   color: inherit;
   font: inherit;
   letter-spacing: inherit;
@@ -382,6 +383,7 @@ body.col-resizing * {
 }
 
 .cat-actions {
+  margin: 10px 0 4px;
   display: flex;
   align-items: center;
   gap: 1px;
@@ -424,13 +426,48 @@ body.col-resizing * {
   font-weight: 500;
 }
 
-.ch-item .ch-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  opacity: 0.85;
+.room-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 16px;
+  max-width: 20px;
+  font: 14px/1 "Segoe UI Symbol", sans-serif;
+  text-transform: none;
+  letter-spacing: normal;
+  overflow: hidden;
 }
+.emoji-mark { font: 15px/1.25 "Segoe UI Emoji", sans-serif; }
+dialog.room-editor {
+  width: min(440px, 94vw);
+  padding: 0;
+  color: var(--text-primary);
+}
+.room-editor::backdrop { background: rgb(0 0 0 / 55%); }
+.room-editor .modal-body > * { flex-shrink: 0; }
+.room-name-edit, .room-actions { display: flex; align-items: center; gap: 8px; }
+.room-name-edit input { flex: 1; min-width: 0; }
+.room-actions { justify-content: flex-end; }
+.mark-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(30px, 1fr));
+  gap: 4px;
+}
+.mark-grid button {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: var(--bg-app);
+  color: var(--text-muted);
+}
+.mark-grid button:hover { background: var(--bg-hover); }
+.mark-grid button[aria-pressed=true] { border-color: var(--accent); background: rgb(var(--accent-rgb) / 12%); }
+.room-editor .swatch-row { gap: 8px; align-items: center; }
+.room-editor .swatch { width: 25px; height: 25px; border-width: 1px; }
+.room-editor .swatch.active { outline: 2px solid var(--text-primary); outline-offset: 2px; box-shadow: none; }
+.room-editor input[type=color] { padding: 0; width: 25px; height: 25px; cursor: pointer; }
 
 .ch-item .ch-name {
   flex: 1;
@@ -3366,10 +3403,15 @@ select.lang-chip:focus {
   font-family: var(--font-mono);
 }
 
-.hm-sync-pending {
-  color: var(--accent) !important;
-  background: var(--accent-soft) !important;
-  border-color: var(--border-accent) !important;
+.rail-tools .sync-btn, .mobile-home-bar .icon-btn, .topbar-title .mobile-only-btn {
+  position: relative;
+}
+
+.sync-count {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  pointer-events: none;
 }
 
 /* Settings: Collapsible Toggleable Sections & Phone Setup Guide */
@@ -3788,15 +3830,6 @@ select.lang-chip:focus {
     border-bottom: 1px solid var(--border);
     background: var(--theme-app, rgba(12, 14, 19, 0.94));
     flex-shrink: 0;
-  }
-
-  .mobile-home-title {
-    font-size: 14.5px;
-    font-weight: 650;
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .topbar {
@@ -4730,11 +4763,14 @@ select.lang-chip:focus {
 .doc-export-menu svg { color: var(--text-secondary); flex-shrink: 0; }
 @media print {
   @page { margin: 18mm; }
-  body.printing-doc * { display: none !important; }
-  body.printing-doc *:has(.doc-page),
-  body.printing-doc .doc-page,
-  body.printing-doc .doc-page * { display: revert !important; }
-  body.printing-doc *:has(.doc-page) {
+  /* Keep the open document in normal page flow for both Ctrl+P and the toolbar. */
+  body:has(.doc-page) > :not(:has(.doc-page)),
+  body :has(.doc-page) > :not(.doc-page):not(:has(.doc-page)),
+  .doc-page > .doc-title { display: none !important; }
+  html:has(.doc-page), body:has(.doc-page), body :has(.doc-page), .doc-page {
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
     position: static !important;
     height: auto !important;
     min-height: 0 !important;
@@ -4747,20 +4783,23 @@ select.lang-chip:focus {
     box-shadow: none !important;
     grid-template-columns: none !important;
   }
-  body.printing-doc .doc-page {
-    max-width: none !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    border: 0 !important;
-    box-shadow: none !important;
-    background: #fff !important;
-    color: #111 !important;
+  .doc-page::before {
+    content: attr(data-print-title);
+    display: block;
+    font: bold 24pt/1.2 var(--font-sans);
+    margin-bottom: 14pt;
+    overflow-wrap: anywhere;
+    break-after: avoid;
   }
-  body.printing-doc .doc-page * { color: #111 !important; }
-  body.printing-doc .doc-body a { color: #0b62c4 !important; }
-  body.printing-doc .doc-body blockquote { border-left-color: #c9a15a !important; }
-  body.printing-doc .doc-body pre, body.printing-doc .doc-body code { background: #f3f3f3 !important; border-color: #ddd !important; }
-  body.printing-doc .doc-body li[data-task='true']::before { border-color: #888 !important; }
+  .doc-body { min-height: 0; font-size: 11pt; }
+  .doc-body:empty::before, .doc-body > p:only-child:has(> br:only-child)::before { content: none; }
+  .doc-body :is(h1, h2, h3) { break-after: avoid; }
+  .doc-body :is(img, tr) { break-inside: avoid; }
+  .doc-page, .doc-page * { color: #111 !important; }
+  .doc-page .doc-body a { color: #0b62c4 !important; }
+  .doc-page .doc-body blockquote { border-left-color: #c9a15a !important; }
+  .doc-page .doc-body pre, .doc-page .doc-body code { background: #f3f3f3 !important; border-color: #ddd !important; }
+  .doc-page .doc-body li[data-task='true']::before { border-color: #888 !important; }
   body.printing-doc .doc-title { font-size: 26pt !important; }
 }
 .doc-body table.doc-table {
@@ -4780,9 +4819,9 @@ select.lang-chip:focus {
 }
 .doc-body table.doc-table th { background: var(--bg-hover); font-weight: 600; }
 @media print {
-  body.printing-doc .doc-body hr { border-top-color: #bbb !important; }
-  body.printing-doc .doc-body table.doc-table th, body.printing-doc .doc-body table.doc-table td { border-color: #bbb !important; }
-  body.printing-doc .doc-body table.doc-table th { background: #f3f3f3 !important; }
+  .doc-page .doc-body hr { border-top-color: #bbb !important; }
+  .doc-page .doc-body table.doc-table th, .doc-page .doc-body table.doc-table td { border-color: #bbb !important; }
+  .doc-page .doc-body table.doc-table th { background: #f3f3f3 !important; }
 }
 
 /* Entry menu pages ("Send to" and its room lists) */

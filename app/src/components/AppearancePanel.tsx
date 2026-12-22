@@ -5,7 +5,7 @@ import { defaults, fonts, monos, papers, themes, type Appearance, type useAppear
 
 type Props = ReturnType<typeof useAppearance> & { lang: UILanguage; open: boolean; onToggle: () => void };
 
-export function AppearancePanel({ value: a, update, sessionOnly, lang, open, onToggle }: Props) {
+export function AppearancePanel({ value: a, update, theme: activeTheme, sessionOnly, lang, open, onToggle }: Props) {
   const width = papers[a.paper][a.landscape ? 1 : 0];
   const options = (values: object) => Object.keys(values).map(name => <option key={name}>{name}</option>);
   return (
@@ -14,11 +14,30 @@ export function AppearancePanel({ value: a, update, sessionOnly, lang, open, onT
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         <Palette size={15} style={{ color: 'var(--accent)' }} />
         <span className="settings-sec-title">{t(lang, 'appearance')}</span>
-        <span className="memo-badge">{a.theme} · {a.zoom}%</span>
+        <span className="memo-badge">{activeTheme} · {a.zoom}%</span>
       </button>
       {open && <div className="settings-sec-body appearance">
         <div className="ap-row"><strong>{t(lang, 'theme')}</strong><small>{t(lang, sessionOnly ? 'storageUnavailable' : 'deviceOnly')}</small></div>
-        <div className="theme-grid" role="group" aria-label={t(lang, 'theme')}>
+        <label className="ap-check"><input type="checkbox" checked={a.scheduled} onChange={e => update({ scheduled: e.target.checked })} />
+          {t(lang, 'scheduleTheme')}
+        </label>
+        {a.scheduled ? <>
+          {(['day', 'night'] as const).map(period => {
+            const key = `${period}Theme` as const;
+            const start = `${period}Start` as const;
+            return <div key={period} className="ap-pair">
+              <label>{t(lang, key)}
+                <select className="field-select" value={a[key]} onChange={e => update({ [key]: e.target.value })}>{options(themes)}</select>
+              </label>
+              <label>{t(lang, start)}
+                <input type="time" className="field-input" value={a[start]} onChange={e => {
+                  if (e.target.value) update({ [start]: e.target.value });
+                }} />
+              </label>
+            </div>;
+          })}
+          {a.dayStart === a.nightStart && <small role="alert">{t(lang, 'sameStart')}</small>}
+        </> : <div className="theme-grid" role="group" aria-label={t(lang, 'theme')}>
           {(Object.keys(themes) as Appearance['theme'][]).map(theme => {
             const colors = themes[theme];
             return (
@@ -29,7 +48,7 @@ export function AppearancePanel({ value: a, update, sessionOnly, lang, open, onT
               </button>
             );
           })}
-        </div>
+        </div>}
         <div className="ap-pair">
           <label>{t(lang, 'font')}
             <select className="field-select" value={a.font} onChange={e => update({ font: e.target.value as Appearance['font'] })}>{options(fonts)}</select>

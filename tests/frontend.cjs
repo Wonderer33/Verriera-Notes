@@ -221,6 +221,22 @@ async function test() {
   assert.equal(startupView({}), 'home');
   assert.equal(startupView({ startupScreen: 'unknown' }), 'home');
   const appearance = load('lib/appearance.ts', { react: {} });
+  const legacyRoom = { name: 'youtube-library-shorts', id: 'youtube-library-shorts', description: '' };
+  const roomNames = starter.starterRooms('en', { categories: [], channels: [
+    legacyRoom, { ...legacyRoom, name: 'Hand-picked clips', literalName: true }
+  ] }).channels;
+  assert.equal(roomNames[0].name, 'youtube library shorts');
+  assert.equal(roomNames[0].id, legacyRoom.id);
+  assert.equal(roomNames[1].name, 'Hand-picked clips');
+  const schedule = { ...appearance.defaults, scheduled: true, theme: 'Nord' };
+  const at = (hours, minutes, patch = {}) => appearance.themeAt({ ...schedule, ...patch }, new Date(2026, 1, 1, hours, minutes));
+  assert.equal(at(6, 59), 'Dark');
+  assert.equal(at(7, 0), 'Light');
+  assert.equal(at(18, 59), 'Light');
+  assert.equal(at(19, 0), 'Dark');
+  assert.equal(at(0, 0, { dayStart: '22:00', nightStart: '05:00' }), 'Light');
+  assert.equal(at(9, 0, { dayStart: '19:00' }), 'Nord');
+  assert.equal(at(9, 0, { scheduled: false }), 'Nord');
   assert.equal(Object.keys(appearance.themes).length, 10);
   assert.deepEqual(appearance.readAppearance(), appearance.defaults);
   storage.set('verriera.appearance.v1', JSON.stringify({

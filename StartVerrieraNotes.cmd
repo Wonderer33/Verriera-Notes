@@ -1,5 +1,5 @@
 @echo off
-title Verriera Notes - Second Brain Studio
+title Verriera Notes
 set "ROOT=%~dp0"
 set "LOCAL_VENV=%ROOT%.venv\Scripts\python.exe"
 

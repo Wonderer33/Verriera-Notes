@@ -116,7 +116,7 @@ import { entryText } from './components/SendToDialogs';
 import { canStep, dropCategory, dropRoom, placeRoom, roomSteps, stepCategory, stepRoom } from './lib/roomOrder';
 import { installVideoLinkHandler } from './lib/openLink';
 
-const CHANNEL_COLORS = ['#e5a94c', '#f59e0b', '#34c98b', '#10b981', '#2dd4bf', '#38bdf8', '#60a5fa', '#818cf8', '#a78bfa', '#c084fc', '#f26878'];
+import { RoomEditor, RoomMark, type RoomTarget } from './components/RoomEditor';
 
 const DEFAULT_STATS: StatsData = {
   heatmap: {},
@@ -264,9 +264,8 @@ export function App() {
   const [toast, setToast] = React.useState<string | null>(null);
 
   // Add / Edit / Context menu state for channels
-  const [addChCat, setAddChCat] = React.useState<string | null>(null);
-  const [newChName, setNewChName] = React.useState('');
-  const [newChDesc, setNewChDesc] = React.useState('');
+  const [roomTarget, setRoomTarget] = React.useState<RoomTarget | null>(null);
+
   const supportsRefreshMenu = view === 'home' || view === 'stream';
   const [refreshMenu, setRefreshMenu] = React.useState<{ x: number; y: number } | null>(null);
   const refreshButton = React.useRef<HTMLButtonElement>(null);
@@ -291,9 +290,9 @@ export function App() {
   }, [refreshMenu]);
 
   const appearance = useAppearance();
-  const [ctxMenu, setCtxMenu] = React.useState<{ topBar?: boolean; channelId: string | null; x: number; y: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = React.useState<{ railMenu?: boolean; channelId: string | null; x: number; y: number } | null>(null);
   const [catCtxMenu, setCatCtxMenu] = React.useState<{ categoryId: string | null; x: number; y: number } | null>(null);
-  const [renameCh, setRenameCh] = React.useState<{ id: string; name: string; description: string; color: string } | null>(null);
+
   const [deleteCh, setDeleteCh] = React.useState<Channel | null>(null);
   const [archivedOpen, setArchivedOpen] = React.useState(false);
 
@@ -1342,8 +1341,8 @@ export function App() {
     const desired = await appPrompt({
       title: `${t(lang, 'fork')} #${ch.name}`,
       label: t(lang, 'channelName'),
-      placeholder: `${ch.name}-fork`,
-      defaultValue: `${ch.name}-fork`,
+      placeholder: `${ch.name} fork`,
+      defaultValue: `${ch.name} fork`,
       confirmText: t(lang, 'fork'),
       cancelText: t(lang, 'cancel'),
     });
@@ -1408,20 +1407,6 @@ export function App() {
     showToast(`Exported ${res.filename}`);
   };
 
-  const handleSaveRenameChannel = async () => {
-    if (!renameCh || !renameCh.name.trim()) return;
-    const raw = rawChannelsDoc.channels.find(c => c.id === renameCh.id);
-    const shown = channelsDoc.channels.find(c => c.id === renameCh.id);
-    const res = await api.updateChannel(renameCh.id, {
-      name: raw && renameCh.name.trim() === shown?.name ? raw.name : renameCh.name.trim(),
-      description: raw && renameCh.description.trim() === shown?.description ? raw.description : renameCh.description.trim(),
-      color: renameCh.color,
-    });
-    setChannelsDoc(res.channelsDoc);
-    setRenameCh(null);
-    showToast(`Updated #${res.channel.name}`);
-  };
-
   const handleConfirmDeleteChannel = async (purge: boolean) => {
     if (!deleteCh) return;
     const res = await api.deleteChannel(deleteCh.id, purge);
@@ -1436,24 +1421,6 @@ export function App() {
     showToast(purge ? `Deleted #${deleteCh.name} and its entries` : `Removed #${deleteCh.name} (entries kept in vault)`);
     setDeleteCh(null);
   };
-
-  const handleRenameCategory = React.useCallback(async (catId: string, currentName: string) => {
-    const next = await appPrompt({
-      title: t(lang, 'renameCategory'),
-      label: t(lang, 'categoryNameLabel'),
-      defaultValue: currentName,
-      confirmText: t(lang, 'save'),
-      cancelText: t(lang, 'cancel'),
-    });
-    if (!next?.trim() || next.trim() === currentName) return;
-    try {
-      const res = await api.updateCategory(catId, { name: next.trim() });
-      setChannelsDoc(res.channelsDoc);
-      showToast(`Renamed category to ${next.trim()}`);
-    } catch (err: any) {
-      showToast(err?.message || 'Could not rename category');
-    }
-  }, [lang, showToast]);
 
   const handleDeleteCategory = React.useCallback(async (cat: Category) => {
     if (channelsDoc.categories.length <= 1) {
@@ -1518,7 +1485,7 @@ export function App() {
           className={`ch-item ${isActive ? 'active' : ''} ${ch.unread ? 'unread' : ''}`}
           onClick={() => handleOpenChannel(ch.id)}
         >
-          <span className="ch-dot" style={{ background: ch.color || fallbackColor }} />
+          <RoomMark icon={ch.icon || "dot"} color={ch.color || fallbackColor} />
           <span className="ch-name">{ch.name}</span>
           {ch.unread && <span className="ch-unread-dot" title={t(lang, 'tipUnread')} />}
           {!ch.unread && count > 0 && <span className="ch-count">{count}</span>}
@@ -1694,39 +1661,7 @@ export function App() {
     }
   };
 
-  const handleCreateChannel = async () => {
-    if (!newChName.trim() || !addChCat) return;
-    const res = await api.createChannel({
-      name: newChName.trim(),
-      category: addChCat,
-      description: newChDesc.trim(),
-    });
-    setChannelsDoc(res.channelsDoc);
-    setActiveChannelId(res.channel.id);
-    setAddChCat(null);
-    setNewChName('');
-    setNewChDesc('');
-    setView('stream');
-    showToast(`Created #${res.channel.name}`);
-  };
-
-  const handleCreateCategory = React.useCallback(async () => {
-    const name = await appPrompt({
-      title: t(lang, 'newCategory'),
-      label: t(lang, 'categoryNameLabel'),
-      placeholder: t(lang, 'categoryNamePh'),
-      confirmText: t(lang, 'createBtn'),
-      cancelText: t(lang, 'cancel'),
-    });
-    if (!name?.trim()) return;
-    try {
-      const res = await api.createCategory({ name: name.trim() });
-      setChannelsDoc(res.channelsDoc);
-      showToast(`Added category ${res.category.name}`);
-    } catch (err: any) {
-      showToast(err?.message || 'Could not create category');
-    }
-  }, [lang, showToast]);
+  const handleCreateCategory = () => setRoomTarget({ kind: 'category' });
 
   const handleClearDates = async (dates: string[], includeEntries: boolean) => {
     let latestStats = stats;
@@ -1928,22 +1863,54 @@ export function App() {
           <div className="rail-tools">
             <button
               type="button"
-              className={`icon-btn ${penActive ? 'active' : ''}`}
-              title={`${t(lang, 'drawOverScreen')} (Alt+P)`}
-              aria-label={t(lang, 'screenPen')}
-              aria-pressed={penActive}
-              onClick={() => setPenActive((p) => !p)}
-            >
-              <PenTool size={15} />
-            </button>
-            <button
-              type="button"
               className="icon-btn"
               title={`${t(lang, 'settingsTitle')} (${voiceEngineBadge(resolveVoiceEngine(settings, whisper), whisper, lang)})`}
               aria-label={t(lang, 'settings')}
               onClick={() => setSettingsOpen(true)}
             >
               <SettingsIcon size={15} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn ${penActive ? 'active' : ''}`}
+              title={`${t(lang, 'drawOverScreen')} (Alt+P)`}
+              aria-label={t(lang, 'screenPen')}
+              aria-pressed={penActive}
+              onClick={() => { setMobileMenuOpen(false); setPenActive((p) => !p); }}
+            >
+              <PenTool size={15} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn sync-btn ${pendingSyncCount > 0 ? 'pending' : ''}`}
+              title={t(lang, syncing ? 'syncing' : 'sync')}
+              aria-label={t(lang, syncing ? 'syncing' : 'sync')}
+              disabled={syncing}
+              onClick={() => handleSync({ force: true })}
+            >
+              <RefreshCw size={15} className={syncing ? 'spin' : ''} />
+              {pendingSyncCount > 0 && <span className="sync-count">{pendingSyncCount}</span>}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              title={view === 'stream' && activeChannel ? t(lang, 'channelOptions') : t(lang, 'more')}
+              aria-haspopup="menu"
+              aria-expanded={!!ctxMenu?.railMenu}
+              onMouseDown={e => { if (ctxMenu?.railMenu) e.stopPropagation(); }}
+              onClick={e => {
+                if (ctxMenu?.railMenu) {
+                  setCtxMenu(null);
+                  return;
+                }
+                const r = e.currentTarget.getBoundingClientRect();
+                setCatCtxMenu(null);
+                setRefreshMenu(null);
+                setCtxMenu({ railMenu: true, channelId: view === 'stream' && activeChannel ? activeChannel.id : null,
+                  x: r.left, y: r.bottom + 6 });
+              }}
+            >
+              <MoreHorizontal size={16} />
             </button>
           </div>
           <button
@@ -2102,9 +2069,11 @@ export function App() {
                     <button
                       type="button"
                       className="cat-toggle"
+                      aria-expanded={!collapsed}
                       onClick={() => setCollapsedCats((p) => ({ ...p, [cat.id]: !p[cat.id] }))}
                     >
                       {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                      <RoomMark icon={cat.icon} color={cat.color} />
                       <span>{cat.name}</span>
                     </button>
                     <div className="cat-actions">
@@ -2112,8 +2081,8 @@ export function App() {
                         type="button"
                         className="icon-btn"
                         style={{ width: 20, height: 20 }}
-                        title={`${t(lang, 'renameCategory')} · ${cat.name}`}
-                        onClick={() => handleRenameCategory(cat.id, cat.name)}
+                        title={`${t(lang, 'editGroup')} · ${cat.name}`}
+                        onClick={() => setRoomTarget({ kind: 'category', item: cat })}
                       >
                         <Pencil size={10.5} />
                       </button>
@@ -2134,9 +2103,7 @@ export function App() {
                         style={{ width: 20, height: 20 }}
                         title={`${t(lang, 'newChannel')} · ${cat.name}`}
                         onClick={() => {
-                          setAddChCat(cat.id);
-                          setNewChName('');
-                          setNewChDesc('');
+                          setRoomTarget({ kind: 'room', category: cat.id });
                         }}
                       >
                         <Plus size={12} />
@@ -2225,26 +2192,17 @@ export function App() {
         {updateStrip}
         {offlineStrip}
         {recovery}
-        {/* Minimal mobile header bar on Home so phone users can open the drawer & hit Sync */}
+        {/* Mobile Home drawer toggle */}
         {view === 'home' && (
           <div className="mobile-home-bar">
             <button
               type="button"
               className="icon-btn"
               title={t(lang, 'menu')}
-              onClick={() => setMobileMenuOpen(true)}
+              onClick={() => { setRailCollapsed(false); setMobileMenuOpen(true); }}
             >
               <Menu size={17} />
-            </button>
-            <span className="mobile-home-title" />
-            <button
-              type="button"
-              className={`pill-tab sync-btn ${pendingSyncCount ? 'pending' : ''}`}
-              disabled={syncing}
-              onClick={() => handleSync({ force: true })}
-            >
-              <RefreshCw size={13} className={syncing ? 'spin' : ''} />
-              {pendingSyncCount > 0 ? pendingSyncCount : t(lang, 'sync')}
+              {pendingSyncCount > 0 && <span className="sync-count">{pendingSyncCount}</span>}
             </button>
           </div>
         )}
@@ -2256,9 +2214,10 @@ export function App() {
                 type="button"
                 className="icon-btn mobile-only-btn"
                 title={t(lang, 'menu')}
-                onClick={() => setMobileMenuOpen(true)}
+                onClick={() => { setRailCollapsed(false); setMobileMenuOpen(true); }}
               >
                 <Menu size={17} />
+                {pendingSyncCount > 0 && <span className="sync-count">{pendingSyncCount}</span>}
               </button>
               {view === 'stream' && activeChannel && (
                 <span
@@ -2285,46 +2244,6 @@ export function App() {
                   {t(lang, 'installApp')}
                 </button>
               )}
-              <button
-                type="button"
-                className={`pill-tab sync-btn ${pendingSyncCount ? 'pending' : ''}`}
-                title={t(lang, 'sync')}
-                disabled={syncing}
-                onClick={() => handleSync({ force: true })}
-              >
-                <RefreshCw size={13} className={syncing ? 'spin' : ''} />
-                <span className="hide-on-mobile">{syncing ? t(lang, 'syncing') : t(lang, 'sync')}</span>
-                {pendingSyncCount > 0 && <span className="sync-count">{pendingSyncCount}</span>}
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title={view === 'stream' && activeChannel ? t(lang, 'channelOptions') : t(lang, 'more')}
-                aria-haspopup="menu"
-                aria-expanded={!!ctxMenu?.topBar}
-                onMouseDown={e => { if (ctxMenu?.topBar) e.stopPropagation(); }}
-                onClick={e => {
-                  if (ctxMenu?.topBar) {
-                    setCtxMenu(null);
-                    return;
-                  }
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setCatCtxMenu(null);
-                  setRefreshMenu(null);
-                  setCtxMenu({ topBar: true, channelId: view === 'stream' && activeChannel ? activeChannel.id : null,
-                    x: r.right - 220, y: r.bottom + 6 });
-                }}
-              >
-                <MoreHorizontal size={16} />
-              </button>
-              <button
-                type="button"
-                className={`icon-btn desktop-only-btn ${penActive ? 'active' : ''}`}
-                title={t(lang, 'drawOverScreen')}
-                onClick={() => setPenActive((p) => !p)}
-              >
-                <PenTool size={15} />
-              </button>
               {view === 'stream' && (
                 <button
                   type="button"
@@ -2371,9 +2290,6 @@ export function App() {
               setDroppedPack(null);
               setShareOpen(true);
             }}
-            onSync={() => handleSync()}
-            syncing={syncing}
-            pendingSyncCount={pendingSyncCount}
             onCreateMemo={handleCreateMemo}
             onUpdateMemo={handleUpdateMemo}
             onToast={showToast}
@@ -2614,51 +2530,20 @@ export function App() {
         </aside>
       )}
 
-      {/* New Channel Modal */}
-      {addChCat && (
-        <div className="modal-backdrop" onClick={() => setAddChCat(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ width: 'min(420px, 100%)' }}>
-            <div className="modal-header">
-              <span>{t(lang, 'newChannel')}</span>
-              <button type="button" className="icon-btn" onClick={() => setAddChCat(null)}>
-                ×
-              </button>
-            </div>
-            <div className="modal-body">
-              <label className="field-label">
-                {t(lang, 'channelName')}
-                <input
-                  autoFocus
-                  className="field-input"
-                  placeholder={t(lang, 'channelNamePh')}
-                  value={newChName}
-                  onChange={(e) => setNewChName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleCreateChannel();
-                  }}
-                />
-              </label>
-              <label className="field-label">
-                {t(lang, 'description')}
-                <input
-                  className="field-input"
-                  placeholder={t(lang, 'descriptionPh')}
-                  value={newChDesc}
-                  onChange={(e) => setNewChDesc(e.target.value)}
-                />
-              </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-ghost" onClick={() => setAddChCat(null)}>
-                  {t(lang, 'cancel')}
-                </button>
-                <button type="button" className="btn btn-primary" onClick={handleCreateChannel}>
-                  {t(lang, 'createChannel')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {roomTarget && <RoomEditor
+        lang={lang}
+        target={roomTarget}
+        defaultColor={(roomTarget.kind === 'room' && channelsDoc.categories.find(c => c.id === roomTarget.category)?.color) || '#e5a94c'}
+        onClose={() => setRoomTarget(null)}
+        onSaved={(doc, newRoom) => {
+          setChannelsDoc(doc);
+          setRoomTarget(null);
+          if (newRoom) {
+            setActiveChannelId(newRoom);
+            setView('stream');
+          }
+        }}
+      />}
 
       {/* Channel Context Menu */}
       {refreshMenu && supportsRefreshMenu && (
@@ -2694,12 +2579,8 @@ export function App() {
             x={catCtxMenu.x}
             y={catCtxMenu.y}
             onClose={() => setCatCtxMenu(null)}
-            onNewChannel={(categoryId) => {
-              setAddChCat(categoryId);
-              setNewChName('');
-              setNewChDesc('');
-            }}
-            onRename={(c) => void handleRenameCategory(c.id, c.name)}
+            onNewChannel={category => setRoomTarget({ kind: 'room', category })}
+            onRename={item => setRoomTarget({ kind: 'category', item })}
             onCreateCategory={() => void handleCreateCategory()}
             onDelete={(c) => void handleDeleteCategory(c)}
             onRefresh={handleSync}
@@ -2732,7 +2613,7 @@ export function App() {
             onShareRoom={handleShareRoom}
             onTogglePin={handleTogglePinChannel}
             onToggleUnread={handleToggleUnreadChannel}
-            onRename={(c) => setRenameCh({ id: c.id, name: c.name, description: c.description || '', color: c.color || '#e5a94c' })}
+            onRename={item => setRoomTarget({ kind: 'room', item, category: item.category })}
             onMove={handleMoveChannel}
             onFork={handleForkChannel}
             onClearMemos={handleClearChannelMemos}
@@ -2743,62 +2624,6 @@ export function App() {
           />
         );
       })()}
-
-      {/* Rename / Edit Channel Modal */}
-      {renameCh && (
-        <div className="modal-backdrop" onClick={() => setRenameCh(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ width: 'min(430px, 100%)' }}>
-            <div className="modal-header">
-              <span>{t(lang, 'renameEditTopic')}</span>
-              <button type="button" className="icon-btn" onClick={() => setRenameCh(null)}>
-                ×
-              </button>
-            </div>
-            <div className="modal-body">
-              <label className="field-label">
-                {t(lang, 'channelName')}
-                <input
-                  autoFocus
-                  className="field-input"
-                  value={renameCh.name}
-                  onChange={(e) => setRenameCh({ ...renameCh, name: e.target.value })}
-                  onKeyDown={(e) => { if (e.key === 'Enter') handleSaveRenameChannel(); }}
-                />
-              </label>
-              <label className="field-label">
-                {t(lang, 'description')}
-                <input
-                  className="field-input"
-                  value={renameCh.description}
-                  onChange={(e) => setRenameCh({ ...renameCh, description: e.target.value })}
-                />
-              </label>
-              <div className="field-label">
-                <span>{t(lang, 'color')}</span>
-                <div className="swatch-row">
-                  {CHANNEL_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      className={`swatch ${renameCh.color === c ? 'active' : ''}`}
-                      style={{ background: c }}
-                      onClick={() => setRenameCh({ ...renameCh, color: c })}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-ghost" onClick={() => setRenameCh(null)}>
-                  {t(lang, 'cancel')}
-                </button>
-                <button type="button" className="btn btn-primary" onClick={handleSaveRenameChannel}>
-                  {t(lang, 'save')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Delete Channel Confirm Modal */}
       {deleteCh && (

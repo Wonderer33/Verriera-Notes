@@ -1,3 +1,4 @@
+import { RoomMark } from './RoomEditor';
 import { starterTarget } from '../lib/starter';
 import { clipDraft } from '../lib/clipDraft';
 import { CLIP_GAP_SECONDS, joinClips, rememberClipSeconds, stagedSeconds } from '../lib/voiceClips';
@@ -976,7 +977,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
       ? rooms.map((c) => ({
           key: (move ? 'move-' : 'copy-') + c.id,
           label: '#' + c.name,
-          icon: <span className="ctx-room-dot" style={{ background: c.color || 'var(--accent)' }} />,
+          icon: <RoomMark icon={c.icon || "dot"} color={c.color || "var(--accent)"} />,
           run: () => {
             if (move) void moveEntryTo(memo, c.id);
             else void copyEntryTo(memo, c.id, entryText(memo) || memo.body, memo.kind).then((ok) => {

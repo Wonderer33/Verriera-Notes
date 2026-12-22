@@ -32,7 +32,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { ApiError, api } from '../api';
-import { docToHtmlFile, docToMarkdownFile, docToPlainText, downloadBlob, fileNameFor, printDocPage } from '../lib/docFiles';
+import { docToHtmlFile, docToMarkdownFile, docToPlainText, downloadBlob, fileNameFor } from '../lib/docFiles';
 import { htmlToMarkdown, markdownToHtml, plainTextToHtml, safeHref, sanitizePastedHtml } from '../lib/docMarkdown';
 import { localeOf, t } from '../lib/i18n';
 import { openExternalLink } from '../lib/openLink';
@@ -50,6 +50,7 @@ interface Props {
   trashed?: boolean;
   onSaved: (doc: Doc) => void;
   onTrash: (id: string) => void;
+  trashButtonRef: React.Ref<HTMLButtonElement>;
   onRestore: (id: string) => void;
   onWikilink: (target: string) => void;
   onToast: (msg: string) => void;
@@ -79,7 +80,7 @@ function countWords(text: string): number {
   return (text.match(/[\p{L}\p{N}'’-]+/gu) || []).length;
 }
 
-export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSaved, onTrash, onRestore, onWikilink, onToast, onImportFiles }) => {
+export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSaved, onTrash, trashButtonRef, onRestore, onWikilink, onToast, onImportFiles }) => {
   const editorRef = React.useRef<HTMLDivElement | null>(null);
   const imageInputRef = React.useRef<HTMLInputElement | null>(null);
   const [title, setTitle] = React.useState(doc.title);
@@ -621,8 +622,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         await save();
         downloadBlob(await api.exportDocx(doc.id), fileNameFor(titleText, 'docx'));
       } else {
-        await save();
-        printDocPage();
+        window.print();
       }
     } catch (err: any) {
       onToast(err?.message || t(lang, 'exportFailed'));
@@ -682,6 +682,9 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         {tool(t(lang, 'fmtImage'), <ImagePlus size={15} />, () => imageInputRef.current?.click())}
         {tool(t(lang, 'fmtClear'), <RemoveFormatting size={15} />, () => { run('removeFormat'); setBlock('p'); })}
         <span className="doc-toolbar-spacer" />
+        <button type="button" className="doc-tool" title={t(lang, 'dlPrint')} aria-label={t(lang, 'dlPrint')} onClick={() => window.print()}>
+          <Printer size={15} />
+        </button>
         {trashed ? (
           <button type="button" className="btn doc-restore-btn" onClick={() => onRestore(doc.id)}>
             <RotateCcw size={13} /> {t(lang, 'restore')}
@@ -731,9 +734,15 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
             <button
               type="button"
               className="doc-tool danger"
+              ref={trashButtonRef}
               title={t(lang, 'moveToTrash')}
               aria-label={t(lang, 'moveToTrash')}
-              onClick={() => void save().then(() => onTrash(doc.id))}
+              onClick={async () => {
+                await save();
+                if (!editorRef.current || conflictRef.current || currentBody() !== savedRef.current.body ||
+                    (titleRef.current.trim() || t(lang, 'untitledDoc')) !== savedRef.current.title) return;
+                onTrash(doc.id);
+              }}
             >
               <Trash2 size={15} />
             </button>
@@ -751,7 +760,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       {trashed && <div className="doc-trash-note">{t(lang, 'inTrashReadOnly')}</div>}
 
       <div className="doc-scroll">
-        <article className="doc-page">
+        <article className="doc-page" data-print-title={title.trim() || t(lang, 'untitledDoc')}>
           <input
             className="doc-title"
             value={title}

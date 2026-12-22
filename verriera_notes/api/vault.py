@@ -191,7 +191,8 @@ async def api_channels(request: Request):
     new_ch = {
         "id": cid,
         "category": cat_id,
-        "name": slugify(name, name),
+        "name": name,
+        "literalName": True,
         "icon": body.get("icon") or "hash",
         "description": str(body.get("description") or "").strip(),
         "color": body.get("color") or cat_color,
@@ -211,7 +212,8 @@ async def api_category_create(request: Request):
     cid = slugify(name, short_id("cat"))
     if any(c["id"] == cid for c in doc["categories"]):
         cid = f"{cid}-{secrets.token_hex(2)}"
-    cat = {"id": cid, "name": name, "color": body.get("color") or "#e5a94c"}
+    cat = {"id": cid, "name": name, "color": body.get("color") or "#e5a94c",
+           "icon": str(body.get("icon") or "none")[:128]}
     doc["categories"].append(cat)
     save_channels_doc(doc)
     write_agents_and_index()
@@ -227,7 +229,13 @@ async def api_channel_detail(request: Request):
             if ch["id"] == cid:
                 for k in ("name", "description", "category", "color", "icon", "pinned", "unread", "archived"):
                     if k in patch:
-                        ch[k] = slugify(str(patch[k]), ch["name"]) if k == "name" else patch[k]
+                        if k == "name":
+                            name = str(patch[k] or "").strip()
+                            if not name:
+                                return JSONResponse({"error": "Channel name required"}, status_code=400)
+                            ch.update(name=name, literalName=True)
+                        else:
+                            ch[k] = patch[k]
                 save_channels_doc(doc)
                 write_agents_and_index()
                 return JSONResponse({"channel": ch, "channelsDoc": doc, "stats": build_heatmap_and_stats()})
@@ -261,7 +269,8 @@ async def api_channel_fork(request: Request):
         body = await request.json()
     except Exception:
         body = {}
-    desired = str(body.get("name") or f"{src['name']}-fork").strip()
+    source_name = src["name"] if src.get("literalName") else src["name"].replace("-", " ")
+    desired = str(body.get("name") or "").strip() or f"{source_name} fork"
     base = slugify(desired, f"{cid}-fork")
     existing = {c["id"] for c in doc["channels"]}
     new_id = base
@@ -272,7 +281,8 @@ async def api_channel_fork(request: Request):
     new_ch = {
         "id": new_id,
         "category": body.get("category") or src.get("category") or "daily",
-        "name": new_id if body.get("name") else f"{src['name']}-fork" if new_id == f"{base}" else new_id,
+        "name": desired,
+        "literalName": True,
         "icon": src.get("icon") or "hash",
         "description": src.get("description") or f"Forked from #{src['name']}",
         "color": src.get("color") or "#e5a94c",
@@ -280,8 +290,6 @@ async def api_channel_fork(request: Request):
         "archived": False,
         "unread": False,
     }
-    if desired:
-        new_ch["name"] = slugify(desired, new_id)
     try:
         entries = [m for m in list_memos(channel=cid, strict=True) if m["channel"] == cid]
     except (OSError, ValueError, TypeError):
@@ -413,6 +421,8 @@ async def api_category_detail(request: Request):
                     c["name"] = str(patch["name"]).strip()
                 if "color" in patch:
                     c["color"] = patch["color"]
+                if "icon" in patch:
+                    c["icon"] = str(patch["icon"] or "none")[:128]
                 save_channels_doc(doc)
                 write_agents_and_index()
                 return JSONResponse({"category": c, "channelsDoc": doc})
