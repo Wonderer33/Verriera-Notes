@@ -36,6 +36,7 @@ import type {
 } from '../types';
 import { api, saveCalendarItems, type HomeChecks } from '../api';
 import { readItems, scheduleRows, timeLabel } from '../lib/calendar';
+import { onMinute } from '../lib/clock';
 import { HeatmapCalendar } from './HeatmapCalendar';
 import { buildTimestampUrl } from './RichLinkCard';
 import { localeOf, t, type MessageKey } from '../lib/i18n';
@@ -379,10 +380,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return () => { checksRequest.current++; };
   }, [todayIso, syncVersion]);
 
-  React.useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 15000);
-    return () => window.clearInterval(id);
-  }, []);
+  React.useEffect(() => onMinute(() => setNow(new Date())), []);
 
   React.useEffect(() => {
     if (!channels.some((c) => c.id === quickCh) && channels[0]) setQuickCh(channels[0].id);

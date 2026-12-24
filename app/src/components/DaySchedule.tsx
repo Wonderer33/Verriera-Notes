@@ -2,6 +2,7 @@ import React from 'react';
 import { CalendarDays, Plus, X } from 'lucide-react';
 import type { UILanguage } from '../types';
 import { dayBlocks, dayHours, timeLabel, toMinutes, toTime, type CalendarItem } from '../lib/calendar';
+import { onMinute } from '../lib/clock';
 import { t } from '../lib/i18n';
 import { MicField } from './MicButton';
 import './calendar.css';
@@ -41,8 +42,7 @@ export const DaySchedule: React.FC<DayScheduleProps> = ({
   React.useEffect(() => {
     if (!isToday) return;
     setNow(minutesNow());
-    const timer = window.setInterval(() => setNow(minutesNow()), 30_000);
-    return () => window.clearInterval(timer);
+    return onMinute(() => setNow(minutesNow()));
   }, [isToday]);
   React.useEffect(() => { if (open) field.current?.focus(); }, [open, plan?.start]);
 
