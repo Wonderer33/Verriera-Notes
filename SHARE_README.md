@@ -14,7 +14,7 @@ Settings → Vault & Integrations shows the backup count and folder. Seven autom
 
 Quit before upgrading. Keep a private backup of the whole vault folder. Copy that folder into the new installation before launching. Never share your installed folder. Share packs can contain journal entries, files and audio. They have attachment limits of 4 MB per file and 14 MB total and omit settings.
 
-Notes and any saved cloud key are unencrypted on disk. Other users and programs on this computer can access the local service. Phone access is off by default. It uses unencrypted HTTP and allows paired devices to read and edit the vault. Use only a trusted private network and keep the PIN and QR code private.
+Notes and backups are unencrypted on disk. A saved cloud key is encrypted for your Windows account. Other users and programs on this computer can access the local service. Phone access is off by default. It uses unencrypted HTTP and allows paired devices to read and edit the vault. Use only a trusted private network and keep the PIN and QR code private.
 
 Local speech recognition can download models. Browser dictation, system voices and cloud transcription may send data online. Cloud mode sends audio to the selected provider. Enabling previews contacts linked sites. Caption requests may contact YouTube.
 

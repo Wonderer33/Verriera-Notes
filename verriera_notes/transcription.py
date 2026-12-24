@@ -88,6 +88,7 @@ class TranscriptionQueue:
                 if mid in seen:
                     continue
                 seen.add(mid)
+                job.pop("again", None)
                 recovered.append({
                     **job,
                     "status": "queued",
@@ -142,10 +143,12 @@ class TranscriptionQueue:
                 self._jobs = self._load_locked()
             existing = next((j for j in self._jobs if j["memoId"] == memo_id), None)
             if existing:
-                if existing.get("status") == "queued":
-                    existing["language"] = language
-                    existing["model"] = model
-                    existing["mixed"] = mixed
+                wanted = {"language": language or "auto", "model": model or None, "mixed": bool(mixed)}
+                if any(existing.get(k) != v for k, v in wanted.items()):
+                    existing.update(wanted)
+                    if existing.get("status") != "queued":
+                        # Already being transcribed: run it once more with the new choice.
+                        existing["again"] = True
                     self._save_locked()
                     self._cond.notify_all()
                 return dict(existing)
@@ -178,9 +181,18 @@ class TranscriptionQueue:
                 self._cond.wait(timeout=min(remaining, 0.2))
             return True
 
+    def _asked_again(self, memo_id: str) -> bool:
+        with self._cond:
+            return any(j["memoId"] == memo_id and j.get("again") for j in self._jobs)
+
     def _finish_job(self, memo_id: str) -> None:
         with self._cond:
-            self._jobs = [j for j in self._jobs if j["memoId"] != memo_id]
+            job = next((j for j in self._jobs if j["memoId"] == memo_id), None)
+            if job and job.pop("again", False):
+                job["status"] = "queued"
+                job["attempts"] = 0
+            else:
+                self._jobs = [j for j in self._jobs if j["memoId"] != memo_id]
             self._active_memo_id = None
             self._save_locked()
             self._cond.notify_all()
@@ -202,7 +214,30 @@ class TranscriptionQueue:
                 self._save_locked()
                 snapshot = dict(job)
 
-            self._process_job(snapshot)
+            try:
+                self._process_job(snapshot)
+            except Exception:
+                # Saving the result failed too. Keep the worker alive, or nothing is transcribed until a restart.
+                logging.exception("Transcription worker could not finish %s", snapshot["memoId"])
+                self._retry_or_drop(snapshot["memoId"])
+
+    def _retry_or_drop(self, memo_id: str) -> None:
+        with self._cond:
+            self._active_memo_id = None
+            job = next((j for j in self._jobs if j["memoId"] == memo_id), None)
+            if job and job.pop("again", False):
+                job["attempts"] = 0
+            if job and int(job.get("attempts") or 0) < 3:
+                job["status"] = "queued"
+            else:
+                self._jobs = [j for j in self._jobs if j["memoId"] != memo_id]
+            try:
+                self._save_locked()
+            except OSError:
+                logging.exception("Could not save the transcription queue")
+            self._cond.notify_all()
+            if not self._stop:
+                self._cond.wait(timeout=0.5)
 
     def _process_job(self, job: Dict[str, Any]) -> None:
         memo_id = job["memoId"]
@@ -260,6 +295,9 @@ class TranscriptionQueue:
             mixed = bool(job.get("mixed", st.get("whisperMixed", True)))
             data = audio_path.read_bytes()
             result = whisper_service.transcribe(data, language, model_name, mixed)
+            if self._asked_again(memo_id):
+                self._finish_job(memo_id)
+                return
 
             text = str(result.get("text") or "").strip()
             truncated = bool(result.get("truncated"))

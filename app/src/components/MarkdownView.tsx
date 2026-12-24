@@ -1,6 +1,10 @@
 import React from 'react';
-import { ExternalLink, FileText, Hash, Sparkles } from 'lucide-react';
+import { FileText } from 'lucide-react';
+import { safeHref } from '../lib/docMarkdown';
 import { DAY_MARK, parseTasks } from '../lib/tasks';
+
+const TASK_RE = /^(\s*)[-*]\s+\[([ xX])\](?:\s+(.*))?$/;
+const BULLET_RE = /^\s*[-*]\s+/;
 
 interface MarkdownProps {
   text: string;
@@ -41,10 +45,10 @@ export function renderInline(
   opts: Omit<MarkdownProps, 'text' | 'onToggleTask'>,
   keyPrefix: string
 ): React.ReactNode[] {
-  // Match wikilinks, inline code, spoilers, bold italic, bold, italic, underline (__x__ or <u>x</u>),
+  // Match wikilinks, footnote marks, [links](…) and ![pictures](…), inline code, spoilers, bold italic, bold, italic, underline (__x__ or <u>x</u>),
   // strikethrough, URLs, #tags (any alphabet, as in offlineStore)
   const tokenRe =
-    /(\[\[[^\]]+\]\]|\[\^[^\]\s]+\](?!:)|`[^`]+`|\|\|(?!\s)[^\n]*?[^\s|]\|\||\*\*\*[^\s*](?:[^*\n]*?[^\s*])?\*\*\*|\*\*[^\s*](?:(?:[^*\n]|\*(?!\*))*?[^\s*])?\*\*|\*[^\s*](?:[^*\n]*?[^\s*])?\*|(?<!\w)__[^\s_](?:[^\n]*?[^\s_])?__(?!\w)|<u>[^\n]+?<\/u>|~~[^\s~](?:[^\n]*?[^\s~])?~~|https?:\/\/[^\s<>()]+|(?<![\p{L}\p{N}_&/])#[\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu;
+    /(\[\[[^\]]+\]\]|\[\^[^\]\s]+\](?!:)|!?\[[^\[\]\n]*\]\((?:\([^()\s]*\)|[^)\s])+\)|`[^`]+`|\|\|(?!\s)[^\n]*?[^\s|]\|\||\*\*\*[^\s*](?:[^*\n]*?[^\s*])?\*\*\*|\*\*[^\s*](?:(?:[^*\n]|\*(?!\*))*?[^\s*])?\*\*|\*[^\s*](?:[^*\n]*?[^\s*])?\*|(?<!\w)__[^\s_](?:[^\n]*?[^\s_])?__(?!\w)|<u>[^\n]+?<\/u>|~~[^\s~](?:[^\n]*?[^\s~])?~~|https?:\/\/[^\s<>()]+|(?<![\p{L}\p{N}_&/])#[\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu;
   const parts: React.ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
@@ -76,6 +80,21 @@ export function renderInline(
       );
     } else if (tok.startsWith('[^')) {
       parts.push(<sup key={k}>{tok.slice(2, -1)}</sup>);
+    } else if (/^!?\[/.test(tok)) {
+      const [, picture, name, url] = /^(!?)\[(.*?)\]\((.*)\)$/.exec(tok)!;
+      const href = safeHref(url);
+      if (picture && url.startsWith('/api/attachments/')) {
+        parts.push(<img key={k} className="md-img" src={url} alt={name} loading="lazy" />);
+      } else if (href && !href.startsWith('#')) {
+        // A picture from the web stays a link, so reading an entry does not contact other sites.
+        parts.push(
+          <a key={k} className="md-link" href={href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+            {name ? renderInline(name, {}, k) : url}
+          </a>
+        );
+      } else {
+        parts.push(tok);
+      }
     } else if (tok.startsWith('`')) {
       parts.push(<code key={k}>{tok.slice(1, -1)}</code>);
     } else if (tok.startsWith('||')) {
@@ -189,9 +208,10 @@ export const MarkdownView: React.FC<MarkdownProps> = ({
     }
 
     // Task checkbox
-    const tm = line.match(/^(\s*)[-*]\s+\[([ xX])\]\s+(.*)$/);
+    const tm = line.match(TASK_RE);
     if (tm) {
       const lineIdx = i;
+      const label = tm[3] || '';
       // A daily task is ticked only for the day it was done, so ask the task rules.
       const task = tasks.get(i);
       const done = task ? task.done : tm[2].toLowerCase() === 'x';
@@ -202,7 +222,7 @@ export const MarkdownView: React.FC<MarkdownProps> = ({
             checked={done}
             onChange={() => onToggleTask?.(lineIdx)}
           />
-          <span>{renderInline(task?.tag === 'daily' ? tm[3].replace(DAY_MARK, '') : tm[3], { onWikilink, onTag, onChannel }, `t_${i}`)}</span>
+          <span>{renderInline(task?.tag === 'daily' ? label.replace(DAY_MARK, '') : label, { onWikilink, onTag, onChannel }, `t_${i}`)}</span>
         </div>
       );
       i++;
@@ -227,10 +247,10 @@ export const MarkdownView: React.FC<MarkdownProps> = ({
     }
 
     // Bullet list
-    if (/^\s*[-*]\s+/.test(line)) {
+    if (BULLET_RE.test(line)) {
       const items: { txt: string; key: number }[] = [];
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i]) && !/^\s*[-*]\s+\[[ xX]\]/.test(lines[i])) {
-        items.push({ txt: lines[i].replace(/^\s*[-*]\s+/, ''), key: i });
+      while (i < lines.length && BULLET_RE.test(lines[i]) && !TASK_RE.test(lines[i])) {
+        items.push({ txt: lines[i].replace(BULLET_RE, ''), key: i });
         i++;
       }
       elements.push(

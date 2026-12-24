@@ -300,8 +300,6 @@ export interface HardwareInfo {
   cuda: boolean;
   whisperInstalled: boolean;
   tier: 'gpu' | 'balanced' | 'light';
-  tierLabel: string;
-  tierReason: string;
   recommendedModel: string;
   recommendedEngine: VoiceEngine;
 }
@@ -409,7 +407,6 @@ export interface Settings {
   ttsEnabled?: boolean;
   ttsRate: number;
   ttsVoice?: string;
-  screenPenShortcut: string;
 }
 
 export const activeViews = ['home', 'docs', 'stream', 'brain', 'canvas', 'calendar'] as const;
@@ -433,6 +430,8 @@ export interface DocSummary {
   words: number;
   excerpt: string;
   path: string;
+  /** The page shows only the text. Lists still use `title`. */
+  noTitle?: boolean;
   /** Only for docs in the Trash. */
   deletedAt?: string;
   originalFolder?: string;

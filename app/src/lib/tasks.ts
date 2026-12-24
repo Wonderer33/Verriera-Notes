@@ -18,7 +18,7 @@ export interface TaskLine {
 
 export interface TaskRow extends TaskLine { memo: Memo }
 
-const BOX = /^(\s*[-*]\s+)\[([ xX])\](\s+)(.*)$/;
+const BOX = /^(\s*[-*]\s+)\[([ xX])\](\s+|$)(.*)$/;
 const TAG = /(^|\s)#(hot|daily|horizon)(?![\p{L}\p{N}_/-])/iu;
 const TAGS = new RegExp(TAG.source, 'giu');
 // A ticked daily task keeps the day it was done, so it is open again the next day.

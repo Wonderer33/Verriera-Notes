@@ -51,7 +51,8 @@ async function test() {
   assert.equal(order.dropCategory(doc, 'a', 'b', 'before'), null);
 
   // Stream formatting: buttons and shortcuts wrap or unwrap the selection, or change whole lines.
-  const tf = load('lib/textFormat.ts');
+  const keys = load('lib/keys.ts');
+  const tf = load('lib/textFormat.ts', { './keys': keys });
   const fmt = (value, s, e, f) => {
     const r = tf.formatEdit(value, s, e, f);
     const next = value.slice(0, r.start) + r.text + value.slice(r.end);
@@ -87,6 +88,9 @@ async function test() {
   assert.equal(key('X', 'KeyX', true), 'strike');
   assert.equal(key('>', 'Period', true), 'bigger');
   assert.equal(key('k', 'KeyK'), null, 'Ctrl+K stays the command palette');
+  assert.equal(key('и', 'KeyB'), 'bold', 'shortcuts work on a Cyrillic layout');
+  assert.equal(keys.keyLetter({ key: 'Я', code: 'KeyS' }), 's');
+  assert.equal(keys.keyLetter({ key: 'ś', code: 'KeyS' }), 'ś', 'AltGr letters are typed, not taken as Ctrl+S');
   assert.equal(tf.formatForKey({ key: 'b', code: 'KeyB', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }), null);
   assert.equal(tf.streamToDocMarkdown('-# small __u__ ||s|| `__c__`\n```\n__k__\n```'), 'small <u>u</u> s `__c__`\n```\n__k__\n```');
 
@@ -134,6 +138,24 @@ async function test() {
   assert.equal(starter.starterNote('en', oldGuide).body, en['body_' + guide]);
   assert.equal(starter.starterNote('bg', oldGuide).body, catalog.bg['body_' + guide]);
   assert.equal(starter.starterNote('bg', { ...oldGuide, body: oldGuide.body + ' mine' }).body, oldGuide.body + ' mine');
+  // So do the tour, the overview and the first daily focus from when there were four views.
+  const four = catalog.oldFourViews;
+  const overview = 'verriera-notes-overview';
+  const seed = fs.readFileSync(path.join(__dirname, '..', 'verriera_notes', 'seed.py'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(seed.includes(JSON.stringify(en.m_tour_welcome)), 'seed.py and starterText.ts have the same tour');
+  assert.ok(seed.includes(en['body_' + overview].trim()), 'the same overview');
+  assert.ok(seed.includes(JSON.stringify(en.dailyFocus)), 'the same daily focus');
+  for (const lang of ['en', 'bg', 'es', 'ru', 'de', 'fr', 'it', 'pt', 'pl']) {
+    const texts = catalog[lang];
+    const tour = { id: 'm_tour_welcome', body: four.m_tour_welcome, tasks: [] };
+    assert.equal(starter.starterMemo(lang, tour).body, texts.m_tour_welcome);
+    assert.equal(starter.originalMemoPatch(lang, tour, { body: texts.m_tour_welcome }).body, four.m_tour_welcome);
+    assert.equal(starter.starterNote(lang, { id: overview, title: '', body: four['body_' + overview] }).body, texts['body_' + overview]);
+    assert.equal(starter.starterFocus(lang, four.dailyFocus), texts.dailyFocus);
+    for (const text of [texts.m_tour_welcome, texts['body_' + overview]]) {
+      assert.equal(text.match(/^(- |\d\. )\*\*[^*\n]+\*\* — /gm).length, 6, lang + ' lists six views');
+    }
+  }
 
   const tk = load('lib/tasks.ts');
   const day = '2026-12-22';
@@ -395,6 +417,39 @@ async function test() {
   }
   console.log('Interface languages are complete.');
 
+  // An entry with an empty checkbox once froze its room: every line must be drawn and counted.
+  const view = require('../app/node_modules/esbuild').buildSync({
+    stdin: { resolveDir: path.join(__dirname, '../app'), loader: 'tsx', contents: `
+      import { createElement } from 'react';
+      import { renderToStaticMarkup } from 'react-dom/server';
+      import { MarkdownView } from './src/components/MarkdownView';
+      export const draw = text => renderToStaticMarkup(createElement(MarkdownView, { text }));` },
+    bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic',
+  }).outputFiles[0].text;
+  const drawn = { exports: {} };
+  new Function('module', 'exports', 'require', view)(drawn, drawn.exports, require);
+  const { draw } = drawn.exports;
+  assert.equal((draw('- a\n- [ ]\n- [x] b').match(/type="checkbox"/g) || []).length, 2);
+  assert.match(draw('- [x]done'), /\[x\]done/);
+  assert.deepEqual(load('lib/tasks.ts').parseTasks('- [ ]', '2026-12-24').map(x => [x.text, x.done]), [['', false]]);
+  assert.match(draw('[wiki](https://example.org/A_(b))'), /href="https:\/\/example\.org\/A_\(b\)"[^>]*>wiki<\/a>/);
+  assert.match(draw('![p](/api/attachments/p.png)'), /<img[^>]+src="\/api\/attachments\/p\.png"/);
+  assert.doesNotMatch(draw('![p](https://example.org/p.png) [x](javascript:alert(1))'), /<img|href="javascript/, 'reading an entry contacts no other site');
+  console.log('Entries draw empty checkboxes, links and pictures.');
+
+  // Read aloud picks a voice for the letters of the text, then for its known language.
+  const { speechLanguage } = load('lib/tts.ts', { react: {} });
+  assert.equal(speechLanguage('Guten Tag', [null, 'de']), 'de');
+  assert.equal(speechLanguage('Hello', ['bg']), 'en');
+  assert.equal(speechLanguage('Добър ден', ['en', 'bg']), 'bg');
+  assert.equal(speechLanguage('Привет, это я', ['bg']), 'ru');
+
+  // Docs: links with brackets in the address, and numbers that are not a list (also as older docs wrote them).
+  const md = load('lib/docMarkdown.ts', { './spelling': load('lib/spelling.ts') });
+  assert.match(md.markdownToHtml('[w](https://example.org/A_(b)) end'), /href="https:\/\/example\.org\/A_\(b\)">w<\/a> end/);
+  for (const text of ['1\\. one', '\\1. one']) assert.equal(md.markdownToHtml(text), '<p>1. one</p>');
+  assert.match(md.markdownToHtml('````\na\n```\nb\n````'), /a\n```\nb/);
+
   // Footnotes: texts leave the doc for the editor and come back in the order they are used.
   const footnotes = load('lib/docMarkdown.ts', { './spelling': load('lib/spelling.ts') });
   const noteDoc = 'One[^b] two[^a].\n\n[^a]: First *note*\n    second line\n[^b]: Other\n[^lost]: Nothing points here\n';
@@ -409,6 +464,26 @@ async function test() {
   assert.equal(footnotes.splitFootnotes(fenced).notes.size, 0);
   assert.equal(footnotes.joinFootnotes('No notes', new Map([['1', 'x']])), 'No notes');
   console.log('Footnotes keep their texts and order.');
+
+  // A page margin without a box of its own gets the browser's date, title or address when printed.
+  const { printNumbersCss, readDocPrefs, DOC_FONTS } = load('lib/docPages.ts');
+  const styles = fs.readFileSync(path.join(sourceDir, 'styles.css'), 'utf8');
+  assert.match(styles, /@page \{\s*margin: 18mm;\s*@top-center \{ content: ''; \}\s*@bottom-center \{ content: ''; \}\s*\}/);
+  assert.match(printNumbersCss({ numbers: 'bottom-center', total: false, first: false }), /@page :first \{ @bottom-center \{ content: ''; \} \}/);
+  console.log('Printed pages have no browser header or footer.');
+
+  const realStorage = global.localStorage;
+  const look = saved => {
+    global.localStorage = { getItem: key => (key === 'atrium.docsPage' ? JSON.stringify(saved) : null) };
+    const { font, size } = readDocPrefs();
+    global.localStorage = realStorage;
+    return [font, size];
+  };
+  assert.deepEqual([{}, { size: 'small', font: 'serif' }, { size: 'large' }, { size: 16, font: 'Verdana' }, { size: 500, font: 'Wingdings' }].map(look),
+    [['sans', 11], ['serif', 10], ['sans', 13], ['Verdana', 16], ['sans', 11]]);
+  const word = fs.readFileSync(path.join(__dirname, '..', 'verriera_notes', 'docx_io.py'), 'utf8').match(/^_FONTS = .*$/m)[0];
+  for (const font of Object.keys(DOC_FONTS)) assert.ok(word.includes(`"${font}"`), font + ' is in the Word list');
+  console.log('Fonts and text sizes of docs passed.');
 
   // Tags in any alphabet are found, shown and suggested whole.
   const token = /const tokenRe =\s*(\/.*\/gu);/.exec(fs.readFileSync(path.join(sourceDir, 'components/MarkdownView.tsx'), 'utf8'))[1];

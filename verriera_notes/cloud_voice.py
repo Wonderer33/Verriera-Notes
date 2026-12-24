@@ -14,6 +14,29 @@ from .helpers import external_language_code, write_text_atomic
 
 
 
+# Cloud services name the language they heard in English. The app stores Whisper's code for it.
+_LANGUAGE_NAMES = dict(zip((
+    "english", "chinese", "german", "spanish", "russian", "korean", "french", "japanese", "portuguese", "turkish",
+    "polish", "catalan", "dutch", "arabic", "swedish", "italian", "indonesian", "hindi", "finnish", "vietnamese",
+    "hebrew", "ukrainian", "greek", "malay", "czech", "romanian", "danish", "hungarian", "tamil", "norwegian",
+    "thai", "urdu", "croatian", "bulgarian", "lithuanian", "latin", "maori", "malayalam", "welsh", "slovak",
+    "telugu", "persian", "latvian", "bengali", "serbian", "azerbaijani", "slovenian", "kannada", "estonian", "macedonian",
+    "breton", "basque", "icelandic", "armenian", "nepali", "mongolian", "bosnian", "kazakh", "albanian", "swahili",
+    "galician", "marathi", "punjabi", "sinhala", "khmer", "shona", "yoruba", "somali", "afrikaans", "occitan",
+    "georgian", "belarusian", "tajik", "sindhi", "gujarati", "amharic", "yiddish", "lao", "uzbek", "faroese",
+    "haitian creole", "pashto", "turkmen", "nynorsk", "maltese", "sanskrit", "luxembourgish", "myanmar", "tibetan", "tagalog",
+    "malagasy", "assamese", "tatar", "hawaiian", "lingala", "hausa", "bashkir", "javanese", "sundanese", "cantonese",
+), WHISPER_LANGUAGES, strict=True))
+
+
+def _language_code(heard: Any, chosen: str) -> str:
+    name = str(heard or "").strip().lower()
+    code = _LANGUAGE_NAMES.get(name) or ("jw" if name == "jv" else name)
+    if code in WHISPER_LANGUAGES:
+        return code
+    return chosen if chosen in WHISPER_LANGUAGES else ""
+
+
 def _dpapi_protect(secret: str) -> Optional[str]:
     """Encrypt a secret string with Windows DPAPI (CurrentUser scope). Returns base64 or None."""
     if os.name != "nt" or not secret:
@@ -174,7 +197,7 @@ def cloud_transcribe(data: bytes, filename: str, language: str = "auto") -> Dict
 
     return {
         "text": str(payload.get("text") or "").strip(),
-        "language": str(payload.get("language") or ("" if language == "auto" else language))[:5],
+        "language": _language_code(payload.get("language"), language),
         "confidence": 1.0,
         "auto": language == "auto",
         "audioSeconds": round(float(payload.get("duration") or 0.0), 2),

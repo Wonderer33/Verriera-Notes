@@ -2,7 +2,7 @@ import { starterDaily, starterFocus } from '../lib/starter';
 import { appConfirm, DialogHeading } from './AppDialog';
 import { emptyItem, readItems, timeLabel, toMinutes, toTime, type CalendarItem } from '../lib/calendar';
 import React from 'react';
-import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, MoreHorizontal, Network, Save, Share2, Trash2, X } from 'lucide-react';
+import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, MoreHorizontal, Network, Save, Share2, Trash2 } from 'lucide-react';
 import type { Channel, DailyNote, DayHeat, Memo, StatsData, UILanguage } from '../types';
 import { api, saveCalendarItems } from '../api';
 import { formatDateHeading, formatTimeShort, toIsoDate } from '../lib/tts';
@@ -10,6 +10,7 @@ import { plainText, taskRows, toggleTaskLine } from '../lib/tasks';
 import { MarkdownView } from './MarkdownView';
 import { useColumnResize } from '../lib/useColumnResize';
 import { localeOf, t, weekdaysShort } from '../lib/i18n';
+import { keyLetter } from '../lib/keys';
 import { downloadSharePack } from './SharePackModal';
 import { MicField } from './MicButton';
 import { DaySchedule, type PlanDraft } from './DaySchedule';
@@ -544,7 +545,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         )}
         <form className="cal-editor" onSubmit={e => { e.preventDefault(); submit(); }}
           onKeyDown={e => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && keyLetter(e) === 's') {
               e.preventDefault();
               submit();
             }

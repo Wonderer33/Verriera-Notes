@@ -136,7 +136,7 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     if (engine === 'browser') {
       stopListening = stop;
       setState('listening');
-      live.current = startBrowserDictation(settings.whisperLanguage, {
+      live.current = startBrowserDictation(lang, settings.whisperLanguage, {
         onText: (text) => { if (mounted.current) insert(text); },
         onError: onToast,
         onEnd: () => {

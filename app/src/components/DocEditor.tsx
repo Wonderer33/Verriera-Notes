@@ -45,8 +45,9 @@ import { docToHtmlFile, docToMarkdownFile, docToPlainText, downloadBlob, fileNam
 import {
   afterFootnoteMark, footnoteMark, footnoteMarkBefore, htmlToMarkdown, joinFootnotes, markdownToHtml, numberFootnotes, plainTextToHtml, safeHref, sanitizePastedHtml, splitFootnotes,
 } from '../lib/docMarkdown';
-import { TEXT_SCALE, layoutPages, printNumbersCss, readDocPrefs, writeDocPrefs, type DocPrefs, type PageBox } from '../lib/docPages';
-import { localeOf, t } from '../lib/i18n';
+import { DOC_FONTS, NORMAL_SIZE, layoutPages, printNumbersCss, readDocPrefs, writeDocPrefs, type DocPrefs, type PageBox } from '../lib/docPages';
+import { UI_LANGUAGES, localeOf, t } from '../lib/i18n';
+import { keyLetter } from '../lib/keys';
 import { openExternalLink } from '../lib/openLink';
 import type { Doc, UILanguage } from '../types';
 import { appPrompt } from './AppDialog';
@@ -77,6 +78,10 @@ interface Props {
 }
 
 const SAVE_DELAY_MS = 900;
+
+/** The name a doc gets when it has no title, in any language: the title field is empty then. */
+const isUntitled = (title: string) => UI_LANGUAGES.some((l) => t(l.code, 'untitledDoc') === title);
+const sameText = (a: string, b: string) => a.replace(/\r\n/g, '\n').trim() === b.replace(/\r\n/g, '\n').trim();
 
 // Separate pages need a browser that can start a new row of columns, and room for them.
 const PAGES_SUPPORTED = typeof CSS !== 'undefined' && CSS.supports('column-wrap', 'wrap') && CSS.supports('column-height', '100px');
@@ -109,10 +114,11 @@ function countWords(text: string): number {
 export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSaved, onTrash, trashButtonRef, moveRef, onRestore, onWikilink, onToast, onImportFiles }) => {
   const editorRef = React.useRef<HTMLDivElement | null>(null);
   const imageInputRef = React.useRef<HTMLInputElement | null>(null);
-  const [title, setTitle] = React.useState(doc.title);
+  const [title, setTitle] = React.useState(isUntitled(doc.title) ? '' : doc.title);
+  const [noTitle, setNoTitle] = React.useState(!!doc.noTitle);
   const [state, setState] = React.useState<SaveState>('saved');
   const [conflictDoc, setConflictDoc] = React.useState<Doc | null>(null);
-  const [counts, setCounts] = React.useState({ words: doc.words, chars: 0 });
+  const [counts, setCounts] = React.useState({ words: doc.words, chars: 0, empty: false });
   const [active, setActive] = React.useState<{ marks: Record<string, boolean>; block: BlockKind | null; inNote?: boolean }>({ marks: {}, block: null });
 
   // Footnote texts by label. One whose mark was deleted stays here, so Undo brings it back whole.
@@ -123,16 +129,22 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
 
   // What the server has: the editor saves only when the content differs, and sends the version
   // it started from so an edit made meanwhile on another device is never silently overwritten.
-  const savedRef = React.useRef({ title: doc.title, body: doc.body, updated: doc.updated });
-  const titleRef = React.useRef(doc.title);
+  const savedRef = React.useRef({ title: doc.title, noTitle: !!doc.noTitle, body: doc.body, updated: doc.updated });
+  const titleRef = React.useRef(title);
   titleRef.current = title;
+  const noTitleRef = React.useRef(noTitle);
+  const titleInputRef = React.useRef<HTMLInputElement | null>(null);
+  const nameNow = () => titleRef.current.trim() || (isUntitled(savedRef.current.title) ? savedRef.current.title : t(lang, 'untitledDoc'));
+  const isSaved = (body: string) =>
+    body === savedRef.current.body && nameNow() === savedRef.current.title && noTitleRef.current === savedRef.current.noTitle;
   const timerRef = React.useRef<number | null>(null);
   const savingRef = React.useRef<Promise<void> | null>(null);
   const conflictRef = React.useRef(false);
 
   const refreshCounts = React.useCallback(() => {
     const text = editorRef.current?.innerText || '';
-    setCounts({ words: countWords(text), chars: text.replace(/\n/g, '').length });
+    const empty = !text.trim() && !editorRef.current?.querySelector('img, hr, table, ul, ol, pre, blockquote, h1, h2, h3');
+    setCounts({ words: countWords(text), chars: text.replace(/\n/g, '').length, empty });
   }, []);
 
   /** Renumbers the footnotes after a change, and keeps each text with its mark for copying to another doc. */
@@ -176,26 +188,33 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   const save = React.useCallback(async (force = false): Promise<void> => {
     if (trashed || conflictRef.current) return;
     if (timerRef.current) { window.clearTimeout(timerRef.current); timerRef.current = null; }
-    if (savingRef.current) await savingRef.current;
+    while (savingRef.current) await savingRef.current;
+    if (conflictRef.current) return;
     const body = currentBody();
-    const nextTitle = titleRef.current.trim() || t(lang, 'untitledDoc');
-    if (!force && body === savedRef.current.body && nextTitle === savedRef.current.title) {
+    const sent = { title: nameNow(), noTitle: noTitleRef.current };
+    if (!force && isSaved(body)) {
       setState('saved');
       return;
     }
     setState('saving');
     const run = (async () => {
-      try {
-        const res = await api.saveDoc(doc.id, { title: nextTitle, body, expectedUpdated: savedRef.current.updated });
-        savedRef.current = { title: res.doc.title, body, updated: res.doc.updated };
-        onSaved(res.doc);
-        const stillSame = currentBody() === body && (titleRef.current.trim() || t(lang, 'untitledDoc')) === nextTitle;
+      const done = (saved: Doc) => {
+        savedRef.current = { title: saved.title, noTitle: !!saved.noTitle, body, updated: saved.updated };
+        onSaved(saved);
+        const stillSame = currentBody() === body && nameNow() === sent.title && noTitleRef.current === sent.noTitle;
         setState(stillSame ? 'saved' : 'dirty');
         if (!stillSame) schedule();
+      };
+      try {
+        done((await api.saveDoc(doc.id, { ...sent, body, expectedUpdated: savedRef.current.updated })).doc);
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409 && err.data?.doc) {
+        const theirs = err instanceof ApiError && err.status === 409 ? err.data?.doc as Doc | undefined : undefined;
+        if (theirs && theirs.title === sent.title && !!theirs.noTitle === sent.noTitle && sameText(theirs.body, body)) {
+          // This text did arrive before; only the reply was lost.
+          done(theirs);
+        } else if (theirs) {
           conflictRef.current = true;
-          setConflictDoc(err.data.doc as Doc);
+          setConflictDoc(theirs);
           setState('conflict');
         } else {
           setState('error');
@@ -225,15 +244,14 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     const flushOnHide = () => {
       if (trashed || conflictRef.current || !editorRef.current) return;
       const body = currentBody();
-      const nextTitle = titleRef.current.trim() || t(lang, 'untitledDoc');
-      if (body === savedRef.current.body && nextTitle === savedRef.current.title) return;
+      if (isSaved(body)) return;
       try {
         void fetch(`/api/docs/${encodeURIComponent(doc.id)}`, {
           method: 'PATCH',
           keepalive: true,
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: nextTitle, body, expectedUpdated: savedRef.current.updated }),
+          body: JSON.stringify({ title: nameNow(), noTitle: noTitleRef.current, body, expectedUpdated: savedRef.current.updated }),
         });
       } catch { /* the next visit shows the last saved version */ }
     };
@@ -267,6 +285,23 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     if (range && sel && el.contains(range.startContainer)) {
       sel.removeAllRanges();
       sel.addRange(range);
+    }
+  };
+
+  /** Takes the title off the page, or puts it back. The doc keeps its name in the list. */
+  const showTitle = (show: boolean) => {
+    noTitleRef.current = !show;
+    setNoTitle(!show);
+    schedule();
+    const el = editorRef.current;
+    if (show) window.setTimeout(() => titleInputRef.current?.focus());
+    else if (el) {
+      el.focus();
+      const range = document.createRange();
+      range.selectNodeContents(el.firstElementChild || el);
+      range.collapse(true);
+      document.getSelection()?.removeAllRanges();
+      document.getSelection()?.addRange(range);
     }
   };
 
@@ -738,7 +773,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   }, []);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && keyLetter(e) === 's') {
       e.preventDefault();
       void save();
       return;
@@ -793,8 +828,10 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   const loadLatest = () => {
     if (!conflictDoc || !editorRef.current) return;
     showBody(conflictDoc.body);
-    setTitle(conflictDoc.title);
-    savedRef.current = { title: conflictDoc.title, body: conflictDoc.body, updated: conflictDoc.updated };
+    setTitle(isUntitled(conflictDoc.title) ? '' : conflictDoc.title);
+    noTitleRef.current = !!conflictDoc.noTitle;
+    setNoTitle(noTitleRef.current);
+    savedRef.current = { title: conflictDoc.title, noTitle: noTitleRef.current, body: conflictDoc.body, updated: conflictDoc.updated };
     conflictRef.current = false;
     setConflictDoc(null);
     setState('saved');
@@ -856,7 +893,8 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     return { cols, width, height: Math.round(width * A4_RATIO), margin: Math.round(width * 0.1), gap: PAGE_GAP };
   }, [paged, twoPages, scrollWidth]);
   const pageStyle = {
-    '--doc-scale': TEXT_SCALE[prefs.size],
+    '--doc-scale': prefs.size / NORMAL_SIZE,
+    '--doc-font': DOC_FONTS[prefs.font],
     ...(box && { '--page-cols': box.cols, '--page-w': `${box.width}px`, '--page-h': `${box.height}px`, '--page-margin': `${box.margin}px`, '--page-gap': `${box.gap}px` }),
   } as React.CSSProperties;
   const togglePages = () => changePrefs({ layout: twoPages ? 'wide' : 'two' });
@@ -872,7 +910,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     if (frameRef.current) return;
     frameRef.current = requestAnimationFrame(() => { frameRef.current = 0; layoutRef.current(); });
   }, []);
-  React.useLayoutEffect(() => { layoutRef.current(); }, [box, noteLabels, prefs.size, prefs.font]);
+  React.useLayoutEffect(() => { layoutRef.current(); }, [box, noteLabels, prefs.size, prefs.font, noTitle]);
   React.useEffect(() => {
     const el = editorRef.current;
     if (!el) return;
@@ -1071,15 +1109,16 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   const exportAs = async (format: 'md' | 'txt' | 'docx' | 'html' | 'pdf') => {
     setOpenMenuName(null);
     const body = currentBody();
-    const titleText = title.trim() || t(lang, 'untitledDoc');
+    const titleText = nameNow();
+    const heading = noTitle ? '' : titleText;
     setExporting(true);
     try {
-      if (format === 'md') downloadBlob(docToMarkdownFile(titleText, body), fileNameFor(titleText, 'md'));
-      else if (format === 'txt') downloadBlob(new Blob([docToPlainText(titleText, body)], { type: 'text/plain;charset=utf-8' }), fileNameFor(titleText, 'txt'));
-      else if (format === 'html') downloadBlob(await docToHtmlFile(titleText, body, lang), fileNameFor(titleText, 'html'));
+      if (format === 'md') downloadBlob(docToMarkdownFile(heading, body), fileNameFor(titleText, 'md'));
+      else if (format === 'txt') downloadBlob(new Blob([docToPlainText(heading, body)], { type: 'text/plain;charset=utf-8' }), fileNameFor(titleText, 'txt'));
+      else if (format === 'html') downloadBlob(await docToHtmlFile(titleText, body, lang, !noTitle), fileNameFor(titleText, 'html'));
       else if (format === 'docx') {
         await save();
-        downloadBlob(await api.exportDocx(doc.id, { numbers: prefs.numbers, total: prefs.total ? '1' : '0', first: prefs.first ? '1' : '0' }), fileNameFor(titleText, 'docx'));
+        downloadBlob(await api.exportDocx(doc.id, { numbers: prefs.numbers, total: prefs.total ? '1' : '0', first: prefs.first ? '1' : '0', font: prefs.font, size: String(prefs.size) }), fileNameFor(titleText, 'docx'));
       } else {
         window.print();
       }
@@ -1189,7 +1228,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
             <button
               ref={exportBtnRef}
               type="button"
-              className={`doc-tool ${exportOpen ? 'active' : ''}`}
+              className={`doc-tool named ${exportOpen ? 'active' : ''}`}
               title={t(lang, 'download')}
               aria-label={t(lang, 'download')}
               aria-haspopup="menu"
@@ -1198,6 +1237,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
               onClick={() => toggleMenu('export')}
             >
               {exporting ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
+              <span>{t(lang, 'download')}</span>
             </button>
             {exportOpen && (
               <div ref={popRef} className="doc-export-menu" role="menu" style={{ top: menuPos.top, right: menuPos.right }}>
@@ -1223,8 +1263,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
               aria-label={t(lang, 'moveToTrash')}
               onClick={async () => {
                 await save();
-                if (!editorRef.current || conflictRef.current || currentBody() !== savedRef.current.body ||
-                    (titleRef.current.trim() || t(lang, 'untitledDoc')) !== savedRef.current.title) return;
+                if (!editorRef.current || conflictRef.current || !isSaved(currentBody())) return;
                 onTrash(doc.id);
               }}
             >
@@ -1246,7 +1285,10 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         </button>
         {settingsOpen && (
           <div ref={popRef} className="doc-settings" role="dialog" aria-label={t(lang, 'docSettings')} style={{ top: menuPos.top, right: menuPos.right }}>
-            <DocSettings prefs={prefs} onChange={changePrefs} lang={lang} paged={paged} canPage={roomForPage} />
+            <DocSettings
+              prefs={prefs} onChange={changePrefs} lang={lang} paged={paged} canPage={roomForPage}
+              title={!noTitle} onTitle={trashed ? undefined : showTitle}
+            />
           </div>
         )}
         </div>
@@ -1265,9 +1307,9 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       <div ref={scrollRef} className={`doc-scroll ${paged ? 'paged' : ''}`}>
         <article
           ref={pageRef}
-          className={`doc-page ${prefs.font === 'serif' ? 'serif' : ''}`}
+          className="doc-page"
           style={pageStyle}
-          data-print-title={title.trim() || t(lang, 'untitledDoc')}
+          data-print-title={noTitle ? undefined : title.trim() || t(lang, 'untitledDoc')}
           onContextMenu={openMenu}
           onMouseDown={(e) => {
             // The empty part of a page continues the text, as in any word processor.
@@ -1278,23 +1320,30 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         >
           {paged && notes(true)}
           {box && <PageNumbers pages={pages} box={box} prefs={prefs} />}
-          <input
-            className="doc-title"
-            value={title}
-            placeholder={t(lang, 'untitledDoc')}
-            aria-label={t(lang, 'docTitle')}
-            readOnly={trashed}
-            onChange={(e) => { setTitle(e.target.value); schedule(); }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                editorRef.current?.focus();
-              }
-            }}
-          />
+          {!noTitle && (
+            <input
+              ref={titleInputRef}
+              className="doc-title"
+              value={title}
+              placeholder={t(lang, 'untitledDoc')}
+              aria-label={t(lang, 'docTitle')}
+              readOnly={trashed}
+              onChange={(e) => { setTitle(e.target.value); schedule(); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  editorRef.current?.focus();
+                } else if ((e.key === 'Backspace' || e.key === 'Delete') && !e.currentTarget.value && !e.repeat && !trashed) {
+                  // One more press in the empty title removes it. The settings button brings it back.
+                  e.preventDefault();
+                  showTitle(false);
+                }
+              }}
+            />
+          )}
           <div
             ref={editorRef}
-            className="doc-body"
+            className={`doc-body ${counts.empty ? 'is-empty' : ''}`}
             contentEditable={!trashed}
             suppressContentEditableWarning
             role="textbox"

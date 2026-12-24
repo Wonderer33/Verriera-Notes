@@ -86,10 +86,10 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
     setSelChannels(new Set());
     setSelNotes(new Set());
     setSelCanvases(new Set());
+    setImportPack(droppedPack || null);
+    setImportError(null);
     if (droppedPack) {
       setTab('import');
-      setImportPack(droppedPack);
-      setImportError(null);
     } else {
       setTab(initialTab);
     }
@@ -140,18 +140,22 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
       try {
         const parsed = JSON.parse(String(reader.result || ''));
         if (!['verriera-notes-share', 'atrium-share'].includes(parsed?.format) || !parsed?.includes) {
-          setImportError('This file is not a valid .verriera-notes.json share pack.');
+          setImportError(t(lang, 'packInvalid'));
           setImportPack(null);
           return;
         }
         setImportPack(parsed);
       } catch {
-        setImportError('Could not read JSON file.');
+        setImportError(t(lang, 'importUnreadable'));
         setImportPack(null);
       }
     };
     reader.readAsText(file, 'utf-8');
   };
+
+  const counts = (rooms: number, entries: number, noteCount: number, boards: number) => t(lang, 'packCounts')
+    .replace('{rooms}', String(rooms)).replace('{entries}', String(entries))
+    .replace('{notes}', String(noteCount)).replace('{canvases}', String(boards));
 
   const handleImport = async () => {
     if (!importPack) return;
@@ -167,8 +171,8 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
       });
       const c = res.imported;
       onToast(
-        `Imported: ${c.channels} rooms, ${c.memos} entries, ${c.notes} notes, ${c.canvases} canvases` +
-          (c.skipped ? ` (${c.skipped} duplicates skipped)` : '')
+        `${t(lang, 'packImported')}. ${counts(c.channels, c.memos, c.notes, c.canvases)}` +
+          (c.skipped ? ` · ${t(lang, 'packSkipped').replace('{n}', String(c.skipped))}` : '')
       );
       setImportPack(null);
       onClose();
@@ -378,7 +382,8 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
                 <div style={{ padding: 12, borderRadius: 10, background: 'rgba(52,201,139,0.08)', border: '1px solid rgba(52,201,139,0.28)', fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <strong style={{ color: 'var(--emerald)' }}>{importPack.title || 'Verriera Notes Share Pack'}</strong>
                   <div style={{ color: 'var(--text-secondary)' }}>
-                    {(inc.channels?.length || 0)} rooms · {(inc.memos?.length || 0)} entries · {(inc.notes?.length || 0)} notes · {(inc.canvases?.length || 0)} canvases · {(inc.dailies?.length || 0)} daily · {assetCount} files
+                    {counts(inc.channels?.length || 0, inc.memos?.length || 0, inc.notes?.length || 0, inc.canvases?.length || 0)}
+                    {' · '}{t(lang, 'packMore').replace('{days}', String(inc.dailies?.length || 0)).replace('{files}', String(assetCount))}
                   </div>
                 </div>
               )}

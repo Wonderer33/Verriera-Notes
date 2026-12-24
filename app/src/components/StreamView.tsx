@@ -39,7 +39,6 @@ import {
   Loader2,
   MessagesSquare,
   Mic,
-  MicOff,
   Network,
   Paperclip,
   Pin,
@@ -77,6 +76,8 @@ import { DisabledLinkCard, HighlightList, RichLinkCard, detectLinkMeta } from '.
 import { downloadSharePack } from './SharePackModal';
 import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 import { SendToCalendarDialog, SendToDocDialog, entryText } from './SendToDialogs';
+import { useBoxHeight } from '../lib/useBoxHeight';
+import { useColumnResize } from '../lib/useColumnResize';
 import { MicButton } from './MicButton';
 import { openExternalLink } from '../lib/openLink';
 
@@ -136,6 +137,13 @@ interface StreamViewProps {
 /** 75 → "1:15" */
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
+/** How tall an entry's edit box can be with its buttons still on screen. */
+function editSpace(el: HTMLElement): number {
+  const list = el.closest<HTMLElement>('.stream-scroll');
+  const card = el.closest<HTMLElement>('.memo-card');
+  return list && card ? list.clientHeight - (card.offsetHeight - el.offsetHeight) - 12 : 400;
+}
+
 export const StreamView: React.FC<StreamViewProps> = ({
   filterBar,
   channel,
@@ -190,7 +198,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const [attachments, setAttachments] = React.useState<Attachment[]>(restored?.attachments ?? []);
   const [pendingAudioUrl, setPendingAudioUrl] = React.useState<string | null>(restored?.pendingAudioUrl ?? null);
   const [pendingLang, setPendingLang] = React.useState<string | null>(restored?.pendingLang ?? null);
-  const [targetChannel, setTargetChannel] = React.useState<string>(restored?.targetChannel || channel?.id || channels[0]?.id || 'inbox');
+  const [targetChannel, setTargetChannel] = React.useState<string>(restored?.targetChannel || channel?.id || (channels.find((c) => !c.archived) || channels[0])?.id || 'inbox');
   // Unsent recordings, in the order they were made. Each new recording is added to the list;
   // only the user's X removes one. Sending joins them into one voice memo.
   const [clips, setClips] = React.useState<File[]>([]);
@@ -308,6 +316,39 @@ export const StreamView: React.FC<StreamViewProps> = ({
       return !v;
     });
   const endRef = React.useRef<HTMLDivElement | null>(null);
+
+  // The Stream's column and its two text boxes can be dragged larger, like the panels.
+  const streamWidth = useColumnResize({
+    storageKey: 'verriera.streamWidth',
+    defaultSize: 820,
+    min: 420,
+    max: () => Math.max(420, (scrollContainerRef.current?.clientWidth || window.innerWidth) - 48),
+    direction: 'left',
+    centered: true,
+  });
+  const editBox = useBoxHeight({
+    field: editTextareaRef,
+    storageKey: 'verriera.editHeight',
+    value: editingId === null ? null : editBody,
+    min: 74,
+    auto: (el) => editSpace(el),
+    max: (el) => editSpace(el),
+    edge: 'bottom',
+  });
+  React.useEffect(() => {
+    if (editingId) editTextareaRef.current?.closest('.memo-card')?.scrollIntoView({ block: 'nearest' });
+  }, [editingId]);
+  const composerBox = useBoxHeight({
+    field: textareaRef,
+    storageKey: 'verriera.composerHeight',
+    value: draft,
+    min: 44,
+    auto: () => (window.innerWidth <= 780 ? 110 : 220),
+    // All the way up the Stream, except its padding.
+    max: (el) => el.offsetHeight + (scrollContainerRef.current?.clientHeight || 0) - 36,
+    edge: 'top',
+    fixed: true,
+  });
   const { speakingId, speak } = useTTS();
   const lang = settings.uiLanguage || 'en';
 
@@ -509,7 +550,6 @@ export const StreamView: React.FC<StreamViewProps> = ({
           setPendingAudioUrl(null);
           setPendingLang(null);
           setAcQuery(null);
-          if (textareaRef.current) textareaRef.current.style.height = '44px';
           onToast(isRemoteDevice ? t(lang, 'savedOnPhone') : t(lang, 'savedLocally'));
         }
         return;
@@ -529,7 +569,6 @@ export const StreamView: React.FC<StreamViewProps> = ({
       setPendingAudioUrl(null);
       setPendingLang(null);
       setAcQuery(null);
-      if (textareaRef.current) textareaRef.current.style.height = '44px';
     } catch (err: any) {
       forceScrollBottomRef.current = false;
       onToast(err.message || t(lang, 'actionFailed'));
@@ -620,7 +659,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
       setRecording(true);
       setRecSeconds(0);
       timerRef.current = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
-      browserRecRef.current = startBrowserDictation(settings.whisperLanguage, {
+      browserRecRef.current = startBrowserDictation(lang, settings.whisperLanguage, {
         onText: (chunk) => {
           setDraft((prev) => (prev ? `${prev.trim()} ${chunk}` : chunk));
           setPendingLang(liveDictationLanguage(settings.whisperLanguage));
@@ -831,7 +870,6 @@ export const StreamView: React.FC<StreamViewProps> = ({
             setPendingAudioUrl(null);
             setPendingLang(null);
             setAcQuery(null);
-            if (textareaRef.current) textareaRef.current.style.height = '44px';
             if (!hitLimit) {
               onToast(isRemoteDevice ? t(lang, 'savedOnPhone') : t(lang, 'savedLocally'));
             }
@@ -980,6 +1018,15 @@ export const StreamView: React.FC<StreamViewProps> = ({
     setEditingId(memo.id);
     setEditBody(memo.body);
   };
+  const saveEdit = async (memo: Memo) => {
+    try {
+      await onUpdateMemo(memo.id, { body: editBody });
+      setEditingId(null);
+    } catch (err: any) {
+      // Keep the box open, so the text is not lost.
+      onToast(err?.message || t(lang, 'actionFailed'));
+    }
+  };
   const copyAndTell = async (text: string) => {
     if (await copyToClipboard(text)) onToast(t(lang, 'copied'));
   };
@@ -1104,7 +1151,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
         key: 'speak',
         label: t(lang, speaking ? 'stopReading' : 'menuReadAloud'),
         icon: speaking ? <VolumeX size={14} /> : <Volume2 size={14} />,
-        run: () => speak(memo.id, memo.body, { rate: settings.ttsRate, voiceName: settings.ttsVoice }),
+        run: () => speak(memo.id, entryText(memo), { rate: settings.ttsRate, voiceName: settings.ttsVoice, langs: [memo.language, lang] }),
       });
     }
     items.push(
@@ -1128,7 +1175,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
   ];
 
   return (
-    <div className="stream-wrap">
+    <div className="stream-wrap" style={{ '--stream-width': `${streamWidth.size}px` } as React.CSSProperties}>
       {filterBar && createPortal(
         <>
           {selectedTag && (
@@ -1181,6 +1228,15 @@ export const StreamView: React.FC<StreamViewProps> = ({
       {/* Scrollable Timeline */}
       <div className="stream-scroll" ref={scrollContainerRef}>
         <div className="stream-inner">
+          {(['left', 'right'] as const).map((side) => (
+            <div
+              key={side}
+              className={`split-handle stream-edge ${side} ${streamWidth.dragging ? 'dragging' : ''}`}
+              title={t(lang, 'tipResize')}
+              onPointerDown={(e) => streamWidth.onPointerDown(e, side === 'left' ? 'right' : 'left')}
+              onDoubleClick={streamWidth.reset}
+            />
+          ))}
           {listMode && todoRoom && (
             <TodoList lang={lang} room={todoRoom} channels={channels} rows={todoRows}
               category={categories.find((c) => c.id === todoRoom.category)}
@@ -1243,7 +1299,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                         <span className="memo-time">{formatTimeShort(memo.created)}</span>
                         {memo.pinned && (
                           <span className="memo-badge pin">
-                            <Pin size={10} /> pinned
+                            <Pin size={10} /> {t(lang, 'entryPinned')}
                           </span>
                         )}
                         {memo.audio && (
@@ -1253,7 +1309,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                         )}
                         {memo.canvasRef && (
                           <span className="memo-badge sketch">
-                            <Network size={10} /> canvas
+                            <Network size={10} /> {t(lang, 'canvas')}
                           </span>
                         )}
                         {memo.audioLocalOnly && (
@@ -1282,7 +1338,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                           </button>
                         )}
                         {memo.offline && memo.syncState !== 'conflict' && memo.syncState !== 'retry' && (
-                          <span className="memo-badge offline" title={memo.syncError || undefined}>
+                          <span className={`memo-badge offline ${navigator.onLine && !memo.syncError ? 'sending' : ''}`} title={memo.syncError || undefined}>
                             {memo.syncState === 'saved_local'
                               ? t(lang, isRemoteDevice ? 'savedOnPhone' : 'savedLocally')
                               : t(lang, 'waitingForPc')}
@@ -1300,7 +1356,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                               type="button"
                               className={`memo-act-btn ${isSpeaking ? 'speaking' : ''}`}
                               title={isSpeaking ? t(lang, 'stopReading') : t(lang, 'readAloud')}
-                              onClick={() => speak(memo.id, memo.body, { rate: settings.ttsRate, voiceName: settings.ttsVoice })}
+                              onClick={() => speak(memo.id, entryText(memo), { rate: settings.ttsRate, voiceName: settings.ttsVoice, langs: [memo.language, lang] })}
                             >
                               {isSpeaking ? <VolumeX size={13.5} /> : <Volume2 size={13.5} />}
                             </button>
@@ -1369,8 +1425,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                           <FormatToolbar lang={lang} target={editTextareaRef} onChange={setEditBody} />
                           <textarea
                             ref={editTextareaRef}
-                            className="field-textarea"
-                            rows={Math.min(10, Math.max(3, editBody.split('\n').length + 1))}
+                            className="field-textarea memo-edit-area"
                             value={editBody}
                             onChange={(e) => setEditBody(e.target.value)}
                             onKeyDown={(e) => {
@@ -1380,26 +1435,24 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                 applyFormat(e.currentTarget, fmt, setEditBody);
                                 return;
                               }
-                              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                                onUpdateMemo(memo.id, { body: editBody }).then(() => setEditingId(null));
-                              }
+                              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void saveEdit(memo);
                               if (e.key === 'Escape') setEditingId(null);
                             }}
                             autoFocus
                           />
+                          <div
+                            className={`box-handle ${editBox.dragging ? 'dragging' : ''}`}
+                            title={t(lang, 'tipResize')}
+                            onPointerDown={editBox.onPointerDown}
+                            onDoubleClick={editBox.reset}
+                          />
                           <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                             <MicButton value={editBody} onChange={setEditBody} field={editTextareaRef} />
                             <button type="button" className="btn btn-ghost" onClick={() => setEditingId(null)}>
-                              Cancel
+                              {t(lang, 'cancel')}
                             </button>
-                            <button
-                              type="button"
-                              className="btn btn-primary"
-                              onClick={() =>
-                                onUpdateMemo(memo.id, { body: editBody }).then(() => setEditingId(null))
-                              }
-                            >
-                              <Check size={13} /> Save
+                            <button type="button" className="btn btn-primary" onClick={() => void saveEdit(memo)}>
+                              <Check size={13} /> {t(lang, 'save')}
                             </button>
                           </div>
                         </div>
@@ -1620,7 +1673,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                           {hlTargetId === memo.id && (
                             <div className="hl-editor" style={{ marginTop: 8, borderRadius: 10, border: '1px solid rgba(229, 169, 76, 0.35)' }}>
                               <div className="hl-field">
-                                <label className="hl-field-lbl">Quote / sentence (optional)</label>
+                                <label className="hl-field-lbl">{t(lang, 'hlQuote')}</label>
                                 <textarea
                                   autoFocus
                                   rows={2}
@@ -1634,7 +1687,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                 />
                               </div>
                               <div className="hl-field">
-                                <label className="hl-field-lbl">Your note / thoughts</label>
+                                <label className="hl-field-lbl">{t(lang, 'hlNote')}</label>
                                 <textarea
                                   rows={3}
                                   className="field-textarea"
@@ -1670,7 +1723,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                   />
                                 )}
                                 <span style={{ flex: 1, fontSize: 11, color: 'var(--text-muted)' }}>
-                                  Enter = new line · Ctrl+Enter = save
+                                  {t(lang, 'editKeysHint')}
                                 </span>
                                 <MicButton value={hlNote} onChange={setHlNote} />
                                 <button type="button" className="btn btn-ghost" style={{ height: 30 }} onClick={() => setHlTargetId(null)}>
@@ -1727,6 +1780,12 @@ export const StreamView: React.FC<StreamViewProps> = ({
       {/* Omnichannel Bottom Composer */}
       <div className="composer-dock">
         <div className="composer-box">
+          <div
+            className={`box-handle ${composerBox.dragging ? 'dragging' : ''}`}
+            title={t(lang, 'tipResize')}
+            onPointerDown={composerBox.onPointerDown}
+            onDoubleClick={composerBox.reset}
+          />
           {acQuery && acItems.length > 0 && (
             <div className="ac-popover">
               {acItems.map((it, idx) => (
@@ -1744,7 +1803,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                   {it.kind === 'tag' && <Sparkles size={12} style={{ color: 'var(--accent)' }} />}
                   <span>{it.label}</span>
                   <span style={{ marginLeft: 'auto', fontSize: 10.5, color: 'var(--text-muted)' }}>
-                    {it.kind}
+                    {t(lang, ({ note: 'hintNote', canvas: 'hintCanvas', channel: 'hintChannel', tag: 'tags' } as const)[it.kind as 'note'])}
                   </span>
                 </button>
               ))}
@@ -1856,8 +1915,6 @@ export const StreamView: React.FC<StreamViewProps> = ({
             onPaste={submitting ? undefined : handlePaste}
             onChange={(e) => {
               setDraft(e.target.value);
-              e.target.style.height = '44px';
-              e.target.style.height = `${Math.min(220, e.target.scrollHeight)}px`;
               checkAutocomplete(e.target.value, e.target.selectionStart);
             }}
             onKeyDown={(e) => {
@@ -1984,7 +2041,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                   value={targetChannel}
                   onChange={(e) => setTargetChannel(e.target.value)}
                 >
-                  {channels.map((c) => (
+                  {channels.filter((c) => !c.archived || c.id === targetChannel).map((c) => (
                     <option key={c.id} value={c.id}>
                       #{c.name}
                     </option>
@@ -2103,7 +2160,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
         <div className="modal-backdrop" onClick={() => setLightboxUrl(null)}>
           <img
             src={lightboxUrl}
-            alt="Preview"
+            alt=""
             style={{ maxWidth: '92vw', maxHeight: '88vh', borderRadius: 12, boxShadow: 'var(--shadow-lg)' }}
           />
         </div>

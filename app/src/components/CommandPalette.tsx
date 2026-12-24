@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { CanvasSummary, Channel, DocSummary, Memo, Note, UILanguage } from '../types';
 import { api } from '../api';
+import { entryText } from './SendToDialogs';
 import { t, type MessageKey } from '../lib/i18n';
 
 interface CommandPaletteProps {
@@ -176,7 +177,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     const mItems = memoHits.map((m) => ({
       key: `memo_${m.id}`,
-      label: starterMemo(lang, m).body.replace(/\s+/g, ' ').slice(0, 68),
+      label: entryText(starterMemo(lang, m)).replace(/\s+/g, ' ').slice(0, 68) || m.attachments?.[0]?.name || m.date,
       hint: withSource(`#${channels.find(c => c.id === m.channel)?.name || m.channel}`, m.source),
       icon: 'memo',
       run: () => onOpenChannel(m.channel, m.id),

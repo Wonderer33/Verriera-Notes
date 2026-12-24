@@ -8,7 +8,6 @@ import {
   getOfflineAudioBlob,
   listOfflineEntries,
   listPendingEdits,
-  localIsoNow,
   memoKeyLocal,
   offlineEntryToMemo,
   settleOfflineEntry,

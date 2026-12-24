@@ -1,6 +1,6 @@
 import React from 'react';
 import { footnoteToHtml, footnoteToMarkdown } from '../lib/docMarkdown';
-import { NUMBER_PLACES, type DocPrefs, type NumberPlace, type PageBox } from '../lib/docPages';
+import { DOC_FONTS, NORMAL_SIZE, NUMBER_PLACES, TEXT_SIZES, type DocFont, type DocPrefs, type NumberPlace, type PageBox } from '../lib/docPages';
 import { t, type MessageKey } from '../lib/i18n';
 import type { UILanguage } from '../types';
 
@@ -124,7 +124,16 @@ const PLACE_NAME: Record<NumberPlace, MessageKey> = {
 };
 
 /** What is in the menu of the settings button at the top right of a doc. */
-export const DocSettings: React.FC<{ prefs: DocPrefs; onChange: (patch: Partial<DocPrefs>) => void; lang: UILanguage; paged: boolean; canPage: boolean }> = ({ prefs, onChange, lang, paged, canPage }) => {
+export const DocSettings: React.FC<{
+  prefs: DocPrefs;
+  onChange: (patch: Partial<DocPrefs>) => void;
+  lang: UILanguage;
+  paged: boolean;
+  canPage: boolean;
+  /** Whether this doc's page has a title. */
+  title: boolean;
+  onTitle?: (show: boolean) => void;
+}> = ({ prefs, onChange, lang, paged, canPage, title, onTitle }) => {
   const choice = <K extends keyof DocPrefs>(key: K, label: MessageKey, options: [DocPrefs[K], MessageKey][]) => (
     <label className="doc-setting">
       <span>{t(lang, label)}</span>
@@ -142,14 +151,34 @@ export const DocSettings: React.FC<{ prefs: DocPrefs; onChange: (patch: Partial<
   return (
     <>
       <h3>{t(lang, 'docSettings')}</h3>
+      {onTitle && (
+        <label className="doc-setting-check">
+          <input type="checkbox" checked={title} onChange={(e) => onTitle(e.target.checked)} />
+          <span>{t(lang, 'docTitle')}</span>
+        </label>
+      )}
       {choice('numbers', 'docPageNumbers', NUMBER_PLACES.map((p) => [p, PLACE_NAME[p]]))}
       {prefs.numbers !== 'none' && check('total', 'docNumTotal')}
       {prefs.numbers !== 'none' && check('first', 'docNumFirst')}
       {prefs.numbers !== 'none' && !paged && <p>{t(lang, 'docNumHint')}</p>}
       <hr />
       {canPage && choice('layout', 'layout', [['two', 'docTwoPages'], ['one', 'docSinglePage'], ['wide', 'docOnePage']])}
-      {choice('size', 'docTextSize', [['small', 'docSizeSmall'], ['normal', 'docSizeNormal'], ['large', 'docSizeLarge']])}
-      {choice('font', 'docFont', [['sans', 'docFontSans'], ['serif', 'docFontSerif']])}
+      <label className="doc-setting">
+        <span>{t(lang, 'docFont')}</span>
+        <select className="field-select" value={prefs.font} onChange={(e) => onChange({ font: e.target.value as DocFont })}>
+          {(Object.keys(DOC_FONTS) as DocFont[]).map((font) => (
+            <option key={font} value={font} style={{ fontFamily: DOC_FONTS[font] }}>
+              {font === 'sans' ? t(lang, 'docFontSans') : font === 'serif' ? t(lang, 'docFontSerif') : font}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="doc-setting">
+        <span>{t(lang, 'docTextSize')}</span>
+        <select className="field-select" value={prefs.size} onChange={(e) => onChange({ size: Number(e.target.value) })}>
+          {TEXT_SIZES.map((size) => <option key={size} value={size}>{size}{size === NORMAL_SIZE && ` · ${t(lang, 'docSizeNormal')}`}</option>)}
+        </select>
+      </label>
       {check('spelling', 'docSpelling')}
     </>
   );

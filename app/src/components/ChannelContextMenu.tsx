@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { Category, Channel, UILanguage } from '../types';
 import { t } from '../lib/i18n';
+import { keyLetter } from '../lib/keys';
 import type { Step } from '../lib/roomOrder';
 import { StepItems } from './CategoryContextMenu';
 
@@ -110,8 +111,11 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
         return;
       }
       if (!channel || e.ctrlKey || e.metaKey || e.altKey) return;
-      const k = e.key.toLowerCase();
-      if (k === 'p') { onTogglePin(channel); onClose(); }
+      const k = keyLetter(e);
+      if (sub === 'open' && (k === '1' || k === '2' || k === '3')) {
+        (k === '1' ? onOpenNewWindow : k === '2' ? onOpenInExplorer : onCopyMarkdown)(channel);
+        onClose();
+      } else if (k === 'p') { onTogglePin(channel); onClose(); }
       else if (k === 'u') { onToggleUnread(channel); onClose(); }
       else if (k === 'r') { onRename(channel); onClose(); }
       else if (k === 'f') { onFork(channel); onClose(); }
@@ -124,7 +128,7 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [channel, onClose, onTogglePin, onToggleUnread, onRename, onFork, onToggleArchive, onDelete]);
+  }, [channel, sub, onClose, onTogglePin, onToggleUnread, onRename, onFork, onToggleArchive, onDelete, onOpenNewWindow, onOpenInExplorer, onCopyMarkdown]);
 
   return (
     <div

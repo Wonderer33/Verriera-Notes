@@ -65,11 +65,13 @@ def is_memo_deleted(memo_id: str) -> bool:
         return any(entry["id"] == key or entry["id"] == memo_id for entry in _load_tombstones())
 
 
-def record_deleted_memo(memo_id: str) -> None:
-    key = memo_key(str(memo_id))
+def record_deleted_memos(memo_ids: List[str]) -> None:
+    keys = list(dict.fromkeys(memo_key(str(m)) for m in memo_ids))
+    if not keys:
+        return
     with VAULT_LOCK:
-        items = [entry for entry in _load_tombstones() if entry["id"] != key]
-        items.append({"id": key, "deletedAt": now_iso()})
+        items = [entry for entry in _load_tombstones() if entry["id"] not in keys]
+        items.extend({"id": key, "deletedAt": now_iso()} for key in keys)
         if len(items) > _MAX_TOMBSTONES:
             items = items[-_MAX_TOMBSTONES:]
         DELETED_MEMOS_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -566,10 +568,25 @@ def delete_memo(memo_id: str) -> bool:
         if not p:
             return False
         p.unlink()
-        record_deleted_memo(memo_id)
+        record_deleted_memos([memo_id])
         write_agents_and_index()
         sync_channel_hubs()
         return True
+
+
+def delete_channel_memos(channel_id: str) -> List[str]:
+    """Delete every entry of a room. Remember them, so a device that sends one again cannot bring it back."""
+    deleted = []
+    with VAULT_LOCK:
+        try:
+            for m in list_memos(channel=channel_id):
+                p = _find_memo_file(m["id"])
+                if p and p.is_file():
+                    p.unlink()
+                    deleted.append(m["id"])
+        finally:
+            record_deleted_memos(deleted)
+    return deleted
 
 
 def _parse_note_file(p: Path) -> Dict[str, Any]:

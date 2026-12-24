@@ -35,6 +35,9 @@ export type DocNotes = ReadonlyMap<string, string>;
 
 const NOTE_DEF_RE = /^\[\^([^\]\s]+)\]:[ \t]*(.*)$/;
 const NOTE_REF_RE = /\[\^([^\]\s]+)\]/g;
+// A link or image address. It can have (parentheses) in it, as many Wikipedia addresses do.
+const LINK_RE = /\[([^\]]+)\]\(((?:\([^()\s]*\)|[^)\s])+)(?:\s+"[^"]*")?\)/g;
+const IMAGE_RE = /!\[([^\]]*)\]\(((?:\([^()\s]*\)|[^)\s])+)(?:\s+"[^"]*")?\)/g;
 // The caret needs a place to stand after a footnote mark that ends its line.
 const AFTER_MARK = '\ufeff'; // No line break here, so punctuation stays with the mark
 
@@ -131,20 +134,21 @@ function inlineToHtml(src: string): string {
   const tokens: string[] = [];
   const hold = (html: string) => `\u0000${tokens.push(html) - 1}\u0000`;
 
-  let s = src;
+  // A number at the start of a line was once kept from becoming a list with "\1." instead of "1\.".
+  let s = src.replace(/^(\s*)\\(?=\d{1,9}[.)]\s)/gm, '$1');
   // Code spans keep their content literally.
   s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_m, _t, code) => hold(`<code>${escHtml(code.replace(/^ (.*) $/s, '$1'))}</code>`));
   // Backslash escapes.
   s = s.replace(/\\([\\`*_{}\[\]()#+\-.!~<>|])/g, (_m, ch) => hold(escHtml(ch)));
   // Images, links and wikilinks become single tokens; their text is formatted on its own.
-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (m, alt, url) => {
+  s = s.replace(IMAGE_RE, (m, alt, url) => {
     const ok = safeImageSrc(url);
     return ok ? hold(`<img src="${escHtml(ok)}" alt="${escHtml(alt)}">`) : hold(escHtml(m));
   });
   s = s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_m, target, alias) =>
     hold(`<span class="doc-wikilink" contenteditable="false" data-target="${escHtml(target.trim())}">${escHtml((alias || target).trim())}</span>`));
   if (knownNotes?.size) s = s.replace(NOTE_REF_RE, (m, label) => (knownNotes!.has(label) ? hold(footnoteMark(label)) : m));
-  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (m, text, url) => {
+  s = s.replace(LINK_RE, (m, text, url) => {
     const ok = safeHref(url);
     return ok ? hold(`<a href="${escHtml(ok)}">${formatEmphasis(escHtml(text))}</a>`) : hold(escHtml(m));
   });
@@ -299,6 +303,8 @@ export function markdownToHtml(md: string, notes?: DocNotes): string {
 // ---------------------------------------------------------------- HTML → Markdown
 
 const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'HR', 'TABLE', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER']);
+const BLOCKS = Array.from(BLOCK_TAGS).join(',').toLowerCase();
+const isBold = (weight: string) => weight === 'bold' || Number(weight) >= 600;
 
 function escapeText(s: string): string {
   return s
@@ -311,7 +317,8 @@ function escapeText(s: string): string {
 
 /** Stops a line of plain text from being read back as a heading, list, quote or rule. */
 function protectLineStart(line: string): string {
-  return /^(\s*)(#{1,6}\s|>|[-+]\s|\d{1,9}[.)]\s|```|~~~|\|)/.test(line) || HR_RE.test(line)
+  if (/^\s*\d{1,9}[.)]\s/.test(line)) return line.replace(/[.)]/, '\\$&');
+  return /^(\s*)(#{1,6}\s|>|[-+]\s|```|~~~|\|)/.test(line) || HR_RE.test(line)
     ? line.replace(/^(\s*)/, '$1\\')
     : line;
 }
@@ -326,6 +333,8 @@ function inlineMd(node: Node): string {
   node.childNodes.forEach((child) => { out += inlineNode(child); });
   return out;
 }
+
+const linkAddress = (url: string) => url.replace(/\s/g, encodeURIComponent).replace(/\(/g, '%28').replace(/\)/g, '%29');
 
 function inlineNode(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
@@ -342,7 +351,8 @@ function inlineNode(node: Node): string {
   if (node.classList.contains('doc-fnref')) return node.dataset.fn ? `[^${node.dataset.fn}]` : '';
   switch (tag) {
     case 'BR': return '\n';
-    case 'STRONG': case 'B': return wrap(inlineMd(node), '**');
+    // Google Docs puts <b style="font-weight:normal"> around everything it copies.
+    case 'STRONG': case 'B': return node.style.fontWeight && !isBold(node.style.fontWeight) ? inlineMd(node) : wrap(inlineMd(node), '**');
     case 'EM': case 'I': return wrap(inlineMd(node), '*');
     case 'S': case 'STRIKE': case 'DEL': return wrap(inlineMd(node), '~~');
     case 'U': case 'INS': return wrap(inlineMd(node), '<u>', '</u>');
@@ -355,11 +365,11 @@ function inlineNode(node: Node): string {
     case 'A': {
       const href = safeHref(node.getAttribute('href') || '');
       const text = inlineMd(node);
-      return href && text.trim() ? `[${text}](${href.replace(/[()\s]/g, encodeURIComponent)})` : text;
+      return href && text.trim() ? `[${text}](${linkAddress(href)})` : text;
     }
     case 'IMG': {
       const src = safeImageSrc(node.getAttribute('src') || '');
-      return src ? `![${(node.getAttribute('alt') || '').replace(/[\[\]]/g, '')}](${src})` : '';
+      return src ? `![${(node.getAttribute('alt') || '').replace(/[\[\]]/g, '')}](${linkAddress(src)})` : '';
     }
     case 'SCRIPT': case 'STYLE': case 'TEMPLATE': return '';
     default: {
@@ -369,7 +379,7 @@ function inlineNode(node: Node): string {
       if (st) {
         if (st.textDecorationLine?.includes('line-through') || st.textDecoration?.includes('line-through')) inner = wrap(inner, '~~');
         if (st.fontStyle === 'italic') inner = wrap(inner, '*');
-        if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) inner = wrap(inner, '**');
+        if (isBold(st.fontWeight)) inner = wrap(inner, '**');
         if (st.textDecorationLine?.includes('underline') || st.textDecoration?.includes('underline')) inner = wrap(inner, '<u>', '</u>');
       }
       return inner;
@@ -408,7 +418,8 @@ function listMd(list: HTMLElement, indent: string): string {
     });
     const body = text.replace(/^\n+|\n+$/g, '').split('\n').map((l) => l.replace(/\s+$/, ''));
     lines.push(`${indent}${marker} ${body[0] || ''}`.replace(/\s+$/, ''));
-    body.slice(1).forEach((l) => lines.push(`${nestedIndent}${l}`));
+    // A blank line would end the list here, and a line that starts with "- " would begin another one.
+    body.slice(1).filter((l) => l.trim()).forEach((l) => lines.push(`${nestedIndent}${protectLineStart(l)}`));
     nested.forEach((block) => lines.push(block));
   });
   return lines.join('\n');
@@ -425,6 +436,12 @@ function blocksMd(container: Node): string[] {
   container.childNodes.forEach((node) => {
     if (!(node instanceof HTMLElement) || !BLOCK_TAGS.has(node.tagName)) {
       if (node instanceof HTMLElement && node.tagName === 'BR' && !inline) return;
+      // An element of another kind around whole paragraphs, such as <main>.
+      if (node instanceof HTMLElement && node.tagName !== 'A' && node.querySelector(BLOCKS)) {
+        flush();
+        blocks.push(...blocksMd(node));
+        return;
+      }
       inline += inlineNode(node);
       return;
     }
@@ -441,8 +458,11 @@ function blocksMd(container: Node): string[] {
       if (inner.trim()) blocks.push(inner.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n'));
     } else if (tag === 'PRE') {
       const text = (node.textContent || '').replace(/\u00a0/g, ' ').replace(/\n$/, '');
+      // Code that has a ``` line in it needs a longer mark around it.
+      const inside = Math.max(0, ...(text.match(/^\s*`{3,}/gm) || []).map((m) => m.trim().length));
+      const fence = '`'.repeat(Math.max(3, inside + 1));
       if (node.classList.contains('doc-raw')) blocks.push(text);
-      else blocks.push('```' + (node.dataset.lang || '') + '\n' + text + '\n```');
+      else blocks.push(`${fence}${node.dataset.lang || ''}\n${text}\n${fence}`);
     } else if (tag === 'HR') {
       blocks.push('---');
     } else if (tag === 'TABLE' && node.dataset.raw) {
@@ -456,8 +476,7 @@ function blocksMd(container: Node): string[] {
         blocks.push(rows.join('\n'));
       }
     } else {
-      const hasBlocks = Array.from(node.children).some((c) => BLOCK_TAGS.has(c.tagName));
-      if (hasBlocks) blocks.push(...blocksMd(node));
+      if (node.querySelector(BLOCKS)) blocks.push(...blocksMd(node));
       else {
         const p = paragraphMd(inlineMd(node));
         if (p.trim()) blocks.push(p);
@@ -473,6 +492,37 @@ export function htmlToMarkdown(root: Node): string {
   return md ? md + '\n' : '';
 }
 
+/** Web pages and Word wrap their HTML over many lines. A browser shows such a line end as one space, but
+ *  the editor shows it as a new line, so make them spaces, except where the page keeps them. */
+export function collapseSpaces(root: HTMLElement): void {
+  const keeps = (el: Element | null): boolean => {
+    for (let at = el; at; at = at.parentElement) {
+      if (/^(PRE|TEXTAREA)$/.test(at.tagName)) return true;
+      const rule = /white-space(?:-collapse)?\s*:\s*([\w-]+)/i.exec(at.getAttribute('style') || '');
+      if (rule) return /^(pre|break-spaces)/i.test(rule[1]);
+    }
+    return false;
+  };
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  let block: Element | null = null;
+  let start = true; // nothing but spaces so far on this line
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!(node instanceof Text)) {
+      if ((node as Element).tagName === 'BR') start = true;
+      else if ((node as Element).tagName === 'IMG') start = false;
+      continue;
+    }
+    const inside: Element | null = node.parentElement?.closest(BLOCKS) || null;
+    if (inside !== block) start = true;
+    block = inside;
+    if (keeps(node.parentElement)) { start = false; continue; }
+    const text = node.data.replace(/[ \t\r\n]+/g, ' ');
+    node.data = start ? text.replace(/^ /, '') : text;
+    if (node.data) start = node.data.endsWith(' ');
+  }
+}
+
 /** Turns pasted HTML into editor-safe HTML (formatting kept, everything else dropped).
  *  `adopt` gives the label for each footnote mark in it. */
 export function sanitizePastedHtml(html: string, notes?: DocNotes, adopt?: (mark: HTMLElement) => string): string {
@@ -482,6 +532,7 @@ export function sanitizePastedHtml(html: string, notes?: DocNotes, adopt?: (mark
     if (label) mark.dataset.fn = label;
     else mark.remove();
   });
+  collapseSpaces(parsed.body);
   return markdownToHtml(htmlToMarkdown(parsed.body), notes);
 }
 

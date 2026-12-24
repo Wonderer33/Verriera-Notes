@@ -460,7 +460,8 @@ export async function commitStreamDeletes(scope: ScopeIdentity, ids: string[]): 
           if (current.result.scopeId !== scope.scopeId) return tx.abort();
           entries.delete(id);
           tx.objectStore('audioBlobs').delete(id);
-          return;
+          // Never tried means it cannot be on the PC. After a try the answer may have been lost, so delete it there too.
+          if (!current.result.retryCount) return;
         }
         const memoId = id.startsWith('offline-') ? memoKeyLocal(id) : id;
         const editId = 'memo:' + memoId;

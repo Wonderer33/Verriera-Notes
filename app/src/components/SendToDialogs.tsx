@@ -24,7 +24,7 @@ export function entryText(memo: Memo): string {
  */
 export function entryMarkdown(memo: Memo, forDoc = false): string {
   const files = (memo.attachments || []).map((a) =>
-    (a.mime || '').startsWith('image/') ? `![${a.name}](${a.url})` : `[${a.name}](${a.url})`);
+    `${(a.mime || '').startsWith('image/') ? '!' : ''}[${a.name.replace(/[\[\]]/g, '')}](${a.url})`);
   const text = entryText(memo);
   return [forDoc ? streamToDocMarkdown(text) : text, ...files].filter(Boolean).join('\n\n');
 }

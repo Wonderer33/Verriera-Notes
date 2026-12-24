@@ -48,7 +48,9 @@ def _escape_md(text: str) -> str:
 
 
 def _protect_line(line: str) -> str:
-    if re.match(r"^(\s*)(#{1,6}\s|>|[-+]\s|\d{1,9}[.)]\s|```|~~~|\|)", line) or re.fullmatch(r"\s{0,3}([-*_])(\s*\1){2,}\s*", line):
+    if re.match(r"^\s*\d{1,9}[.)]\s", line):
+        return re.sub(r"[.)]", r"\\\g<0>", line, count=1)
+    if re.match(r"^(\s*)(#{1,6}\s|>|[-+]\s|```|~~~|\|)", line) or re.fullmatch(r"\s{0,3}([-*_])(\s*\1){2,}\s*", line):
         return re.sub(r"^(\s*)", r"\1\\", line, count=1)
     return line
 
@@ -383,7 +385,12 @@ class _DocxReader:
             else:
                 merged.append([kind, md])
             prev_kind = kind
-        out = [f"```\n{md}\n```" if kind == "code" else md for kind, md in merged]
+        def fenced(code: str) -> str:
+            # Code that has a ``` line in it needs a longer mark around it.
+            fence = "`" * max([2, *(len(m.strip()) for m in re.findall(r"^\s*`{3,}", code, flags=re.M))])
+            return f"{fence}`\n{code}\n{fence}`"
+
+        out = [fenced(md) if kind == "code" else md for kind, md in merged]
         if self.notes:
             out.append("\n".join(self.notes))
         title = re.sub(r"\[\^\d+\]", "", title)
@@ -487,10 +494,10 @@ def split_footnotes(body: str) -> Tuple[str, Dict[str, str]]:
 _INLINE_TOKEN = re.compile(
     r"(?P<esc>\\[\\`*_{}\[\]()#+\-.!~<>|])"
     r"|(?P<code>(`+)(?P<codetext>.+?)\3(?!`))"
-    r"|(?P<img>!\[(?P<alt>[^\]]*)\]\((?P<src>[^)\s]+)(?:\s+\"[^\"]*\")?\))"
+    r"|(?P<img>!\[(?P<alt>[^\]]*)\]\((?P<src>(?:\([^()\s]*\)|[^)\s])+)(?:\s+\"[^\"]*\")?\))"
     r"|(?P<wiki>\[\[(?P<wtarget>[^\]|]+?)(?:\|(?P<walias>[^\]]+))?\]\])"
     r"|(?P<note>\[\^(?P<label>[^\]\s]+)\])"
-    r"|(?P<link>\[(?P<ltext>[^\]]+)\]\((?P<href>[^)\s]+)(?:\s+\"[^\"]*\")?\))"
+    r"|(?P<link>\[(?P<ltext>[^\]]+)\]\((?P<href>(?:\([^()\s]*\)|[^)\s])+)(?:\s+\"[^\"]*\")?\))"
     r"|(?P<uon><u>)|(?P<uoff></u>)"
     r"|(?P<bold>\*\*|__)|(?P<strike>~~)|(?P<ital>\*|_)"
 )
@@ -510,8 +517,11 @@ def _rels_xml(rels: List[Tuple[str, str, str, str]]) -> str:
 
 class _DocxWriter:
     def __init__(self, title: str, body: str, read_attachment: Callable[[str], Optional[bytes]],
-                 numbers: str = "none", total: bool = False, first: bool = True):
+                 numbers: str = "none", total: bool = False, first: bool = True, heading: bool = True,
+                 font: str = "sans", size: int = 12):
         self.title = title
+        self.styles = _styles(font, size)
+        self.heading = heading
         self.body, self.notes = split_footnotes(body.replace("\r\n", "\n"))
         self.numbers = numbers if numbers in PAGE_NUMBER_PLACES else "none"
         self.total = total
@@ -622,6 +632,8 @@ class _DocxWriter:
         fmt = dict(base or {})
         out: List[str] = []
         pos = 0
+        # Older docs keep a number from starting a list with "\1." instead of "1\.".
+        text = re.sub(r"^(\s*)\\(?=\d{1,9}[.)]\s)", r"\1", text, flags=re.M)
         for m in _INLINE_TOKEN.finditer(text):
             if m.start() > pos:
                 out.append(self._run(text[pos:m.start()], fmt))
@@ -783,7 +795,8 @@ class _DocxWriter:
             self._para(self._inline("\n".join(para)), "Quote" if quote else "")
 
     def build(self) -> bytes:
-        self._para(self._inline(_escape_md(self.title)), "Title")
+        if self.heading:
+            self._para(self._inline(_escape_md(self.title)), "Title")
         self._blocks(self.body.split("\n"))
         nums = "".join(
             f'<w:num w:numId="{n + 2}"><w:abstractNumId w:val="1"/>'
@@ -888,7 +901,7 @@ class _DocxWriter:
             z.writestr("_rels/.rels", package_rels)
             z.writestr("docProps/core.xml", core)
             z.writestr("word/document.xml", document)
-            z.writestr("word/styles.xml", _STYLES)
+            z.writestr("word/styles.xml", self.styles)
             z.writestr("word/numbering.xml", numbering)
             z.writestr("word/_rels/document.xml.rels", rels)
             for name, xml in parts:
@@ -933,7 +946,20 @@ _STYLES = (
 )
 
 
+# The fonts in the page settings (DOC_FONTS in docPages.ts). Word has no "app font", so that one is Calibri.
+_FONTS = {"sans": "Calibri", "serif": "Georgia", **{f: f for f in ("Arial", "Calibri", "Verdana", "Times New Roman", "Courier New")}}
+
+
+def _styles(font: str, size: int) -> str:
+    """_STYLES is written for 12 point text; headings and footnotes grow and shrink with it."""
+    size = size if 6 <= size <= 40 else 12
+    xml = _STYLES.replace('"Calibri"', f'"{_FONTS.get(font, "Calibri")}"')
+    return re.sub(r'(<w:sz(?:Cs)? w:val=")(\d+)"', lambda m: f'{m[1]}{round(int(m[2]) * size / 12)}"', xml)
+
+
 def markdown_to_docx(title: str, body: str, read_attachment: Callable[[str], Optional[bytes]],
-                     numbers: str = "none", total: bool = False, first: bool = True) -> bytes:
-    """`numbers` is where page numbers go (PAGE_NUMBER_PLACES or "none"), `total` adds the page count."""
-    return _DocxWriter(title, body, read_attachment, numbers, total, first).build()
+                     numbers: str = "none", total: bool = False, first: bool = True, heading: bool = True,
+                     font: str = "sans", size: int = 12) -> bytes:
+    """`numbers` is where page numbers go (PAGE_NUMBER_PLACES or "none"), `total` adds the page count.
+    `heading` puts the title above the text. `font` is a name from _FONTS, `size` is in points."""
+    return _DocxWriter(title, body, read_attachment, numbers, total, first, heading, font, size).build()

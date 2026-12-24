@@ -18,11 +18,10 @@ import {
   RotateCcw,
   Search,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { api } from '../api';
-import { DOC_UPLOAD_ACCEPT, UnsupportedFileError, readDocFile } from '../lib/docFiles';
+import { DOC_UPLOAD_ACCEPT, DocFileError, UnsupportedFileError, readDocFile } from '../lib/docFiles';
 import { localeOf, t } from '../lib/i18n';
 import { useColumnResize } from '../lib/useColumnResize';
 import type { Doc, DocSummary, DocsLibrary, UILanguage } from '../types';
@@ -318,7 +317,7 @@ export const DocsView: React.FC<ViewProps> = ({
       } catch (err: any) {
         onToast(err instanceof UnsupportedFileError
           ? fill(t(lang, 'importUnsupported'), { name: file.name })
-          : fill(t(lang, 'importFailed'), { name: file.name, error: err?.message || '' }));
+          : fill(t(lang, 'importFailed'), { name: file.name, error: err instanceof DocFileError ? t(lang, err.key) : err?.message || '' }));
       }
     }
     setImporting(false);
@@ -447,7 +446,7 @@ export const DocsView: React.FC<ViewProps> = ({
     return [
       ...(inTrash ? [] : [
         { key: 'new', label: t(lang, 'newDoc'), icon: <FilePlus2 size={14} />, run: () => void createDoc() },
-        { key: 'upload', label: t(lang, 'uploadDocs'), icon: <Upload size={14} />, disabled: importing, run: () => uploadRef.current?.click() },
+        { key: 'upload', label: t(lang, 'uploadDocs'), icon: <FolderOpen size={14} />, disabled: importing, run: () => uploadRef.current?.click() },
       ]),
       { key: 'refresh', label: t(lang, 'refreshStream'), icon: <RefreshCw size={14} />, run: () => void refreshList() },
       'sep',
@@ -509,7 +508,7 @@ export const DocsView: React.FC<ViewProps> = ({
                 disabled={importing}
                 onClick={() => uploadRef.current?.click()}
               >
-                {importing ? <Loader2 size={14} className="spin" /> : <Upload size={14} />}
+                {importing ? <Loader2 size={14} className="spin" /> : <FolderOpen size={14} />}
               </button>
               <button type="button" className="btn btn-primary docs-new" onClick={() => void createDoc()}>
                 <FilePlus2 size={14} /> {t(lang, 'newDoc')}
@@ -552,7 +551,7 @@ export const DocsView: React.FC<ViewProps> = ({
               {!inTrash && !query && (
                 <>
                   <button type="button" className="btn" onClick={() => void createDoc()}><FilePlus2 size={13} /> {t(lang, 'newDoc')}</button>
-                  <button type="button" className="btn" onClick={() => uploadRef.current?.click()}><Upload size={13} /> {t(lang, 'uploadDocs')}</button>
+                  <button type="button" className="btn" onClick={() => uploadRef.current?.click()}><FolderOpen size={13} /> {t(lang, 'uploadDocs')}</button>
                   <div className="docs-drop-hint">{t(lang, 'dropToImport')}</div>
                 </>
               )}

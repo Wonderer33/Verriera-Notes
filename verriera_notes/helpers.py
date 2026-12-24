@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import tempfile
+import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -33,7 +34,15 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
             pending.unlink(missing_ok=True)
             raise
     try:
-        pending.replace(path)
+        for attempt in range(10):
+            try:
+                pending.replace(path)
+                break
+            except PermissionError:
+                # Windows refuses while a backup, antivirus or sync program has the file open for a moment.
+                if attempt == 9:
+                    raise
+                time.sleep(0.05)
     finally:
         pending.unlink(missing_ok=True)
 
@@ -80,10 +89,17 @@ def safe_child(base: Path, rel: str) -> Path:
     return target
 
 
+def split_lines(text: str, keepends: bool = False) -> List[str]:
+    """Like str.splitlines, but only at real line ends. That one also cuts at characters such as U+2028,
+    which pasted text can hold in the middle of a line."""
+    lines = re.findall(r"[^\n]*\n|[^\n]+", text)
+    return lines if keepends else [line.rstrip("\n").removesuffix("\r") for line in lines]
+
+
 def parse_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
     if not text.startswith("---"):
         return {}, text
-    lines = text.splitlines()
+    lines = split_lines(text)
     if not lines or lines[0].strip() != "---":
         return {}, text
     end = None
@@ -134,7 +150,7 @@ def dump_frontmatter(meta: Dict[str, Any], body: str) -> str:
             lines.append(f"{key}: {val}")
         else:
             s = str(val)
-            if any(c in s for c in (":", "#", '"', "\n", "[", "]")) or s.startswith(" "):
+            if any(c in s for c in (":", "#", '"', "\n", "\r", "[", "]")) or s != s.strip() or s.lower() in ("true", "false", "null"):
                 lines.append(f"{key}: {json.dumps(s, ensure_ascii=False)}")
             else:
                 lines.append(f"{key}: {s}")
@@ -146,7 +162,7 @@ def dump_frontmatter(meta: Dict[str, Any], body: str) -> str:
 
 def patch_header(raw: str, changes: Dict[str, Any], body: str | None = None) -> str:
     """Replace only managed top-level fields. Leave arbitrary YAML and body untouched."""
-    lines = raw.splitlines(keepends=True)
+    lines = split_lines(raw, keepends=True)
     nl = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
     if not lines or lines[0].rstrip() != "---":
         return dump_frontmatter(changes, raw if body is None else body)
@@ -164,7 +180,7 @@ def patch_header(raw: str, changes: Dict[str, Any], body: str | None = None) -> 
             skipping = True
             continue
         kept.append(line)
-    fields = dump_frontmatter(changes, "").splitlines()[1:-1]
+    fields = split_lines(dump_frontmatter(changes, ""))[1:-1]
     tail = "".join(lines[end:]) if body is None else "---" + nl + nl + body.rstrip() + nl
     return lines[0] + "".join(kept) + "".join(f + nl for f in fields) + tail
 
@@ -209,8 +225,8 @@ def extract_tasks(text: str) -> List[Dict[str, Any]]:
     today = today_str()
     title = ""
     blanks = 0
-    for idx, line in enumerate((text or "").splitlines()):
-        m = re.match(r"^\s*[-*]\s+\[([ xX])\]\s+(.*)$", line)
+    for idx, line in enumerate(split_lines(text or "")):
+        m = re.match(r"^\s*[-*]\s+\[([ xX])\](?:\s+|$)(.*)$", line)
         if not m:
             if not line.strip():
                 blanks += 1

@@ -199,7 +199,7 @@ export const api = {
   createDoc: (payload: { title?: string; folder?: string; body?: string }) =>
     req<{ doc: Doc } & DocsLibrary>('/api/docs', { method: 'POST', body: JSON.stringify(payload) }),
   /** Rejects with ApiError status 409 (data.doc = current version) when the doc changed elsewhere. */
-  saveDoc: (id: string, patch: { title?: string; body?: string; folder?: string; expectedUpdated?: string }) =>
+  saveDoc: (id: string, patch: { title?: string; noTitle?: boolean; body?: string; folder?: string; expectedUpdated?: string }) =>
     req<{ doc: Doc }>(`/api/docs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   trashDoc: (id: string) => req<{ ok: boolean } & DocsLibrary>(`/api/docs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   restoreDoc: (id: string) =>

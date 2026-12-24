@@ -1,14 +1,18 @@
 import type { ChannelsDoc, Memo, Note, CanvasSummary, UILanguage, GraphNode } from '../types';
-import { en, bg, es, ru, de, fr, it, pt, pl, oldBrainGuide } from './starterText';
+import { en, bg, es, ru, de, fr, it, pt, pl, oldBrainGuide, oldFourViews } from './starterText';
 
 const catalogs = { en, bg, es, ru, de, fr, it, pt, pl };
 const boards = ['verriera-notes-overview-map', 'idea-to-action-template'];
 const guides = ['verriera-notes-overview', 'knowledge-graph-guide', 'visual-thinking-and-canvas'];
 
-// Starter texts from before Brain was redesigned, brought up to date.
-const updated = (value: string) => value === oldBrainGuide ? en['body_knowledge-graph-guide']
-  : value.replaceAll('**Note Studio**', '**note panel**').replace('Graph & Note Studio', 'Graph & Notes').replace('(LLM Bundle)', '(For your AI)')
+// Starter texts from older versions, brought up to date.
+const updated = (value: string) => {
+  if (value === oldBrainGuide) return en['body_knowledge-graph-guide'];
+  const text = value.replaceAll('**Note Studio**', '**note panel**').replace('Graph & Note Studio', 'Graph & Notes').replace('(LLM Bundle)', '(For your AI)')
     .replace('(EN / BG / ES / RU / DE)', '(EN / BG / ES / RU / DE / FR / IT / PT / PL)');
+  const four = (Object.keys(oldFourViews) as (keyof typeof oldFourViews)[]).find(key => oldFourViews[key] === text);
+  return four ? en[four] : text;
+};
 
 // The vault stays in its original language. A renamed or rewritten field is user content.
 function field(lang: UILanguage, key: string, value: string) {
@@ -75,7 +79,7 @@ function checklist(body: string, source: string, target: string) {
 }
 
 export function starterMemo(lang: UILanguage, m: Memo): Memo {
-  if (lang === 'en' || !m.id.startsWith('m_tour_')) return m;
+  if (!m.id.startsWith('m_tour_')) return m;
   const body = m.id === 'm_tour_checklist'
     ? checklist(m.body, en.m_tour_checklist, catalogs[lang].m_tour_checklist)
     : field(lang, m.id, m.body);

@@ -49,6 +49,7 @@ import { createCanvasSaves } from '../lib/canvasSaves';
 import { EntryContextMenu, type MenuEntry } from './EntryContextMenu';
 import { SaveConflict } from './SaveConflict';
 import { entryText } from './SendToDialogs';
+import { keyLetter } from '../lib/keys';
 import { fieldMenuItems, menuPoint, textField } from './textMenu';
 import { relativeDate } from './DocsView';
 import { useColumnResize } from '../lib/useColumnResize';
@@ -436,7 +437,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       y: Math.round(cy),
       w: 250,
       h: 112,
-      text: pendingMemoForCanvas.body.replace(/\s+/g, ' ').slice(0, 140),
+      text: entryText(pendingMemoForCanvas).replace(/\s+/g, ' ').trim().slice(0, 140),
       memoId: pendingMemoForCanvas.id,
       stroke: '#e5a94c',
       fill: 'rgba(24,28,38,0.95)',
@@ -485,15 +486,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     scheduleSave(updated);
   };
 
+  // The arrows tied to a removed shape go with it.
+  const removeNodes = (ids: Set<string>) => {
+    if (!doc) return;
+    commitNodes(doc.nodes.filter((n) => !ids.has(n.id) && !(n.fromId && ids.has(n.fromId)) && !(n.toId && ids.has(n.toId))));
+  };
+
   const deleteSelected = () => {
     if (!doc || !selectedIds.length) return;
     const delSet = new Set(selectedIds);
     const count = delSet.size;
-    commitNodes(
-      doc.nodes.filter(
-        (n) => !delSet.has(n.id) && !(n.fromId && delSet.has(n.fromId)) && !(n.toId && delSet.has(n.toId))
-      )
-    );
+    removeNodes(delSet);
     setSelectedIds([]);
     onToast(t(lang, 'cvRemoved').replace('{n}', String(count)));
   };
@@ -520,27 +523,25 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   // Keyboard shortcuts
   React.useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      const letter = keyLetter(e);
+      const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+      if (ctrl && letter === 's') {
         e.preventDefault();
         void saves.flush(true);
         return;
       }
       if (editingId || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
       if (e.code === 'Space') setSpaceDown(true);
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && doc) {
+      if (ctrl && letter === 'a' && doc) {
         e.preventDefault();
         setTool('select');
         setSelectedIds(doc.nodes.map((n) => n.id));
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if (ctrl && (letter === 'z' || letter === 'y')) {
         e.preventDefault();
-        undo();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        redo();
+        if (letter === 'y' || e.shiftKey) redo();
+        else undo();
         return;
       }
       if (e.key === 'Escape') {
@@ -559,8 +560,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       const map: Record<string, CanvasTool> = {
         v: 'select', h: 'hand', r: 'rect', d: 'diamond', o: 'ellipse', a: 'arrow', l: 'line', p: 'pen', m: 'highlighter', t: 'text', f: 'frame', e: 'eraser',
       };
-      const t = map[e.key.toLowerCase()];
-      if (t && !e.ctrlKey && !e.metaKey) setTool(t);
+      const t = map[letter];
+      if (t && !e.ctrlKey && !e.metaKey && !e.altKey) setTool(t);
     };
     const onUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpaceDown(false);
@@ -588,7 +589,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     if (tool === 'eraser') {
       dragRef.current = { mode: 'erase', startClient: [e.clientX, e.clientY], startWorld: [wx, wy] };
       const hit = [...doc.nodes].reverse().find((n) => hitTestNode(n, wx, wy, nodeMap));
-      if (hit) commitNodes(doc.nodes.filter((n) => n.id !== hit.id));
+      if (hit) removeNodes(new Set([hit.id]));
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
     }
@@ -781,7 +782,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     }
     if (d.mode === 'erase') {
       const hit = [...doc.nodes].reverse().find((n) => hitTestNode(n, wx, wy, nodeMap));
-      if (hit) commitNodes(doc.nodes.filter((n) => n.id !== hit.id));
+      if (hit) removeNodes(new Set([hit.id]));
       return;
     }
     if (d.mode === 'draw-free' && previewNode) {
@@ -844,21 +845,31 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    if (!doc) return;
-    e.preventDefault();
+  // The point under the mouse stays in place; the buttons keep the middle of the view.
+  const zoomBy = (factor: number, at?: { clientX: number; clientY: number }) => {
     const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const factor = e.deltaY < 0 ? 1.09 : 0.92;
+    if (!rect || !doc) return;
     const nextZoom = Math.max(0.25, Math.min(2.6, doc.viewport.zoom * factor));
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
+    const mx = at ? at.clientX - rect.left : rect.width / 2;
+    const my = at ? at.clientY - rect.top : rect.height / 2;
     const nx = mx - ((mx - doc.viewport.x) / doc.viewport.zoom) * nextZoom;
     const ny = my - ((my - doc.viewport.y) / doc.viewport.zoom) * nextZoom;
     const updated = { ...doc, viewport: { x: nx, y: ny, zoom: nextZoom } };
     setDoc(updated);
     scheduleSave(updated);
   };
+
+  // Set here and not with onWheel: React's wheel events cannot stop the browser from zooming the whole page.
+  React.useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.deltaY) zoomBy(e.deltaY < 0 ? 1.09 : 0.92, e);
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  });
 
   const fitView = () => {
     if (!doc || !doc.nodes.length || !svgRef.current) return;
@@ -891,26 +902,32 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     bgRect.setAttribute('height', '100%');
     bgRect.setAttribute('fill', doc.background === 'white' ? '#f8fafc' : '#090b0f');
     clone.insertBefore(bgRect, clone.firstChild);
-    const svgBlob = new Blob([serializer.serializeToString(clone)], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(svgBlob);
+    const { clientWidth: width, clientHeight: height } = svgRef.current;
+    clone.setAttribute('width', String(width));
+    clone.setAttribute('height', String(height));
+    const failed = () => onToast(t(lang, 'exportFailed'));
     const img = new Image();
     img.onload = () => {
-      const c = document.createElement('canvas');
-      c.width = svgRef.current!.clientWidth * 2;
-      c.height = svgRef.current!.clientHeight * 2;
-      const ctx = c.getContext('2d')!;
-      ctx.scale(2, 2);
-      ctx.drawImage(img, 0, 0);
-      URL.revokeObjectURL(url);
-      c.toBlob((b) => {
-        if (!b) return;
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(b);
-        a.download = `${doc.id}.png`;
-        a.click();
-      });
+      try {
+        const c = document.createElement('canvas');
+        c.width = width * 2;
+        c.height = height * 2;
+        const ctx = c.getContext('2d')!;
+        ctx.scale(2, 2);
+        ctx.drawImage(img, 0, 0);
+        c.toBlob((b) => {
+          if (!b) return failed();
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(b);
+          a.download = `${doc.id}.png`;
+          a.click();
+          window.setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        });
+      } catch { failed(); }
     };
-    img.src = url;
+    img.onerror = failed;
+    // A data address and not a blob one: the browser does not let a picture with text boxes from a blob be saved.
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serializer.serializeToString(clone));
   };
 
   // Adaptive Voice -> drop concept box right onto the canvas!
@@ -950,7 +967,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     if (activeVoiceEngine === 'browser') {
       setRecording(true);
       let collected = '';
-      browserRecRef.current = startBrowserDictation(settings.whisperLanguage, {
+      browserRecRef.current = startBrowserDictation(lang, settings.whisperLanguage, {
         onText: (chunk) => {
           collected = collected ? `${collected} ${chunk}` : chunk;
         },
@@ -958,7 +975,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         onEnd: () => {
           setRecording(false);
           browserRecRef.current = null;
-          if (collected.trim()) dropVoiceBox(collected.trim(), `${liveDictationLanguage(settings.whisperLanguage).toUpperCase()} live`);
+          if (collected.trim()) dropVoiceBox(collected.trim(), liveDictationLanguage(settings.whisperLanguage).toUpperCase());
         },
       });
       onToast(t(lang, 'liveSpeakStop'));
@@ -1028,16 +1045,20 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       cancelText: t(lang, 'cancel'),
     });
     if (!title?.trim()) return;
-    const res = await api.saveCanvas(null, {
-      title: title.trim(),
-      channel: channels[0]?.id || 'projects',
-      background: 'dots',
-      viewport: { x: 80, y: 80, zoom: 1 },
-      nodes: [],
-    });
-    onCanvasesChanged(res.list);
-    onSelectCanvas(res.canvas.id);
-    setDoc(res.canvas);
+    try {
+      const res = await api.saveCanvas(null, {
+        title: title.trim(),
+        channel: channels[0]?.id || 'projects',
+        background: 'dots',
+        viewport: { x: 80, y: 80, zoom: 1 },
+        nodes: [],
+      });
+      onCanvasesChanged(res.list);
+      onSelectCanvas(res.canvas.id);
+      setDoc(res.canvas);
+    } catch (err: any) {
+      onToast(err.message);
+    }
   };
 
   const handleDeleteCanvas = async (canvas: CanvasSummary) => {
@@ -1440,9 +1461,14 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         : { backgroundColor: '#090b0f' };
 
     const editingNode = editingId ? nodeMap.get(editingId) : null;
-    const finishTextEdit = () => {
-      if (editingNode && editingText !== starterShape(lang, doc.id, editingNode.id, editingNode.text || '')) {
-        commitNodes(doc.nodes.map(n => n.id === editingNode.id ? { ...n, text: editingText } : n));
+    const finishTextEdit = (keep = true) => {
+      const text = keep ? editingText : editingNode?.text || '';
+      if (editingNode?.type === 'text' && !text.trim()) {
+        // A text without words cannot be seen or clicked, so it does not stay on the board.
+        commitNodes(doc.nodes.filter((n) => n.id !== editingNode.id), Boolean(editingNode.text));
+        setSelectedIds([]);
+      } else if (editingNode && keep && text !== starterShape(lang, doc.id, editingNode.id, editingNode.text || '')) {
+        commitNodes(doc.nodes.map(n => n.id === editingNode.id ? { ...n, text } : n));
       }
       setEditingId(null);
     };
@@ -1725,7 +1751,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
-              onWheel={handleWheel}
             >
               <g transform={`translate(${vp.x},${vp.y}) scale(${vp.zoom})`}>
                 {shapes}
@@ -1753,10 +1778,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 autoFocus
                 value={editingText}
                 onChange={(e) => setEditingText(e.target.value)}
-                onBlur={finishTextEdit}
+                onBlur={() => finishTextEdit()}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
-                    setEditingId(null);
+                    finishTextEdit(false);
                   }
                   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                     finishTextEdit();
@@ -1788,7 +1813,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 type="button"
                 className="cv-tool-btn"
                 style={{ width: 26, height: 26 }}
-                onClick={() => setDoc({ ...doc, viewport: { ...vp, zoom: Math.max(0.25, vp.zoom * 0.88) } })}
+                onClick={() => zoomBy(0.88)}
               >
                 <ZoomOut size={13} />
               </button>
@@ -1799,7 +1824,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 type="button"
                 className="cv-tool-btn"
                 style={{ width: 26, height: 26 }}
-                onClick={() => setDoc({ ...doc, viewport: { ...vp, zoom: Math.min(2.6, vp.zoom * 1.12) } })}
+                onClick={() => zoomBy(1.12)}
               >
                 <ZoomIn size={13} />
               </button>

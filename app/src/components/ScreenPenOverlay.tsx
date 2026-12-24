@@ -24,6 +24,7 @@ import { api } from '../api';
 import { appPrompt } from './AppDialog';
 import type { UILanguage } from '../types';
 import { t } from '../lib/i18n';
+import { keyLetter } from '../lib/keys';
 
 type PenTool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'line' | 'arrow' | 'rect' | 'ellipse' | 'text';
 
@@ -238,6 +239,7 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
   const [redoStack, setRedoStack] = React.useState<Stroke[][]>([]);
   const [undoStack, setUndoStack] = React.useState<Stroke[][]>([]);
   const [hydrated, setHydrated] = React.useState(false);
+  const hydratedRef = React.useRef(false);
 
   const liveRef = React.useRef<Stroke | null>(null);
   const marqueeRef = React.useRef<MarqueeBox | null>(null);
@@ -255,6 +257,8 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
     api
       .getScreenPenInk()
       .then((res) => {
+        if (saveTimerRef.current) return; // newer ink from here is on its way to the disk
+        const first = !hydratedRef.current;
         const perm = res.permanent !== false;
         const loaded = Array.isArray(res.strokes)
           ? res.strokes.filter((s) => s && Array.isArray(s.pts) && s.pts.length)
@@ -265,30 +269,37 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
         });
         lastSavedSigRef.current = sig;
         setPermanent(perm);
-        setStrokes(loaded);
+        const saved = new Set(loaded.map((s) => s.id));
+        setStrokes((prev) => [...loaded, ...prev.filter((s) => !saved.has(s.id) && (first || s.temp || s.fadeAt))]);
+        // Only after a good read: saving before it would replace the ink on the disk with nothing.
+        hydratedRef.current = true;
+        setHydrated(true);
       })
-      .catch(() => {})
-      .finally(() => setHydrated(true));
+      .catch(() => {});
   }, [syncVersion]);
 
   // Persist permanent strokes whenever ink or permanent toggle changes
   React.useEffect(() => {
     if (!hydrated) return;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
     const toPersist = strokes
       .filter((s) => !s.fadeAt && !s.temp)
       .map(({ alpha, fadeAt, ...rest }) => ({ ...rest, alpha: 1 }));
     const sig = JSON.stringify({ permanent, strokes: toPersist });
     if (sig === lastSavedSigRef.current) return;
     saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
       lastSavedSigRef.current = sig;
-      api.saveScreenPenInk({ permanent, strokes: toPersist }).catch(() => {});
+      api.saveScreenPenInk({ permanent, strokes: toPersist }).catch(() => { lastSavedSigRef.current = ''; });
     }, 280);
   }, [strokes, permanent, hydrated]);
 
   // Clear selection when leaving Pen drawing mode
   React.useEffect(() => {
-    if (!active) {
+    // The pen's keys work at once, also when a writing box had the cursor.
+    if (active) (document.activeElement as HTMLElement | null)?.blur?.();
+    else {
       setSelectedIds([]);
       marqueeRef.current = null;
     }
@@ -366,26 +377,20 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
   }, [strokes]);
 
   const undo = React.useCallback(() => {
-    setUndoStack((u) => {
-      if (!u.length) return u;
-      const prev = u[u.length - 1];
-      setRedoStack((r) => [...r, strokes]);
-      setStrokes(prev);
-      setSelectedIds([]);
-      return u.slice(0, -1);
-    });
-  }, [strokes]);
+    if (!undoStack.length) return;
+    setUndoStack(undoStack.slice(0, -1));
+    setRedoStack((r) => [...r, strokes]);
+    setStrokes(undoStack[undoStack.length - 1]);
+    setSelectedIds([]);
+  }, [strokes, undoStack]);
 
   const redo = React.useCallback(() => {
-    setRedoStack((r) => {
-      if (!r.length) return r;
-      const nxt = r[r.length - 1];
-      setUndoStack((u) => [...u, strokes]);
-      setStrokes(nxt);
-      setSelectedIds([]);
-      return r.slice(0, -1);
-    });
-  }, [strokes]);
+    if (!redoStack.length) return;
+    setRedoStack(redoStack.slice(0, -1));
+    setUndoStack((u) => [...u, strokes]);
+    setStrokes(redoStack[redoStack.length - 1]);
+    setSelectedIds([]);
+  }, [strokes, redoStack]);
 
   const deleteSelected = React.useCallback(() => {
     if (!selectedIds.length) return;
@@ -406,11 +411,7 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!active) return;
-    if (e.button === 2) {
-      if (selectedIds.length) setSelectedIds([]);
-      else onClose();
-      return;
-    }
+    if (e.button === 2) return; // onContextMenu below handles it
     const p: [number, number] = [e.clientX, e.clientY];
 
     if (tool === 'select') {
@@ -444,8 +445,8 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
     if (tool === 'text') {
       appPrompt({
         title: t(lang, 'screenPen'),
-        label: 'Text annotation',
-        placeholder: 'Write note on screen…',
+        label: t(lang, 'cv_text'),
+        placeholder: t(lang, 'docBodyPlaceholder'),
         confirmText: t(lang, 'addTask'),
         cancelText: t(lang, 'cancel'),
       }).then((txt) => {
@@ -609,12 +610,16 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
   React.useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.('textarea, input:not([type="color"]), select, [contenteditable="true"], [role="alertdialog"]')) return;
+      const letter = keyLetter(e);
+      const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
       if (e.key === 'Escape') {
         if (selectedIds.length) setSelectedIds([]);
         else onClose();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      if (ctrl && letter === 'a') {
         e.preventDefault();
         setTool('select');
         setSelectedIds(strokes.map((s) => s.id));
@@ -625,17 +630,13 @@ export const ScreenPenOverlay: React.FC<ScreenPenOverlayProps> = ({
         deleteSelected();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if (ctrl && (letter === 'z' || letter === 'y')) {
         e.preventDefault();
-        undo();
+        if (letter === 'y' || e.shiftKey) redo();
+        else undo();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        redo();
-        return;
-      }
-      if (e.key.toLowerCase() === 'v' && !e.ctrlKey && !e.metaKey) setTool('select');
+      if (letter === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey) setTool('select');
       if (e.key === '[') setWidth((w) => Math.max(1, w - 1));
       if (e.key === ']') setWidth((w) => Math.min(28, w + 1));
     };

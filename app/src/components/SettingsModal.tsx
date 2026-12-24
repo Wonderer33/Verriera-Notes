@@ -8,7 +8,7 @@ import { activeViews, startupView, type ActiveView, type PhoneInfo, type Setting
 import { api, type StorageInfo } from '../api';
 import { requestPersistence } from '../lib/sync';
 import { browserSpeechSupported, getBrowserCapabilities, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
-import { t, UI_LANGUAGES } from '../lib/i18n';
+import { localeOf, t, UI_LANGUAGES } from '../lib/i18n';
 import { languageName, sortedLanguages, type DictationLanguage } from '../lib/languages';
 
 function StoragePanel({ lang, host }: { lang: UILanguage; host: boolean }) {
@@ -47,7 +47,7 @@ function StoragePanel({ lang, host }: { lang: UILanguage; host: boolean }) {
         <div role="note">{t(lang, 'writerWarning')}</div>
         {info && <>
           <div>{t(lang, 'vaultFiles')} · {info.fileCount} · {size(info.vaultBytes)}</div>
-          <div>{t(lang, 'backups')} · {info.backups} {info.latest && ' · ' + new Date(info.latest * 1000).toLocaleString(lang)}</div>
+          <div>{t(lang, 'backups')} · {info.backups} {info.latest && ' · ' + new Date(info.latest * 1000).toLocaleString(localeOf(lang))}</div>
           <code>{info.backupPath}</code>
           <span>{t(lang, 'backupHint')}</span>
         </>}
@@ -87,6 +87,12 @@ interface SettingsModalProps {
 }
 
 type SectionKey = 'general' | 'appearance' | 'voice' | 'cloud' | 'tts' | 'phone' | 'vault';
+
+const HARDWARE = {
+  gpu: ['hwGpu', 'hwGpuWhy'],
+  balanced: ['hwBalanced', 'hwBalancedWhy'],
+  light: ['hwLight', 'hwLightWhy'],
+} as const;
 
 const DEFAULT_SECTIONS: Record<SectionKey, boolean> = {
   general: true,
@@ -258,10 +264,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleClearCloud = async () => {
-    await api.cloudClearConfig();
-    const fresh = await api.whisperStatus();
-    onWhisperStatusChange(fresh);
-    onToast(t(lang, 'keyRemoved'));
+    try {
+      await api.cloudClearConfig();
+      const fresh = await api.whisperStatus();
+      onWhisperStatusChange(fresh);
+      onToast(t(lang, 'keyRemoved'));
+    } catch (err: any) {
+      onToast(err.message || t(lang, 'actionFailed'));
+    }
   };
 
   const isHttps = Boolean(phoneInfo?.url.startsWith('https://'));
@@ -392,7 +402,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Mic size={14} style={{ color: 'var(--sky)' }} />
               <span className="settings-sec-title">{t(lang, 'voiceAndStt')}</span>
               <span className="memo-badge voice">
-                {whisper.cuda ? 'CUDA GPU' : whisper.available ? 'CPU Whisper' : 'Light'}
+                {whisper.cuda ? 'Whisper GPU' : whisper.available ? 'Whisper CPU' : t(lang, 'voiceRecordLabel')}
               </span>
             </button>
             {openSec.voice && (
@@ -492,7 +502,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </label>
                 {isCpuLarge && (
                   <div style={{ fontSize: 11.5, color: 'var(--accent)' }}>
-                    Tip: No CUDA GPU detected — <code>base</code> / <code>small</code> runs much faster on laptop CPUs.
+                    {t(lang, 'cpuModelTip')}
                   </div>
                 )}
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
@@ -510,7 +520,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="btn"
                     style={{ alignSelf: 'flex-start', height: 28, fontSize: 12 }}
                     onClick={() => {
-                      api.whisperWarm(settings.whisperModel).then(() => onToast(t(lang, 'whisperWarming').replace('{model}', settings.whisperModel)));
+                      api.whisperWarm(settings.whisperModel)
+                        .then(() => onToast(t(lang, 'whisperWarming').replace('{model}', settings.whisperModel)))
+                        .catch((err: any) => onToast(err.message || t(lang, 'actionFailed')));
                     }}
                   >
                     {t(lang, 'preloadGpu')}
@@ -797,7 +809,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="button"
                       className="btn"
                       style={{ height: 30, fontSize: 12 }}
-                      onClick={() => api.launchScreenPen().then(() => onToast(t(lang, 'toastPenLaunched')))}
+                      onClick={() => api.launchScreenPen().then(() => onToast(t(lang, 'toastPenLaunched'))).catch((err: any) => onToast(err.message || t(lang, 'actionFailed')))}
                     >
                       <ExternalLink size={13} /> {t(lang, 'launchDesktopPen')}
                     </button>
@@ -822,13 +834,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
-                  <Cpu size={14} /> {t(lang, 'hardwareProfile')}: {hw.tierLabel}
+                  <Cpu size={14} /> {t(lang, 'hardwareProfile')}: {t(lang, HARDWARE[hw.tier][0])}
                 </span>
                 <span className="memo-badge" style={{ color: 'var(--text-primary)' }}>
                   {t(lang, 'activeVoice')}: {badge}
                 </span>
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{hw.tierReason}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                {t(lang, HARDWARE[hw.tier][1])
+                  .replace('{gpu}', () => hw.gpuName || 'CUDA GPU')
+                  .replace('{cores}', String(hw.cpuCores))
+                  .replace('{ram}', hw.ramGb ? hw.ramGb.toLocaleString(localeOf(lang)) : '?')}
+                {hw.tier === 'gpu' && hw.gpuVramMb > 0 &&
+                  ` (${(hw.gpuVramMb / 1024).toLocaleString(localeOf(lang), { maximumFractionDigits: 1 })} GB VRAM)`}
+              </div>
             </div>
           )}
         </div>

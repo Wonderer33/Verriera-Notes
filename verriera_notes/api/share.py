@@ -322,7 +322,7 @@ async def api_share_import(request: Request):
         target_ch = str(n.get("channel") or fallback_ch)
         if target_ch not in existing_chs:
             target_ch = fallback_ch
-        saved = save_note(new_id(NOTES_DIR, nid), {"title": title, "channel": target_ch, "body": body_txt,
+        saved = save_note(new_id(NOTES_DIR, nid), {"title": title, "channel": target_ch, "body": body_txt, "kind": n.get("kind"),
                                                      "source": n.get("source") or "share-import"})
         existing_notes[saved["id"]] = saved
         counts["notes"] += 1

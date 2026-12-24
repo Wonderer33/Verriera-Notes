@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -85,18 +86,20 @@ def _strip_html(raw: str) -> str:
 def fetch_link_preview(url: str) -> Dict[str, Any]:
     import hashlib
     import html as _html
-    if not _is_public_url(url):
-        raise ValueError("Invalid or non-public URL")
-    PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha1(url.encode("utf-8")).hexdigest()
     cache_file = PREVIEWS_DIR / f"{key}.json"
     if cache_file.is_file():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and cached.get("url") == url:
+            # A preview that could not be read in full is tried again after an hour.
+            if isinstance(cached, dict) and cached.get("url") == url and (
+                    not cached.get("partial") or time.time() - cache_file.stat().st_mtime < 3600):
                 return cached
         except (OSError, ValueError):
             pass
+    if not _is_public_url(url):
+        raise ValueError("Invalid or non-public URL")
+    PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
 
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or "").lower().replace("www.", "")
@@ -170,17 +173,17 @@ def fetch_link_preview(url: str) -> Dict[str, Any]:
 
             def meta(prop: str) -> str:
                 m = re.search(
-                    rf'<meta[^>]+(?:property|name)=["\']{re.escape(prop)}["\'][^>]+content=["\']([^"\']+)["\']',
+                    rf'<meta[^>]+(?:property|name)=["\']{re.escape(prop)}["\'][^>]+content=(["\'])(.+?)\1',
                     page,
-                    flags=re.I,
+                    flags=re.I | re.S,
                 )
                 if not m:
                     m = re.search(
-                        rf'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']{re.escape(prop)}["\']',
+                        rf'<meta[^>]+content=(["\'])((?:(?!\1).)+)\1[^>]+(?:property|name)=["\']{re.escape(prop)}["\']',
                         page,
-                        flags=re.I,
+                        flags=re.I | re.S,
                     )
-                return _html.unescape(m.group(1)).strip() if m else ""
+                return _html.unescape(m.group(2)).strip() if m else ""
 
             out["title"] = meta("og:title") or meta("twitter:title")
             if not out["title"]:

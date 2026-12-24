@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, FolderPlus, ListTodo, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { Category, UILanguage } from '../types';
 import { t, type MessageKey } from '../lib/i18n';
+import { keyLetter } from '../lib/keys';
 import type { Step } from '../lib/roomOrder';
 
 interface CategoryContextMenuProps {
@@ -96,7 +97,7 @@ export const CategoryContextMenu: React.FC<CategoryContextMenuProps> = ({
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const k = e.key.toLowerCase();
+      const k = keyLetter(e);
       if (k === 'n') { onClose(); onCreateCategory(); }
       else if (category && k === 'r') { onClose(); onRename(category); }
       else if (category && canDelete && (e.key === 'Backspace' || e.key === 'Delete')) {

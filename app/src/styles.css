@@ -184,6 +184,64 @@ body.col-resizing * {
   user-select: none !important;
 }
 
+/* The two edges of the Stream's column */
+.split-handle.stream-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  margin: 0;
+  z-index: 5;
+}
+
+.stream-edge.left { left: -14px; }
+.stream-edge.right { right: -14px; }
+
+/* Draggable edge of a text box */
+.box-handle {
+  position: relative;
+  height: 9px;
+  margin: -6px 0 -3px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.composer-box > .box-handle {
+  position: absolute;
+  top: -5px;
+  left: 14px;
+  right: 14px;
+  margin: 0;
+  z-index: 2;
+}
+
+.box-handle::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 44px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  transform: translateX(-50%);
+  transition: width 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.box-handle:hover::after,
+.box-handle.dragging::after {
+  width: 100%;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgb(var(--accent-rgb) / 0.55);
+}
+
+body.row-resizing,
+body.row-resizing * {
+  cursor: ns-resize !important;
+  user-select: none !important;
+}
+
 /* Left Rail */
 .left-rail {
   display: flex;
@@ -898,7 +956,9 @@ dialog.room-editor {
 }
 
 .stream-inner {
-  max-width: 820px;
+  position: relative;
+  min-height: 100%;
+  max-width: var(--stream-width, 820px);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -1050,6 +1110,9 @@ dialog.room-editor {
 .md-body p:last-child {
   margin-bottom: 0;
 }
+
+.md-link { color: var(--sky); }
+.md-img { display: block; max-width: 100%; max-height: 420px; margin: 6px 0; border-radius: 8px; }
 
 .md-body h1,
 .md-body h2,
@@ -1717,7 +1780,7 @@ dialog.room-editor {
 }
 
 .composer-box {
-  max-width: 820px;
+  max-width: var(--stream-width, 820px);
   margin: 0 auto;
   background: var(--theme-surface, rgba(22, 26, 36, 0.96));
   border: 1px solid var(--border-strong);
@@ -1736,7 +1799,6 @@ dialog.room-editor {
 .composer-textarea {
   width: 100%;
   min-height: 44px;
-  max-height: 220px;
   resize: none;
   border: 0;
   outline: 0;
@@ -2910,6 +2972,13 @@ select.lang-chip:focus {
   outline: none;
 }
 
+.memo-edit-area {
+  display: block;
+  min-height: 74px;
+  resize: none;
+  line-height: 1.55;
+}
+
 .field-input:focus,
 .field-select:focus,
 .field-textarea:focus {
@@ -3794,6 +3863,15 @@ select.lang-chip:focus {
   border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
+/* Being sent: only shown when that takes longer than a normal save. */
+.memo-badge.offline.sending {
+  animation: badge-late 0s 2.5s backwards;
+}
+
+@keyframes badge-late {
+  from { visibility: hidden; }
+}
+
 .sync-btn.pending {
   border-color: rgb(var(--accent-rgb) / 0.55);
   color: var(--accent);
@@ -4311,6 +4389,23 @@ select.lang-chip:focus {
     padding: 12px 11px 12px;
   }
 
+  .stream-edge {
+    display: none;
+  }
+
+  .box-handle {
+    height: 20px;
+    margin: -8px 0 -6px;
+  }
+
+  .composer-box > .box-handle {
+    top: -11px;
+  }
+
+  .box-handle::after {
+    top: 9px;
+  }
+
   .memo-card {
     padding: 12px;
   }
@@ -4338,7 +4433,6 @@ select.lang-chip:focus {
   .composer-box textarea {
     font-size: 16px;
     min-height: 38px;
-    max-height: 110px;
     /* Prevents iOS auto-zoom on focus */
   }
 
@@ -4954,6 +5048,7 @@ select.lang-chip:focus {
 .doc-tool.active { background: var(--accent-soft); color: var(--accent); }
 .doc-tool:disabled { opacity: 0.35; cursor: default; }
 .doc-tool.danger:hover { color: var(--rose); }
+.doc-tool.named { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 0 8px; font-size: 12.5px; white-space: nowrap; }
 .doc-tool-sep {
   width: 1px;
   height: 18px;
@@ -5010,7 +5105,7 @@ select.lang-chip:focus {
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: clamp(22px, 2.4vw, 30px);
+  font-size: calc(clamp(22px, 2.4vw, 30px) * var(--doc-scale, 1));
   font-weight: 700;
   letter-spacing: -0.01em;
   text-overflow: ellipsis;
@@ -5027,8 +5122,7 @@ select.lang-chip:focus {
   overflow-wrap: break-word;
   white-space: pre-wrap;
 }
-.doc-body:empty::before,
-.doc-body > p:only-child:has(> br:only-child)::before {
+.doc-body.is-empty::before {
   content: attr(data-placeholder);
   color: var(--text-muted);
   pointer-events: none;
@@ -5167,7 +5261,9 @@ select.lang-chip:focus {
   .doc-toolbar::-webkit-scrollbar { display: none; }
   .doc-tools { flex: none; flex-wrap: nowrap; }
   .doc-actions { display: contents; }
-  .doc-tool { flex-shrink: 0; width: 34px; height: 34px; }
+  .doc-tool, .doc-tool.named { flex-shrink: 0; width: 34px; height: 34px; }
+  .doc-tool.named { justify-content: center; padding: 0; }
+  .doc-tool.named span { display: none; }
   .doc-gear { position: sticky; right: -4px; background: var(--bg-rail); box-shadow: -8px 0 8px var(--bg-rail), 12px 0 0 var(--bg-rail); }
   .doc-gear.active { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-rail); }
   .doc-scroll { padding: 0; background: var(--bg-surface); }
@@ -5177,7 +5273,7 @@ select.lang-chip:focus {
     box-shadow: none;
     padding: 20px 18px 48px;
   }
-  .doc-title { font-size: 24px; margin-bottom: 12px; }
+  .doc-title { font-size: calc(24px * var(--doc-scale, 1)); margin-bottom: 12px; }
   .doc-body { font-size: calc(16.5px * var(--doc-scale, 1)); }
   .doc-status { gap: 10px; }
   .doc-status-folder { display: none; }
@@ -5235,7 +5331,7 @@ select.lang-chip:focus {
 .doc-note-text:empty::before { content: attr(data-placeholder); color: var(--text-muted); }
 .doc-note-text a { color: var(--accent); }
 [data-theme] .doc-note-text:focus-visible { outline: 0; }
-.doc-page.serif :is(.doc-body, .doc-note-text), .doc-page.serif .doc-title { font-family: Georgia, 'Iowan Old Style', 'Times New Roman', serif; }
+.doc-page :is(.doc-body, .doc-note-text, .doc-title) { font-family: var(--doc-font, var(--font-sans)); }
 
 /* Docs: the settings button's menu */
 .doc-settings {
@@ -5374,7 +5470,12 @@ select.lang-chip:focus {
 .doc-export-menu button:hover, .doc-export-menu button:focus-visible { background: var(--bg-hover); outline: 0; }
 .doc-export-menu svg { color: var(--text-secondary); flex-shrink: 0; }
 @media print {
-  @page { margin: 18mm; }
+  /* The empty boxes keep the browser from adding its own date, title and address to every page. */
+  @page {
+    margin: 18mm;
+    @top-center { content: ''; }
+    @bottom-center { content: ''; }
+  }
   /* Keep the open document in normal page flow for both Ctrl+P and the toolbar. */
   body:has(.doc-page) > :not(:has(.doc-page)),
   body :has(.doc-page) > :not(.doc-page):not(:has(.doc-page)),
@@ -5395,10 +5496,10 @@ select.lang-chip:focus {
     box-shadow: none !important;
     grid-template-columns: none !important;
   }
-  .doc-page::before {
+  .doc-page[data-print-title]::before {
     content: attr(data-print-title);
     display: block;
-    font: bold 24pt/1.2 var(--font-sans);
+    font: bold calc(24pt * var(--doc-scale, 1))/1.2 var(--doc-font, var(--font-sans));
     margin-bottom: 14pt;
     overflow-wrap: anywhere;
     break-after: avoid;
@@ -5407,7 +5508,7 @@ select.lang-chip:focus {
   .doc-page > :is(.doc-notes-paged, .doc-page-numbers) { display: none !important; }
   .doc-page > .doc-notes { display: block !important; margin-top: 24pt !important; padding-top: 10pt !important; }
   .doc-page .doc-note { font-size: calc(9pt * var(--doc-scale, 1)); break-inside: avoid; }
-  .doc-body:empty::before, .doc-body > p:only-child:has(> br:only-child)::before { content: none; }
+  .doc-body.is-empty::before { content: none; }
   .doc-body :is(h1, h2, h3) { break-after: avoid; }
   .doc-body :is(img, tr) { break-inside: avoid; }
   .doc-page, .doc-page * { color: #111 !important; }
@@ -5415,7 +5516,6 @@ select.lang-chip:focus {
   .doc-page .doc-body blockquote { border-left-color: #c9a15a !important; }
   .doc-page .doc-body pre, .doc-page .doc-body code { background: #f3f3f3 !important; border-color: #ddd !important; }
   .doc-page .doc-body li[data-task='true']::before { border-color: #888 !important; }
-  body.printing-doc .doc-title { font-size: 26pt !important; }
 }
 .doc-body table.doc-table {
   border-collapse: collapse;

@@ -2,6 +2,8 @@
 // (**bold**, *italic*, __underline__, ~~strike~~, `code`, ||spoiler||) or changes whole
 // lines (# / ## / ### to make text bigger, -# to make it smaller, > quote, lists).
 
+import { keyLetter } from './keys';
+
 export type InlineFormat = 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'spoiler';
 export type LineFormat = 'bigger' | 'smaller' | 'quote' | 'bullet' | 'numbered';
 export type TextFormat = InlineFormat | LineFormat;
@@ -220,7 +222,7 @@ export function applyFormat(ta: HTMLTextAreaElement, fmt: TextFormat, setValue: 
 export function formatForKey(e: { key: string; code: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }): TextFormat | null {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
   if (!e.shiftKey) {
-    switch (e.key.toLowerCase()) {
+    switch (keyLetter(e)) {
       case 'b': return 'bold';
       case 'i': return 'italic';
       case 'u': return 'underline';

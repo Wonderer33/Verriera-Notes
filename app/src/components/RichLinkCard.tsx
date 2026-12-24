@@ -145,7 +145,7 @@ export const DisabledLinkCard: React.FC<DisabledLinkCardProps> = ({
               onClick={() => onAddNote(url, isYt)}
               title={t(lang, 'addHighlightTip')}
             >
-              <Highlighter size={12} /> Note / Highlight
+              <Highlighter size={12} /> {t(lang, 'addHighlight')}
             </button>
             <a
               href={url}
@@ -370,7 +370,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
               onClick={() => openHighlightForm()}
               title={t(lang, 'addHighlightTip')}
             >
-              <Highlighter size={12} /> Note / Highlight
+              <Highlighter size={12} /> {t(lang, 'addHighlight')}
             </button>
             {isYt && (
               <button
@@ -432,7 +432,7 @@ export const RichLinkCard: React.FC<RichLinkCardProps> = ({
               />
             )}
             <span style={{ flex: 1, fontSize: 11, color: 'var(--text-muted)' }}>
-              Enter = new line · Ctrl+Enter = save
+              {t(lang, 'editKeysHint')}
             </span>
             <button type="button" className="btn btn-ghost" style={{ height: 30 }} onClick={() => setShowAdd(false)}>
               {t(lang, 'cancel')}

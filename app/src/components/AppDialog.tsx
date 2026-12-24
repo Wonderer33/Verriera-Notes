@@ -1,5 +1,7 @@
 import React from 'react';
 import { Trash2, X } from 'lucide-react';
+import type { UILanguage } from '../types';
+import { t } from '../lib/i18n';
 
 export interface PromptOptions {
   title: string;
@@ -68,7 +70,7 @@ export function DialogHeading({ context, title, cancelText, onCancel }: {
   </div>;
 }
 
-export const AppDialogHost: React.FC = () => {
+export const AppDialogHost: React.FC<{ lang: UILanguage }> = ({ lang }) => {
   const [dialog, setDialog] = React.useState<ActiveDialog | null>(currentDialog);
   const [value, setValue] = React.useState('');
   const inputRef = React.useRef<HTMLInputElement | null>(null);
@@ -142,7 +144,7 @@ export const AppDialogHost: React.FC = () => {
         style={{ width: 'min(420px, 100%)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        <DialogHeading context={context} title={dialog.opts.title} cancelText={dialog.opts.cancelText} onCancel={closeCancel} />
+        <DialogHeading context={context} title={dialog.opts.title} cancelText={dialog.opts.cancelText || t(lang, 'cancel')} onCancel={closeCancel} />
 
         <div className="modal-body">
           {dialog.kind === 'prompt' ? (
@@ -165,7 +167,7 @@ export const AppDialogHost: React.FC = () => {
               </label>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button type="button" className="btn btn-ghost" onClick={closeCancel}>
-                  {dialog.opts.cancelText || 'Cancel'}
+                  {dialog.opts.cancelText || t(lang, 'cancel')}
                 </button>
                 <button type="submit" className="btn btn-primary">
                   {dialog.opts.confirmText || 'OK'}
@@ -180,7 +182,7 @@ export const AppDialogHost: React.FC = () => {
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button type="button" className="btn btn-ghost" autoFocus={dialog.opts.danger} onClick={closeCancel}>
-                  {dialog.opts.cancelText || 'Cancel'}
+                  {dialog.opts.cancelText || t(lang, 'cancel')}
                 </button>
                 <button
                   type="button"
@@ -189,7 +191,7 @@ export const AppDialogHost: React.FC = () => {
                   onClick={submitConfirm}
                 >
                   {context && dialog.opts.danger && <Trash2 size={15} aria-hidden />}
-                  {dialog.opts.confirmText || 'Confirm'}
+                  {dialog.opts.confirmText || 'OK'}
                 </button>
               </div>
             </>

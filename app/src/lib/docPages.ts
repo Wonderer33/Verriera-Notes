@@ -11,14 +11,29 @@ export interface DocPrefs {
   total: boolean;
   /** Number the first page too. */
   first: boolean;
-  size: 'small' | 'normal' | 'large';
-  font: 'sans' | 'serif';
+  /** In points, as printed. */
+  size: number;
+  font: DocFont;
   spelling: boolean;
 }
 
 export const NUMBER_PLACES: NumberPlace[] = ['bottom-center', 'bottom-left', 'bottom-right', 'top-center', 'top-left', 'top-right', 'none'];
-export const TEXT_SCALE: Record<DocPrefs['size'], number> = { small: 0.9, normal: 1, large: 1.15 };
-const DEFAULTS: DocPrefs = { layout: 'two', numbers: 'bottom-center', total: false, first: true, size: 'normal', font: 'sans', spelling: true };
+/** Fonts that come with Windows and also have Cyrillic letters; `sans` is the app's own font. docx_io.py has the same list. */
+export const DOC_FONTS = {
+  sans: 'var(--font-sans)',
+  serif: "Georgia, 'Iowan Old Style', 'Times New Roman', serif",
+  Arial: 'Arial, Helvetica, sans-serif',
+  Calibri: 'Calibri, Carlito, sans-serif',
+  Verdana: 'Verdana, sans-serif',
+  'Times New Roman': "'Times New Roman', Times, serif",
+  'Courier New': "'Courier New', Courier, monospace",
+};
+export type DocFont = keyof typeof DOC_FONTS;
+export const TEXT_SIZES = [9, 10, 11, 12, 13, 14, 16, 18];
+export const NORMAL_SIZE = 11;
+/** The sizes had names before. */
+const OLD_SIZES: Record<string, number> = { small: 10, normal: 11, large: 13 };
+const DEFAULTS: DocPrefs = { layout: 'two', numbers: 'bottom-center', total: false, first: true, size: NORMAL_SIZE, font: 'sans', spelling: true };
 const PREFS_KEY = 'atrium.docsPage';
 /** Before there were page settings, only the choice of two pages or one was kept. */
 const OLD_LAYOUT_KEY = 'atrium.docsTwoPages';
@@ -37,8 +52,8 @@ export function readDocPrefs(): DocPrefs {
     numbers: oneOf(saved.numbers, NUMBER_PLACES, DEFAULTS.numbers),
     total: saved.total === true,
     first: saved.first !== false,
-    size: oneOf<DocPrefs['size']>(saved.size, ['small', 'normal', 'large'], DEFAULTS.size),
-    font: oneOf<DocPrefs['font']>(saved.font, ['sans', 'serif'], DEFAULTS.font),
+    size: oneOf(OLD_SIZES[saved.size as unknown as string] ?? saved.size, TEXT_SIZES, DEFAULTS.size),
+    font: oneOf(saved.font, Object.keys(DOC_FONTS) as DocFont[], DEFAULTS.font),
     spelling: saved.spelling !== false,
   };
 }
@@ -52,7 +67,8 @@ export function printNumbersCss(prefs: DocPrefs): string {
   if (prefs.numbers === 'none') return '';
   const box = `@${prefs.numbers}`;
   const text = prefs.total ? 'counter(page) " / " counter(pages)' : 'counter(page)';
-  return `@page { ${box} { content: ${text}; font: 9pt sans-serif; color: #555; } }${prefs.first ? '' : ` @page :first { ${box} { content: none; } }`}`;
+  // Empty, not none: without a box the browser puts its own header or footer on that page.
+  return `@page { ${box} { content: ${text}; font: 9pt sans-serif; color: #555; } }${prefs.first ? '' : ` @page :first { ${box} { content: ''; } }`}`;
 }
 
 /** Sizes of the pages on screen, in pixels. */

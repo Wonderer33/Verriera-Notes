@@ -106,7 +106,7 @@
 }
 .ap-sample code { color: var(--accent); font: .9em var(--font-mono); }
 .ap-sample strong { font-size: 1.15em; }
-.ap-sample, .md-body, .composer-textarea { font-size: calc(13.8px * var(--reading-scale, 1)); }
+.ap-sample, .md-body, .composer-textarea, .memo-edit-area { font-size: calc(13.8px * var(--reading-scale, 1)); }
 .md-body h1 { font-size: 1.3em; }
 .md-body h2 { font-size: 1.125em; }
 .md-body h3 { font-size: 1.015em; }
@@ -136,7 +136,7 @@
   box-shadow: var(--shadow-sm);
 }
 @media (max-width: 760px) {
-  .composer-textarea, .note-editor-area { font-size: max(16px, calc(16px * var(--reading-scale, 1))); }
+  .composer-textarea, .memo-edit-area, .note-editor-area { font-size: max(16px, calc(16px * var(--reading-scale, 1))); }
   .note-preview { min-height: 300px; }
 }
 @media (max-width: 520px) {

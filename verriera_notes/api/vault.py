@@ -60,6 +60,7 @@ from ..vault import (
     _parse_note_file,
     create_memo,
     delete_canvas,
+    delete_channel_memos,
     delete_memo,
     delete_note,
     get_canvas,
@@ -255,11 +256,7 @@ async def api_channel_detail(request: Request):
         purge = request.query_params.get("purge") == "1"
         deleted_ids: List[str] = []
         if purge:
-            for m in list_memos(channel=cid):
-                p = _find_memo_file(m["id"])
-                if p and p.is_file():
-                    p.unlink()
-                    deleted_ids.append(m["id"])
+            deleted_ids = delete_channel_memos(cid)
             hub = CHANNELS_DIR / f"{Path(cid).name}.md"
             if hub.is_file():
                 hub.unlink()
@@ -343,12 +340,7 @@ async def api_channel_fork(request: Request):
 
 async def api_channel_clear(request: Request):
     cid = request.path_params["channel_id"]
-    deleted = []
-    for m in list_memos(channel=cid):
-        p = _find_memo_file(m["id"])
-        if p and p.is_file():
-            p.unlink()
-            deleted.append(m["id"])
+    deleted = delete_channel_memos(cid)
     write_agents_and_index()
     sync_channel_hubs()
     return JSONResponse({"deletedMemoIds": deleted, "stats": build_heatmap_and_stats()})

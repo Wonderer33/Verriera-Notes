@@ -37,6 +37,7 @@ import type {
 import { api, saveCalendarItems, type HomeChecks } from '../api';
 import { readItems, scheduleRows, timeLabel } from '../lib/calendar';
 import { onMinute } from '../lib/clock';
+import { appConfirm } from './AppDialog';
 import { HeatmapCalendar } from './HeatmapCalendar';
 import { buildTimestampUrl } from './RichLinkCard';
 import { localeOf, t, type MessageKey } from '../lib/i18n';
@@ -401,7 +402,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   };
 
-  const removeBox = (id: string) => {
+  const removeBox = async (id: string) => {
+    const box = (cfg.customWidgets || []).find((w) => w.id === id);
+    if (box && (box.content?.trim() || box.items?.length || box.links?.length) && !(await appConfirm({
+      title: t(lang, 'deleteNamed').replace('{name}', () => box.title), message: t(lang, 'boxDeleteImpact'),
+      confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel'), danger: true,
+    }))) return;
     if (CORE_WIDGETS.includes(id as HomeWidgetId)) {
       const coreId = id as HomeWidgetId;
       patchCfg({ hidden: cfg.hidden.includes(coreId) ? cfg.hidden : [...cfg.hidden, coreId] });
@@ -412,6 +418,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
       });
     }
   };
+
+  // The user's own boxes and routine stay; only the order and the hidden boxes go back.
+  const resetLayout = () => patchCfg({
+    widgets: [...DEFAULT_HOME_CONFIG.widgets, ...(cfg.customWidgets || []).map((w) => w.id)],
+    hidden: [],
+  });
 
   const visibleWidgets = React.useMemo(
     () => cfg.widgets.filter((id) => !cfg.hidden.includes(id as HomeWidgetId)),
@@ -479,20 +491,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // Today's routine ticks are saved by position, so when an item is removed
   // the ticks below it move up one place to stay with their items.
-  const removeRoutineItem = async (idx: number) => {
-    const count = cfg.routine.length;
+  const removeRoutineItem = (idx: number) => {
+    patchCfg({ routine: cfg.routine.filter((_, i) => i !== idx) });
+    void shiftChecks('routine', '', idx, cfg.routine.length);
+  };
+
+  // Ticks are kept by position, so the ones below a removed line move up with their text.
+  const shiftChecks = async (group: 'routine' | 'custom', prefix: string, idx: number, count: number) => {
+    const done = checks[group] || {};
     const shifted: Record<string, boolean> = {};
     for (let i = idx; i < count; i++) {
-      const next = i + 1 < count ? !!routineDone[i + 1] : false;
-      if (!!routineDone[i] !== next) shifted[String(i)] = next;
+      const next = i + 1 < count ? !!done[`${prefix}${i + 1}`] : false;
+      if (!!done[`${prefix}${i}`] !== next) shifted[`${prefix}${i}`] = next;
     }
-    patchCfg({ routine: cfg.routine.filter((_, i) => i !== idx) });
     if (!Object.keys(shifted).length) return;
     const id = ++checksRequest.current;
-    setChecks((prev) => ({ ...prev, routine: { ...(prev.routine || {}), ...shifted } }));
+    setChecks((prev) => ({ ...prev, [group]: { ...(prev[group] || {}), ...shifted } }));
     setChecksBusy(true);
     try {
-      const saved = await api.homeChecks(todayIso, { changes: { routine: shifted } });
+      const saved = await api.homeChecks(todayIso, { changes: { [group]: shifted } });
       if (id === checksRequest.current) setChecks(saved);
     } catch { onToast(t(lang, 'checkError')); }
     finally { if (id === checksRequest.current) setChecksBusy(false); }
@@ -505,7 +522,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       const saved = await onCreateMemo({ channel: quickCh, body: quickText.trim() }, 'verriera.quickDraft');
       setQuickText('');
       setQuickOpen(false);
-      if (saved) onToast(t(lang, 'savedToRoom').replace('{room}', quickCh));
+      if (saved) onToast(t(lang, 'savedToRoom').replace('{room}', () => channels.find((c) => c.id === quickCh)?.name || quickCh));
     } catch (err: any) { onToast(err.message); }
     finally { setQuickSaving(false); }
   };
@@ -632,7 +649,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               className="hm-edit-act danger"
-              onClick={() => removeBox(id)}
+              onClick={() => void removeBox(id)}
               title={t(lang, 'removeBox')}
             >
               <Trash2 size={12} />
@@ -728,7 +745,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   title={t(lang, 'delete')}
                   aria-label={`${t(lang, 'delete')}: ${routineLabel(item)}`}
                   disabled={checksBusy}
-                  onClick={() => void removeRoutineItem(idx)}
+                  onClick={() => removeRoutineItem(idx)}
                 >
                   <Trash2 size={11} />
                 </button>
@@ -938,11 +955,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       type="button"
                       className="memo-act-btn"
                       style={{ width: 20, height: 20 }}
-                      onClick={() =>
-                        updateCustomWidget(custom.id, {
-                          items: items.filter((_, i) => i !== idx),
-                        })
-                      }
+                      disabled={checksBusy}
+                      onClick={() => {
+                        updateCustomWidget(custom.id, { items: items.filter((_, i) => i !== idx) });
+                        void shiftChecks('custom', `${custom.id}:`, idx, items.length);
+                      }}
                     >
                       <Trash2 size={11} />
                     </button>
@@ -1146,7 +1163,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span style={{ fontSize: 11.5, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     <GripVertical size={12} /> {t(lang, 'dragToReorder')}
                   </span>
-                  <button type="button" className="pill-tab" onClick={() => patchCfg(DEFAULT_HOME_CONFIG)}>
+                  <button type="button" className="pill-tab" onClick={resetLayout}>
                     <RotateCcw size={12} /> {t(lang, 'resetLayout')}
                   </button>
                   <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => setCustomizing(false)}>

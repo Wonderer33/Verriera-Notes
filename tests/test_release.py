@@ -1470,6 +1470,51 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(conflict["conflict"])
             self.assertEqual(conflict["current"]["body"], "Edited while transcribing")
 
+    def test_new_language_during_transcription_runs_it_again(self):
+        import threading
+        started = threading.Event()
+        release = threading.Event()
+        asked = []
+
+        def transcribe(data, language="auto", model_name=None, mixed=False):
+            asked.append(language)
+            started.set()
+            release.wait(5.0)
+            return {
+                "text": f"Heard in {language}", "language": language, "confidence": 1.0, "auto": False,
+                "audioSeconds": 1.0, "originalSeconds": 1.0, "truncated": False,
+                "elapsed": 0.1, "model": "base", "device": "cpu",
+            }
+
+        queue = self.app["transcription_queue"]
+        self.addCleanup(queue.stop)
+        with patch.object(type(self.app["whisper_service"]), "available", return_value=True), \
+                patch.object(self.app["whisper_service"], "transcribe", side_effect=transcribe):
+            res = asyncio.run(self.app["api_voice_memo"](self._voice_form_request({
+                "id": "offline-778-lang", "channel": "inbox", "body": "", "language": "en",
+            })))
+            mid = json.loads(res.body)["memo"]["id"]
+            queue.start()
+            self.assertTrue(started.wait(3.0))
+            choice = {"model": queue._jobs[0]["model"], "mixed": queue._jobs[0]["mixed"]}
+            queue.enqueue(mid, language="en", **choice)  # the same choice does not run twice
+            queue.enqueue(mid, language="bg", **choice)
+            self.assertEqual(queue.pending_count(), 1)
+            release.set()
+            self.assertTrue(queue.wait_idle(5.0))
+            self.assertEqual(asked, ["en", "bg"])
+            memo = self.app["list_memos"](query="heard in")[0]
+            self.assertEqual((memo["transcript"], memo["transcriptStatus"]), ("Heard in bg", "ready"))
+
+            # Asking for the same language while it runs keeps the one run.
+            asked.clear(); started.clear(); release.clear()
+            queue.enqueue(mid, language="de", **choice)
+            self.assertTrue(started.wait(3.0))
+            queue.enqueue(mid, language="de", **choice)
+            release.set()
+            self.assertTrue(queue.wait_idle(5.0))
+            self.assertEqual(asked, ["de"])
+
     def test_transcription_resume_and_tombstone_prevent_resurrection(self):
         queue = self.app["transcription_queue"]
         self.addCleanup(queue.stop)
@@ -2076,3 +2121,106 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(by_id[rooms[1]]["category"], doc["channels"][1]["category"])
         self.assertEqual(self.app["load_channels_doc"](), after)
         self.api("channels", {"order": {"channels": "x"}}, method="POST", status=400)
+
+    def test_cleared_room_stays_empty_when_a_phone_retries(self):
+        entry = {"id": "offline-123-abc", "body": "from the phone", "channel": "inbox"}
+        for clear in ("channel_clear", "channel_detail"):
+            with self.subTest(clear):
+                room = self.api("channels", {"name": "Room " + clear}, 201)["channel"]["id"]
+                sent = {**entry, "id": entry["id"] + clear.replace("_", ""), "channel": room}
+                saved = self.api("memos", sent, 201)["memo"]["id"]
+                req = {"params": {"channel_id": room}}
+                if clear == "channel_clear":
+                    gone = self.api(clear, {}, **req)
+                else:
+                    request = Request({}, "DELETE", {"channel_id": room})
+                    request.query_params = {"purge": "1"}
+                    gone = json.loads(asyncio.run(self.app["api_" + clear](request)).body)
+                self.assertEqual(gone["deletedMemoIds"], [saved])
+                asyncio.run(self.app["api_memos"](Request(sent)))
+                self.assertNotIn(saved, [m["id"] for m in self.app["list_memos"]()])
+
+    def test_save_waits_for_a_file_another_program_reads(self):
+        target = self.app["VAULT_DIR"] / "busy.md"
+        real, calls = Path.replace, []
+
+        def replace(path, dest):
+            calls.append(dest)
+            if len(calls) < 3:
+                raise PermissionError("in use")
+            return real(path, dest)
+
+        with patch.object(Path, "replace", replace):
+            self.app["write_text_atomic"](target, "saved")
+        self.assertEqual((target.read_text(encoding="utf-8"), len(calls)), ("saved", 3))
+
+    def test_header_values_come_back_as_written(self):
+        dump, parse = self.app["dump_frontmatter"], self.app["parse_frontmatter"]
+        for value in ("true", "null", "False", " lead", "trail ", "a\u2028b", "a\rb", "- x", "123", "it's"):
+            with self.subTest(value):
+                meta, body = parse(dump({"title": value, "z": "end"}, "one\u2028two\x0bthree"))
+                self.assertEqual((meta["title"], meta["z"]), (value, "end"))
+                self.assertEqual(body.strip(), "one\u2028two\x0bthree")
+
+    def test_empty_checkbox_is_a_task(self):
+        self.assertEqual(len(self.app["extract_tasks"]("- [ ]\n- [x] done\n- [x]no")), 2)
+
+    def test_doc_without_a_title(self):
+        docs = self.app
+        doc = docs["create_doc"]({"title": "", "body": "Only text\n"})
+        self.assertFalse(doc["noTitle"])
+        doc = docs["update_doc"](doc["id"], {"noTitle": True})
+        self.assertEqual((doc["title"], doc["noTitle"]), ("Untitled document", True))
+        self.assertTrue(docs["update_doc"](doc["id"], {"body": "More text\n"})["noTitle"])
+        for heading in (True, False):
+            data = docs["markdown_to_docx"]("My name", "Only text\n", lambda url: None, heading=heading)
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                self.assertEqual("My name" in z.read("word/document.xml").decode(), heading)
+        self.assertFalse(docs["update_doc"](doc["id"], {"noTitle": False})["noTitle"])
+
+    def test_word_file_uses_the_chosen_font_and_size(self):
+        def styles(**query):
+            req = Request({}, params={"doc_id": doc["id"]})
+            req.query_params = query
+            with zipfile.ZipFile(io.BytesIO(asyncio.run(self.app["api_doc_export"](req)).body)) as z:
+                return z.read("word/styles.xml").decode()
+
+        doc = self.app["create_doc"]({"title": "T", "body": "b"})
+        plain = styles()
+        self.assertIn('w:ascii="Calibri"', plain)
+        self.assertIn('<w:sz w:val="24"/>', plain)
+        chosen = styles(font="Times New Roman", size="18")
+        self.assertIn('w:ascii="Times New Roman"', chosen)
+        self.assertNotIn("Calibri", chosen)
+        for half_points in (36, 78, 54):  # text, title and heading 1, all half as large again
+            self.assertIn(f'<w:sz w:val="{half_points}"/>', chosen)
+        self.assertEqual(styles(font='x"/><bad', size="999"), plain)
+
+    def test_doc_dates_written_by_hand(self):
+        doc = self.app["create_doc"]({"title": "T", "body": "b"})
+        path = self.app["_find_doc"](doc["id"])
+        path.write_text(re.sub(r"(?m)^updated: .*$", "updated: 2026-01-01", path.read_text(encoding="utf-8")), encoding="utf-8")
+        self.assertEqual(self.app["update_doc"](doc["id"], {"body": "new"})["body"].strip(), "new")
+
+    def test_link_titles_keep_apostrophes(self):
+        from verriera_notes import web_fetch
+        page = "<meta property=\"og:title\" content=\"Don't stop\">"
+        with patch.object(web_fetch, "_is_public_url", lambda url: True):
+            with patch.object(web_fetch, "_http_get_text", lambda *a, **k: page):
+                self.assertEqual(web_fetch.fetch_link_preview("https://example.org/a")["title"], "Don't stop")
+
+    def test_cloud_language_names_become_codes(self):
+        code = self.app["_language_code"]
+        self.assertEqual([code("Bulgarian", "auto"), code("english", "auto"), code("de", "auto")], ["bg", "en", "de"])
+
+    def test_word_export_keeps_links_with_brackets_and_plain_numbers(self):
+        body = "See [w](https://example.org/A_(b)) ok\n\n1\\. not a list\n\n\\2. old way\n"
+        data = self.app["markdown_to_docx"]("T", body, lambda url: None)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            text = "".join(ElementTree.fromstring(z.read("word/document.xml")).itertext())
+            self.assertIn("A_(b)", z.read("word/_rels/document.xml.rels").decode())
+        for part in ("See w ok", "1. not a list", "2. old way"):
+            self.assertIn(part, text)
+        self.assertNotIn("\\", text)
+        back = self.app["docx_to_markdown"](data, Path(self.app["ATTACHMENTS_DIR"]))[1]
+        self.assertIn("1\\. not a list", back)

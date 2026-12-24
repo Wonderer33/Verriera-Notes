@@ -77,6 +77,7 @@ export interface BrowserDictationController {
 }
 
 export function startBrowserDictation(
+  lang: UILanguage,
   language: string,
   callbacks: {
     onText: (finalText: string) => void;
@@ -87,7 +88,7 @@ export function startBrowserDictation(
   const w = window as any;
   const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
   if (!SR) {
-    callbacks.onError('Browser live dictation is not supported here. Try Chrome/Edge or Win+H.');
+    callbacks.onError(t(lang, 'liveUnsupported'));
     callbacks.onEnd();
     return { stop: () => {} };
   }
@@ -105,7 +106,7 @@ export function startBrowserDictation(
     if (chunk.trim()) callbacks.onText(chunk.trim());
   };
   rec.onerror = (ev: any) => {
-    callbacks.onError(`Live dictation error: ${ev.error || 'unknown'}`);
+    callbacks.onError(t(lang, 'liveError').replace('{error}', ev.error || '?'));
   };
   rec.onend = () => callbacks.onEnd();
   rec.start();

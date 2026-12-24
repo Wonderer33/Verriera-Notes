@@ -1,7 +1,7 @@
 // Upload and download for Docs: turns .md, .txt, .html and Word files into docs, and docs into
 // Markdown, plain text, a standalone web page or (through the server) a Word file.
 import { api } from '../api';
-import { escHtml, footnoteToHtml, htmlToMarkdown, markdownToHtml, numberFootnotes, plainTextToHtml, splitFootnotes } from './docMarkdown';
+import { collapseSpaces, escHtml, footnoteToHtml, htmlToMarkdown, markdownToHtml, numberFootnotes, plainTextToHtml, splitFootnotes } from './docMarkdown';
 
 export const DOC_UPLOAD_ACCEPT = '.md,.markdown,.txt,.html,.htm,.docx';
 export const MAX_DOC_UPLOAD_BYTES = 25_000_000;
@@ -13,6 +13,10 @@ export interface ImportedDoc {
 }
 
 export class UnsupportedFileError extends Error {}
+/** `key` is the text to show for it. */
+export class DocFileError extends Error {
+  constructor(readonly key: 'docTooLong' | 'docTooLarge') { super(key); }
+}
 
 const stemOf = (name: string) => name.replace(/\.[^.]+$/, '').trim() || 'Untitled document';
 const extOf = (name: string) => (name.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
@@ -33,13 +37,13 @@ function titleFromHeading(md: string): { title: string; body: string } {
 
 function cleanBody(md: string): string {
   const body = md.replace(/\r\n?/g, '\n').replace(/^\n+/, '');
-  if (body.length > MAX_TEXT_CHARS) throw new Error('This file is too long for one doc');
+  if (body.length > MAX_TEXT_CHARS) throw new DocFileError('docTooLong');
   return body;
 }
 
 export async function readDocFile(file: File): Promise<ImportedDoc> {
   const ext = extOf(file.name);
-  if (file.size > MAX_DOC_UPLOAD_BYTES) throw new Error('Larger than 25 MB');
+  if (file.size > MAX_DOC_UPLOAD_BYTES) throw new DocFileError('docTooLarge');
   if (ext === 'docx') {
     const res = await api.convertDocx(file);
     return { title: res.title || stemOf(file.name), body: cleanBody(res.body) };
@@ -60,6 +64,8 @@ export async function readDocFile(file: File): Promise<ImportedDoc> {
       title = firstH1.textContent?.trim() || title;
       firstH1.remove();
     }
+    title = title.replace(/\s+/g, ' ');
+    collapseSpaces(parsed.body);
     return { title: title || stemOf(file.name), body: cleanBody(htmlToMarkdown(parsed.body)) };
   }
   const fm = stripFrontmatter(text);
@@ -86,8 +92,9 @@ export function downloadBlob(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+/** `title` is empty for a doc whose page shows only the text. */
 export function docToMarkdownFile(title: string, body: string): Blob {
-  return new Blob([`# ${title}\n\n${body}`], { type: 'text/markdown;charset=utf-8' });
+  return new Blob([title ? `# ${title}\n\n${body}` : body], { type: 'text/markdown;charset=utf-8' });
 }
 
 /** Readable plain text: bullets, numbers and checkboxes kept, formatting marks dropped. */
@@ -149,7 +156,7 @@ export function docToPlainText(title: string, body: string): string {
     });
     return out;
   };
-  return `${title}\n${'='.repeat(Math.min(Math.max(title.length, 3), 60))}\n\n${blocks(root).join('\n\n')}\n${
+  return `${title && `${title}\n${'='.repeat(Math.min(Math.max(title.length, 3), 60))}\n\n`}${blocks(root).join('\n\n')}\n${
     labels.length ? `\n────────────\n${labels.map((l, i) => `[${i + 1}] ${inline(parse(footnoteToHtml(notes.get(l) || ''))).trim()}`).join('\n')}\n` : ''}`;
 }
 
@@ -217,7 +224,7 @@ function bodyWithFootnotes(body: string): string {
 }
 
 /** A standalone web page; pictures are embedded so it opens anywhere. */
-export async function docToHtmlFile(title: string, body: string, lang: string): Promise<Blob> {
+export async function docToHtmlFile(title: string, body: string, lang: string, heading = true): Promise<Blob> {
   const content = await inlineImages(bodyWithFootnotes(body));
   const html = `<!doctype html>
 <html lang="${escHtml(lang)}">
@@ -229,8 +236,7 @@ export async function docToHtmlFile(title: string, body: string, lang: string): 
 </head>
 <body>
 <main>
-<h1 class="doc-title">${escHtml(title)}</h1>
-${content}
+${heading ? `<h1 class="doc-title">${escHtml(title)}</h1>\n` : ''}${content}
 </main>
 </body>
 </html>

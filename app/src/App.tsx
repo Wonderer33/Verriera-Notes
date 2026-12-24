@@ -116,6 +116,7 @@ import { DEFAULT_HOME_CONFIG, HomeView } from './components/HomeView';
 import { PairScreen } from './components/PairScreen';
 import { AppDialogHost, DialogHeading, appConfirm, appPrompt } from './components/AppDialog';
 import { entryText } from './components/SendToDialogs';
+import { keyLetter, selectBoxText } from './lib/keys';
 import { canStep, dropCategory, dropRoom, placeRoom, roomSteps, stepCategory, stepRoom } from './lib/roomOrder';
 import { installVideoLinkHandler } from './lib/openLink';
 
@@ -149,7 +150,6 @@ const DEFAULT_SETTINGS: Settings = {
   accent: 'amber',
   userName: 'Wanderer',
   ttsRate: 1.0,
-  screenPenShortcut: 'Alt+P',
 };
 
 const DEFAULT_WHISPER: WhisperStatus = {
@@ -638,6 +638,7 @@ export function App() {
   }, [applyBootstrapData, applySnapshotToUi, refreshLocalState, settings.uiLanguage, showToast, updateScope]);
 
   // Initial auth check + bootstrap (supports ?pair=123456 from QR code)
+  const startedRef = React.useRef(false);
   React.useEffect(() => {
     const qp = new URLSearchParams(window.location.search);
     const pairParam = new URLSearchParams(location.hash.slice(1)).get('pair') || qp.get('pair');
@@ -647,6 +648,9 @@ export function App() {
       const nextUrl = `${window.location.pathname}${qp.toString() ? `?${qp.toString()}` : ''}${location.hash.startsWith('#pair=') ? '' : location.hash}`;
       window.history.replaceState({}, '', nextUrl);
     }
+    // Once per start. A changed language makes a new loadApp, and running that would jump back to the first screen.
+    if (startedRef.current) return;
+    startedRef.current = true;
     void loadApp(true, Boolean(pairParam));
   }, [loadApp]);
 
@@ -816,11 +820,12 @@ export function App() {
   // Global hotkeys: Ctrl+K Command Palette, Alt+P Screen Pen
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const letter = keyLetter(e);
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && letter === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
       }
-      if (e.altKey && e.key.toLowerCase() === 'p') {
+      if (e.altKey && !e.ctrlKey && letter === 'p') {
         e.preventDefault();
         setPenActive((v) => !v);
       }
@@ -828,6 +833,13 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // The Screen Pen has its own Ctrl+A.
+  React.useEffect(() => {
+    if (penActive) return;
+    window.addEventListener('keydown', selectBoxText);
+    return () => window.removeEventListener('keydown', selectBoxText);
+  }, [penActive]);
 
   const activeChannel =
     activeChannelId === 'all'
@@ -848,13 +860,19 @@ export function App() {
     setNotes(res.notes);
   };
 
+  const settingsTurn = React.useRef(0);
+  const settingsSave = React.useRef<Promise<unknown>>(Promise.resolve());
   const handleUpdateSettings = async (patch: Partial<Settings>) => {
     const scopeId = activeScopeRef.current?.scopeId;
     setSettings((s) => ({ ...s, ...patch }));
+    // One after the other, and only the last answer is shown: an older one would undo newer typing in a Home box.
+    const turn = ++settingsTurn.current;
+    const save = settingsSave.current.then(() => api.saveSettings(patch));
+    settingsSave.current = save.catch(() => {});
     try {
-      const saved = await api.saveSettings(patch);
+      const saved = await save;
       if (scopeId !== activeScopeRef.current?.scopeId) return;
-      setSettings(saved);
+      if (turn === settingsTurn.current) setSettings(saved);
       if (scopeId && patch.startupScreen) {
         await patchSnapshot(scopeId, { settings: saved }).catch(() => showToast(t(lang, 'storageUnavailable')));
       }
@@ -1274,24 +1292,29 @@ export function App() {
     }
   };
 
+  // A failed action shows its reason instead of doing nothing.
+  const guarded = <A extends unknown[]>(action: (...args: A) => Promise<void>) => async (...args: A) => {
+    try { await action(...args); } catch (err: any) { showToast(err?.message || t(lang, 'actionFailed')); }
+  };
+
   // Channel context menu handlers (Pin, Unread, Rename, Move, Fork, Archive, Export, Clear, Delete)
-  const handleTogglePinChannel = async (ch: Channel) => {
+  const handleTogglePinChannel = guarded(async (ch: Channel) => {
     const res = await api.updateChannel(ch.id, { pinned: !ch.pinned });
     setChannelsDoc(res.channelsDoc);
-    showToast(ch.pinned ? `Unpinned #${ch.name}` : `Pinned #${ch.name}`);
-  };
+    showToast(t(lang, ch.pinned ? 'toastUnpinned' : 'toastPinned').replace('{room}', () => ch.name));
+  });
 
-  const handleToggleUnreadChannel = async (ch: Channel) => {
+  const handleToggleUnreadChannel = guarded(async (ch: Channel) => {
     const res = await api.updateChannel(ch.id, { unread: !ch.unread });
     setChannelsDoc(res.channelsDoc);
-  };
+  });
 
-  const handleMoveChannel = async (ch: Channel, categoryId: string) => {
+  const handleMoveChannel = guarded(async (ch: Channel, categoryId: string) => {
     const res = await api.updateChannel(ch.id, { category: categoryId, archived: false });
     setChannelsDoc(res.channelsDoc);
     const catName = channelsDoc.categories.find((c) => c.id === categoryId)?.name || categoryId;
     showToast(t(lang, 'toastMovedRoom').replace('{room}', ch.name).replace('{category}', catName));
-  };
+  });
 
   // To-do lists: a room at the top of a section, and whether the section's tasks show on Home.
   const handleAddTodoList = async (category: string): Promise<string> => {
@@ -1411,7 +1434,7 @@ export function App() {
     showToast(t(lang, 'toastForked').replace('{room}', ch.name).replace('{copy}', res.channel.name).replace('{n}', String(res.memos.length)));
   };
 
-  const handleToggleArchiveChannel = async (ch: Channel) => {
+  const handleToggleArchiveChannel = guarded(async (ch: Channel) => {
     const nextArchived = !ch.archived;
     const res = await api.updateChannel(ch.id, { archived: nextArchived, pinned: nextArchived ? false : ch.pinned });
     setChannelsDoc(res.channelsDoc);
@@ -1419,10 +1442,10 @@ export function App() {
       const next = res.channelsDoc.channels.find((c) => !c.archived && c.id !== ch.id);
       setActiveChannelId(next ? next.id : 'all');
     }
-    showToast(nextArchived ? `Archived #${ch.name}` : `Restored #${ch.name}`);
-  };
+    showToast(t(lang, nextArchived ? 'toastArchived' : 'toastRestored').replace('{room}', () => ch.name));
+  });
 
-  const handleClearChannelMemos = async (ch: Channel) => {
+  const handleClearChannelMemos = guarded(async (ch: Channel) => {
     const count = stats.channelCounts[ch.id] || 0;
     const ok = await appConfirm({
       context: <><MessageSquareText size={16} aria-hidden />#{ch.name}</>,
@@ -1439,15 +1462,15 @@ export function App() {
     void refreshLocalState();
     setStats(res.stats);
     showToast(t(lang, 'toastCleared').replace('{room}', ch.name));
-  };
+  });
 
-  const handleCopyChannelMarkdown = async (ch: Channel) => {
+  const handleCopyChannelMarkdown = guarded(async (ch: Channel) => {
     const res = await api.exportChannel(ch.id);
     await navigator.clipboard.writeText(res.markdown);
     showToast(t(lang, 'toastCopiedMd').replace('{room}', ch.name));
-  };
+  });
 
-  const handleDownloadChannelMarkdown = async (ch: Channel) => {
+  const handleDownloadChannelMarkdown = guarded(async (ch: Channel) => {
     const res = await api.exportChannel(ch.id);
     const blob = new Blob([res.markdown], { type: 'text/markdown;charset=utf-8' });
     const a = document.createElement('a');
@@ -1455,9 +1478,9 @@ export function App() {
     a.download = res.filename;
     a.click();
     showToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
-  };
+  });
 
-  const handleConfirmDeleteChannel = async (purge: boolean) => {
+  const handleConfirmDeleteChannel = guarded(async (purge: boolean) => {
     if (!deleteCh) return;
     const res = await api.deleteChannel(deleteCh.id, purge);
     setChannelsDoc(res.channelsDoc);
@@ -1468,9 +1491,9 @@ export function App() {
     }
     setStats(res.stats);
     if (activeChannelId === deleteCh.id) setActiveChannelId('all');
-    showToast(purge ? `Deleted #${deleteCh.name} and its entries` : `Removed #${deleteCh.name} (entries kept in vault)`);
+    showToast(t(lang, purge ? 'toastRoomDeleted' : 'toastRoomRemoved').replace('{room}', () => deleteCh.name));
     setDeleteCh(null);
-  };
+  });
 
   const handleDeleteCategory = React.useCallback(async (cat: Category) => {
     if (channelsDoc.categories.length <= 1) {
@@ -1615,7 +1638,7 @@ export function App() {
     setSearchTarget({ id });
   };
 
-  const handleWikilink = async (target: string) => {
+  const handleWikilink = guarded(async (target: string) => {
     const low = target.trim().toLowerCase();
     const cv = canvases.find((c) => c.id.toLowerCase() === low || c.title.toLowerCase() === low)
       ?? rawCanvases.find(c => c.title.toLowerCase() === low);
@@ -1657,9 +1680,9 @@ export function App() {
     setActiveNoteId(created.note.id);
     setView('brain');
     showToast(t(lang, 'toastCreatedNote').replace('{name}', target));
-  };
+  });
 
-  const handlePromoteToNote = async (memo: Memo) => {
+  const handlePromoteToNote = guarded(async (memo: Memo) => {
     // A voice entry often has only its transcript.
     const text = entryText(memo);
     const firstLine = text.split('\n')[0].replace(/[#*_`\[\]]+/g, '').trim();
@@ -1673,7 +1696,7 @@ export function App() {
     setActiveNoteId(res.note.id);
     setView('brain');
     showToast(t(lang, 'toastPromoted').replace('{name}', res.note.title));
-  };
+  });
 
   const handleSendToCanvas = (memo: Memo) => {
     setPendingMemoForCanvas(memo);
@@ -1693,7 +1716,7 @@ export function App() {
       });
       setPenActive(false);
       setView('stream');
-      if (saved) showToast(t(lang, 'toastPenSaved').replace('{room}', ch));
+      if (saved) showToast(t(lang, 'toastPenSaved').replace('{room}', () => channelsDoc.channels.find((c) => c.id === ch)?.name || ch));
     } catch (err: any) {
       showToast(err.message || t(lang, 'actionFailed'));
     }
@@ -1789,7 +1812,7 @@ export function App() {
   if (!loaded) {
     return (
       <div style={{ display: 'grid', placeItems: 'center', height: '100vh', background: 'var(--bg-app)', color: 'var(--text-muted)' }}>
-        Opening Verriera Notes…
+        {t(deviceLanguage(), 'opening')}
       </div>
     );
   }
@@ -2348,7 +2371,7 @@ export function App() {
             }}
             onAddTodoList={handleAddTodoList}
             onCreateMemo={handleCreateMemo}
-            onUpdateMemo={handleUpdateMemo}
+            onUpdateMemo={guarded(handleUpdateMemo)}
             onToast={showToast}
           />
         )}
@@ -2476,7 +2499,7 @@ export function App() {
             selectedDate={calendarDate}
             onSelectDate={setCalendarDate}
             onOpenChannel={handleOpenChannel}
-            onUpdateMemo={handleUpdateMemo}
+            onUpdateMemo={guarded(handleUpdateMemo)}
             onStatsChange={setStats}
             onClearDates={handleClearDates}
             onWikilink={handleWikilink}
@@ -2840,7 +2863,7 @@ export function App() {
         </div>
       )}
       {toast && <div className="pen-toast">{toast}</div>}
-      <AppDialogHost />
+      <AppDialogHost lang={lang} />
     </div>
     </VoiceContext.Provider>
   );

@@ -61,7 +61,7 @@ def seed_vault_if_empty() -> None:
             "created": ts(0, 9, 0),
             "pinned": True,
             "kind": "text",
-            "body": "**Welcome to Verriera Notes!** This starter workspace is a short interactive tour so you can explore right away — **feel free to edit or delete any starter item** once you're ready.\n\n**4 Connected Views (top-left):**\n- **Stream** — fast themed rooms for writing, checklists, images, and voice\n- **Brain** — live knowledge graph + resizable Markdown **note panel**\n- **Canvas** — freeform visual maps with boxes, diamonds, and smart snapped arrows\n- **Calendar** — daily notes, activity dates, and a roll-up of all open tasks\n\nStart with the visual tour: [[Verriera Notes - How Everything Connects]] · Read: [[Verriera Notes Overview]] #guide #verriera-notes",
+            "body": "**Welcome to Verriera Notes!** This starter workspace is a short interactive tour so you can explore right away — **feel free to edit or delete any starter item** once you're ready.\n\n**6 Connected Views (top-left):**\n- **Home** — today at a glance: quick entry, open tasks, your schedule, and boxes you can arrange yourself\n- **Docs** — longer writing in folders, on pages you can print or export to Word, PDF, and Markdown\n- **Stream** — fast themed rooms for writing, checklists, images, and voice\n- **Brain** — live knowledge graph + resizable Markdown **note panel**\n- **Canvas** — freeform visual maps with boxes, diamonds, and smart snapped arrows\n- **Calendar** — daily notes, activity dates, and a roll-up of all open tasks\n\nStart with the visual tour: [[Verriera Notes - How Everything Connects]] · Read: [[Verriera Notes Overview]] #guide #verriera-notes",
         },
         {
             "id": "m_tour_controls",
@@ -133,11 +133,13 @@ def seed_vault_if_empty() -> None:
 
 Welcome! **Verriera Notes** is your local-first workspace for capturing thoughts, speaking ideas, sketching diagrams, and linking concepts — all stored as clean plain-text files inside `vault/`.
 
-## The 4 Views
-1. **Stream** — themed rooms on the left for fast writing, checklists, images, voice clips, and quick sorting.
-2. **Brain** — an interactive knowledge graph linking every room, note, canvas, tag, and daily entry alongside a resizable Markdown **note panel**.
-3. **Canvas** — freeform visual boards with rectangles, diamonds, ellipses, frames, freehand drawing, linked entry cards, and smart arrows that stay connected when you move boxes.
-4. **Calendar** — monthly overview with daily notes (`vault/daily/YYYY-MM-DD.md`) and all open tasks rolled up in one place.
+## The 6 Views
+1. **Home** — today at a glance: quick entry, open tasks, your schedule, and boxes you can arrange yourself.
+2. **Docs** — longer writing in folders, on pages you can print or export to Word, PDF, and Markdown.
+3. **Stream** — themed rooms on the left for fast writing, checklists, images, voice clips, and quick sorting.
+4. **Brain** — an interactive knowledge graph linking every room, note, canvas, tag, and daily entry alongside a resizable Markdown **note panel**.
+5. **Canvas** — freeform visual boards with rectangles, diamonds, ellipses, frames, freehand drawing, linked entry cards, and smart arrows that stay connected when you move boxes.
+6. **Calendar** — monthly overview with daily notes (`vault/daily/YYYY-MM-DD.md`) and all open tasks rolled up in one place.
 
 ## Connected Notes
 - [[Knowledge Graph Guide]]
@@ -259,7 +261,7 @@ Try the tour board: [[Verriera Notes - How Everything Connects]] · [[Idea to Ac
     })
 
     save_daily_note(today, {
-        "focus": "Explore Verriera Notes's 4 views, then customize or delete starter notes.",
+        "focus": "Explore the 6 views of Verriera Notes, then customize or delete starter notes.",
         "mood": "curious",
         "body": "Welcome to your first **Daily Note** (`vault/daily/" + today + ".md`).\n\nEverything you write, record, or draw on this date shows up right below.\n\n- Start with [[Verriera Notes Overview]]\n- Visual map: [[Verriera Notes - How Everything Connects]]\n- Edit or replace this page anytime!",
     })

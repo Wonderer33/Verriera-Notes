@@ -1,5 +1,13 @@
 import React from 'react';
 
+/** The language to read a text in: the first known one that is written in the same letters. */
+export function speechLanguage(text: string, langs: (string | null | undefined)[] = []): string {
+  const cyrillic = /[\u0400-\u04FF]/.test(text);
+  if (cyrillic && /[ыэё]/i.test(text)) return 'ru';
+  const known = langs.map((l) => (l || '').toLowerCase()).filter((l) => /^[a-z]{2}(-|$)/.test(l)).map((l) => l.slice(0, 2));
+  return known.find((l) => ['bg', 'ru', 'uk', 'sr', 'mk', 'be'].includes(l) === cyrillic) || (cyrillic ? 'bg' : 'en');
+}
+
 export function useTTS() {
   const [speakingId, setSpeakingId] = React.useState<string | null>(null);
 
@@ -11,7 +19,7 @@ export function useTTS() {
   }, []);
 
   const speak = React.useCallback(
-    (id: string, rawText: string, opts?: { rate?: number; voiceName?: string }) => {
+    (id: string, rawText: string, opts?: { rate?: number; voiceName?: string; langs?: (string | null | undefined)[] }) => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
       if (speakingId === id) {
         stop();
@@ -31,18 +39,17 @@ export function useTTS() {
       if (!clean) return;
 
       const utter = new SpeechSynthesisUtterance(clean);
-      const isCyrillic = /[\u0400-\u04FF]/.test(clean);
+      const spoken = speechLanguage(clean, opts?.langs);
       const voices = window.speechSynthesis.getVoices();
       let chosen = opts?.voiceName ? voices.find((v) => v.name === opts.voiceName) : undefined;
       if (!chosen) {
-        const prefix = isCyrillic ? 'bg' : 'en';
-        chosen = voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) || voices.find((v) => v.default);
+        chosen = voices.find((v) => v.lang.toLowerCase().startsWith(spoken)) || voices.find((v) => v.default);
       }
       if (chosen) {
         utter.voice = chosen;
         utter.lang = chosen.lang;
       } else {
-        utter.lang = isCyrillic ? 'bg-BG' : 'en-US';
+        utter.lang = spoken;
       }
       utter.rate = opts?.rate || 1.0;
       utter.onend = () => setSpeakingId((cur) => (cur === id ? null : cur));

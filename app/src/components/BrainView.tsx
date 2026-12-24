@@ -589,9 +589,10 @@ function ConnectDialog({ title, context, lang, nodes, render, onPick, onClose }:
   );
 }
 
-function ImportDialog({ lang, channels, onClose, onDone, onToast }: {
+function ImportDialog({ lang, channels: rooms, onClose, onDone, onToast }: {
   lang: Settings['uiLanguage']; channels: Channel[]; onClose: () => void; onDone: () => Promise<void>; onToast: (msg: string) => void;
 }) {
+  const channels = rooms.filter((c) => !c.archived);
   const [path, setPath] = React.useState('');
   const [channel, setChannel] = React.useState(channels[0]?.id || 'ideas');
   const [busy, setBusy] = React.useState(false);

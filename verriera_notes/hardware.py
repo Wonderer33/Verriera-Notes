@@ -98,22 +98,16 @@ def detect_hardware(force: bool = False) -> Dict[str, Any]:
 
     if cuda_ct2 or (gpu_name and vram_mb >= 4000):
         tier = "gpu"
-        tier_label = "GPU Studio"
         recommended_model = "large-v3"
         recommended_engine = "local" if whisper_installed else "browser"
-        reason = f"Detected {gpu_name or 'CUDA GPU'}" + (f" ({round(vram_mb / 1024, 1)} GB VRAM)" if vram_mb else "")
     elif cpu_cores >= 6 and (ram_gb == 0 or ram_gb >= 10):
         tier = "balanced"
-        tier_label = "Balanced CPU"
         recommended_model = "small"
         recommended_engine = "browser"
-        reason = f"No dedicated NVIDIA GPU · {cpu_cores} cores, {ram_gb or '?'} GB RAM — lighter voice defaults recommended"
     else:
         tier = "light"
-        tier_label = "Light Laptop"
         recommended_model = "base"
         recommended_engine = "record"
-        reason = f"Lightweight hardware · {cpu_cores} cores, {ram_gb or '?'} GB RAM — offline clips, browser dictation & TTS"
 
     _HW_CACHE = {
         "cpuCores": cpu_cores,
@@ -123,8 +117,6 @@ def detect_hardware(force: bool = False) -> Dict[str, Any]:
         "cuda": cuda_ct2,
         "whisperInstalled": whisper_installed,
         "tier": tier,
-        "tierLabel": tier_label,
-        "tierReason": reason,
         "recommendedModel": recommended_model,
         "recommendedEngine": recommended_engine,
     }

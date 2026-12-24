@@ -196,7 +196,7 @@ def _excerpt(body: str) -> str:
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"</?u>", "", text)
     text = re.sub(r"(?<!\\)[*_~`]+", "", text)
-    text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!~<>|])", r"\1", text)
+    text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!~<>|]|(?=\d{1,9}[.)]\s))", r"\1", text)
     return re.sub(r"\s+", " ", text).strip()[:180]
 
 
@@ -225,6 +225,7 @@ def _parse_doc(p: Path, *, trashed: bool = False, with_body: bool = True, doc_id
         "words": _word_count(body),
         "excerpt": _excerpt(body),
         "path": "/".join(_rel_parts(p, VAULT_DIR)),
+        "noTitle": meta.get("noTitle") is True,  # the page shows only the text; lists still use the title
     }
     if with_body:
         doc["body"] = body
@@ -314,7 +315,8 @@ def create_doc(payload: Dict[str, Any]) -> Dict[str, Any]:
     target.mkdir(parents=True, exist_ok=True)
     p = _free_path(target, _file_stem_for(title))
     now = now_iso()
-    write_text_atomic(p, patch_header("", _meta_for(body, id=doc_id, title=title, kind="doc", created=now, updated=now), body))
+    write_text_atomic(p, patch_header("", _meta_for(body, id=doc_id, title=title, noTitle=payload.get("noTitle") is True or None,
+                                                    kind="doc", created=now, updated=now), body))
     return _parse_doc(p, doc_id=doc_id)
 
 
@@ -331,6 +333,7 @@ def update_doc(doc_id: str, payload: Dict[str, Any], *, expected_updated: Option
     title = title or DEFAULT_TITLE
     body = _clean_body(payload["body"]) if "body" in payload else old_body
     folder = normalize_folder(payload["folder"]) if "folder" in payload else current["folder"]
+    no_title = payload["noTitle"] is True if "noTitle" in payload else current["noTitle"]
     # Keep the edit time strictly increasing (two saves can land in the same second),
     # so an editor holding an older version is always detected.
     updated = now_iso()
@@ -338,9 +341,9 @@ def update_doc(doc_id: str, payload: Dict[str, Any], *, expected_updated: Option
         prev = datetime.fromisoformat(current["updated"])
         if datetime.fromisoformat(updated) <= prev:
             updated = (prev + timedelta(seconds=1)).isoformat(timespec="seconds")
-    except ValueError:
+    except (TypeError, ValueError):  # a date typed by hand, perhaps without a time zone
         pass
-    changes = _meta_for(body, id=doc_id, title=title, kind="doc", created=current["created"], updated=updated)
+    changes = _meta_for(body, id=doc_id, title=title, noTitle=no_title or None, kind="doc", created=current["created"], updated=updated)
     write_text_atomic(p, patch_header(raw, changes, body))
     # Rename the file when the title or folder changes (and once for files named by their id,
     # as the first version of Docs made them); a file named by hand keeps its name otherwise.

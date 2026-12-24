@@ -11,6 +11,7 @@ import { SaveConflict } from './SaveConflict';
 import { noteBase, saveNoteEdit, type NoteBase } from '../lib/noteSaves';
 import { t } from '../lib/i18n';
 import { useTTS } from '../lib/tts';
+import { keyLetter } from '../lib/keys';
 
 type Draft = { title: string; body: string; channel: string; base: string };
 
@@ -75,7 +76,7 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
   const [{ draft: start, conflict: startConflict }] = React.useState(() => openDraft(draftKey, note, raw));
   const [title, setTitle] = React.useState(start?.title ?? note?.title ?? '');
   const [body, setBody] = React.useState(start?.body ?? note?.body ?? '');
-  const [channel, setChannel] = React.useState(start?.channel || note?.channel || channels[0]?.id || 'ideas');
+  const [channel, setChannel] = React.useState(start?.channel || note?.channel || (channels.find((c) => !c.archived) || channels[0])?.id || 'ideas');
   const [state, setState] = React.useState<'saved' | 'waiting' | 'failed'>(startConflict ? 'failed' : start ? 'waiting' : 'saved');
   // The other device's version, while the user has to choose. Nothing is saved until then.
   const [conflict, setConflict] = React.useState<Note | null>(startConflict);
@@ -270,7 +271,7 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
 
   const talking = speakingId === 'note_studio';
   const items: MenuEntry[] = [
-    { key: 'read', label: t(lang, 'readAloud'), icon: talking ? <VolumeX size={14} /> : <Volume2 size={14} />, run: () => speak('note_studio', body, { rate: settings.ttsRate, voiceName: settings.ttsVoice }) },
+    { key: 'read', label: t(lang, 'readAloud'), icon: talking ? <VolumeX size={14} /> : <Volume2 size={14} />, run: () => speak('note_studio', body, { rate: settings.ttsRate, voiceName: settings.ttsVoice, langs: [lang] }) },
     { key: 'print', label: t(lang, 'printNote'), icon: <Printer size={14} />, run: () => { setReading(true); window.setTimeout(() => window.print(), 80); } },
     ...(note ? [
       { key: 'share', label: t(lang, 'shareBtn'), icon: <Share2 size={14} />, run: () => void share() },
@@ -305,7 +306,7 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
         <input className="brain-title-input" placeholder={t(lang, 'noteTitlePh')} aria-label={t(lang, 'noteTitlePh')} value={title} autoFocus={!note}
           onChange={(e) => change({ title: e.target.value })} />
         <select className="todo-pick" aria-label={t(lang, 'assignChannel')} value={channel} onChange={(e) => change({ channel: e.target.value })}>
-          {channels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
+          {channels.filter((c) => !c.archived || c.id === channel).map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
         </select>
       </div>
       {conflict && (
@@ -328,7 +329,7 @@ export const BrainNote: React.FC<BrainNoteProps> = ({
         <textarea ref={bodyRef} className="note-editor-area" placeholder={t(lang, 'brainNotePh')} aria-label={t(lang, 'brainNotePh')} value={body}
           onChange={(e) => change({ body: e.target.value })}
           onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); }
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && keyLetter(e) === 's') { e.preventDefault(); void save(); }
           }} />
       )}
       {children}

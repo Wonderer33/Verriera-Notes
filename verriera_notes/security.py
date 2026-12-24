@@ -162,7 +162,6 @@ _all_failed_pairs: deque = deque(maxlen=MAX_WRONG_PINS_PER_HOUR)
 
 class _LanAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        global REVISION
         server = request.scope.get("server")
         phone = bool(PHONE_AUTHORITY and server and server[1] == PHONE_PORT)
         if phone:
