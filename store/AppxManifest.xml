@@ -16,6 +16,14 @@
   </Dependencies>
   <Resources>
     <Resource Language="en-us" />
+    <Resource Language="bg-bg" />
+    <Resource Language="es-es" />
+    <Resource Language="ru-ru" />
+    <Resource Language="de-de" />
+    <Resource Language="fr-fr" />
+    <Resource Language="it-it" />
+    <Resource Language="pt-br" />
+    <Resource Language="pl-pl" />
   </Resources>
   <Applications>
     <Application Id="VerrieraNotes" Executable="Verriera Notes.exe" EntryPoint="Windows.FullTrustApplication">
