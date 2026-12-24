@@ -1720,6 +1720,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 display: 'block',
                 cursor: spaceDown || tool === 'hand' ? 'grab' : tool === 'select' ? 'default' : 'crosshair',
                 touchAction: 'none',
+                userSelect: 'none',
               }}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
