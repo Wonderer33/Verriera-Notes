@@ -22,11 +22,9 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
 
-# The Store edition's folder is read-only, so it comes without the voice add-on that installs itself there.
+# The Store edition's folder is read-only, so Settings runs install_voice.py, which puts the voice add-on beside the notes.
 $files = Join-Path $stage 'Files'
-foreach ($name in 'Add Voice Recognition.cmd', 'install_voice.py', 'requirements-voice.txt', 'requirements-voice-gpu.txt') {
-    Remove-Item -LiteralPath (Join-Path $files $name)
-}
+Remove-Item -LiteralPath (Join-Path $files 'Add Voice Recognition.cmd')
 $utf8 = New-Object System.Text.UTF8Encoding $false
 [IO.File]::WriteAllText((Join-Path $files 'python\python314._pth'), "python314.zip`n.`npackages`n", $utf8)
 [IO.File]::WriteAllText((Join-Path $files 'store-edition'), "Microsoft Store edition`n", $utf8)

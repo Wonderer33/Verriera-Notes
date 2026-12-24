@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -13,6 +14,11 @@ VAULT_DIR = Path(os.environ.get("VERRIERA_NOTES_DATA") or APP_ROOT) / "vault"
 
 # The Microsoft Store package has this file. Its own folder is read-only.
 STORE_EDITION = (APP_ROOT / "store-edition").is_file()
+
+# So its speech add-on is installed beside the notes (see voice_install.py). Last, so the bundled packages win.
+VOICE_HOME = VAULT_DIR.parent if STORE_EDITION else APP_ROOT
+if STORE_EDITION:
+    sys.path.append(str(VOICE_HOME / "voice"))
 
 DIST_DIR = APP_ROOT / "app" / "dist"
 

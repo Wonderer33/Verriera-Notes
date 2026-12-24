@@ -78,7 +78,7 @@ from ..vault import (
     update_memo_transcript,
     write_agents_and_index,
 )
-from ..voice import whisper_service
+from ..voice_install import voice_status
 
 
 
@@ -114,7 +114,7 @@ async def api_bootstrap(request: Request):
         "notes": list_notes(),
         "canvases": list_canvases(),
         "stats": build_heatmap_and_stats(),
-        "whisper": whisper_service.status(),
+        "whisper": voice_status(),
         "vaultPath": str(VAULT_DIR) if _is_loopback(request) else "",
         "otherWriter": writers.status(),
         "newVault": _new_vault_info(settings) if _is_loopback(request) else None,

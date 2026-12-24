@@ -14,6 +14,7 @@ from ..cloud_voice import cloud_transcribe, load_cloud_config, public_cloud_stat
 from ..config import ATTACHMENTS_DIR, CLOUD_KEY_FILE, CLOUD_PROVIDERS, MAX_AUDIO_BYTES
 from ..hardware import detect_hardware
 from ..voice import VoiceSettingsError, whisper_service
+from ..voice_install import voice_installer, voice_status
 
 
 
@@ -90,7 +91,13 @@ async def api_cloud_whisper_transcribe(request: Request):
 
 
 async def api_whisper_status(request: Request):
-    return JSONResponse(whisper_service.status())
+    return JSONResponse(voice_status())
+
+
+async def api_voice_install(request: Request):
+    if not voice_installer.start():
+        return JSONResponse({"error": "Nothing to install, or it is already running."}, status_code=409)
+    return JSONResponse(voice_installer.status(), status_code=202)
 
 
 async def api_whisper_warm(request: Request):

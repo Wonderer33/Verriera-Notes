@@ -272,6 +272,13 @@ class WhisperService:
     def available(self) -> bool:
         return importlib.util.find_spec("faster_whisper") is not None
 
+    def reset(self) -> None:
+        """Forgets the loaded model and library folders, after the add-on changed on disk."""
+        with self._lock:
+            self._model = None
+            self._model_name = ""
+            _DLL_HANDLES.clear()
+
     def cuda_available(self) -> bool:
         try:
             import ctranslate2

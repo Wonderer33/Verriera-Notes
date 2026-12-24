@@ -333,6 +333,8 @@ export interface WhisperStatus {
   error: string;
   hardware?: HardwareInfo;
   cloud?: CloudVoiceStatus;
+  /** The speech add-on the Store edition can download from Settings. */
+  install?: { offer: '' | 'speech' | 'gpu'; state: 'idle' | 'running' | 'done' | 'failed'; error: string };
 }
 
 export interface WhisperResult {

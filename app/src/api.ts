@@ -263,6 +263,7 @@ export const api = {
   },
 
   whisperStatus: () => req<WhisperStatus>('/api/whisper/status'),
+  voiceInstall: () => req<any>('/api/voice/install', { method: 'POST' }),
   whisperWarm: (model?: string) =>
     req<{ ok: boolean; status: WhisperStatus }>('/api/whisper/warm', {
       method: 'POST',

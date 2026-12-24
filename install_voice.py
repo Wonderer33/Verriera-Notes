@@ -3,7 +3,9 @@
 Safe to run again: it adds only what is missing, such as graphics card support on an older installation.
 """
 import hashlib
+import os
 from pathlib import Path
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -69,13 +71,17 @@ def install_gpu(tmp: Path, target: Path) -> None:
 
 
 def main() -> None:
-    target = root / "voice"
+    # The Store edition's own folder is read-only: there the add-on goes beside the notes.
+    home = Path(os.environ.get("VERRIERA_NOTES_VOICE_HOME") or root)
+    target = home / "voice"
+    for left in home.glob("voice-download-*"):  # an earlier download that was interrupted
+        shutil.rmtree(left, ignore_errors=True)
     card = nvidia_card()
     needs_speech = not target.exists()
     needs_gpu = bool(card) and not (target / "nvidia" / "cublas").exists()
     if not needs_speech and not needs_gpu:
         sys.exit("Voice add-on already installed. Restart Verriera Notes.")
-    with tempfile.TemporaryDirectory(dir=root) as folder:
+    with tempfile.TemporaryDirectory(dir=home, prefix="voice-download-") as folder:
         tmp = Path(folder)
         if needs_speech:
             install_speech(tmp, target)

@@ -26,6 +26,7 @@ from ..security import _is_loopback, _load_lan_auth
 from ..settings import load_settings
 from .. import security, writers
 from ..transcription import transcription_queue
+from ..voice_install import voice_installer
 
 BACKUPS = VAULT_DIR.parent / "verriera-backups"
 # Lets the tray launcher stop a server it did not start itself (Restart Server, Quit).
@@ -195,6 +196,7 @@ async def lifespan(app):
             yield
         finally:
             transcription_queue.stop()
+            voice_installer.stop()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

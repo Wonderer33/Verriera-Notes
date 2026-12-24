@@ -149,6 +149,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
   };
 
+  const installing = whisper.install?.state === 'running';
+  // The download goes on when Settings is closed; opening it again picks the progress up.
+  React.useEffect(() => {
+    if (!open || !installing) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const fresh = await api.whisperStatus();
+        if (fresh.install?.state === 'running') return;
+        onWhisperStatusChange(fresh);
+        if (fresh.install?.state === 'done') onToast(t(settings.uiLanguage, 'voiceInstallDone'));
+      } catch { /* the next check may answer */ }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [open, installing, settings.uiLanguage, onWhisperStatusChange, onToast]);
+
   React.useEffect(() => {
     if (whisper.cloud?.provider) setCloudProvider(whisper.cloud.provider);
   }, [whisper.cloud?.provider]);
@@ -212,6 +227,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const hasBrowser = browserSpeechSupported();
   const caps = getBrowserCapabilities();
   const spoken = settings.spokenLanguages || [];
+  const handleInstallVoice = async () => {
+    try {
+      await api.voiceInstall();
+      onWhisperStatusChange(await api.whisperStatus());
+    } catch (err: any) {
+      onToast(err.message || t(lang, 'actionFailed'));
+    }
+  };
+
   const isCpuLarge = !whisper.cuda && (settings.whisperModel || '').includes('large');
 
   const handleSaveCloud = async () => {
@@ -411,6 +435,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span style={{ fontSize: 11.2, color: 'var(--text-muted)', lineHeight: 1.45 }}>{t(lang, 'langAutoHint')}</span>
               </label>
             </div>
+
+            {whisper.install?.offer && (
+              <div className="field-label">
+                {t(lang, whisper.install.offer === 'gpu' ? 'voiceInstallGpuTitle' : 'voiceInstallTitle')}
+                <span style={{ fontSize: 11.2, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                  {t(lang, whisper.install.offer === 'gpu' ? 'voiceInstallGpuDesc' : 'voiceInstallDesc')}
+                </span>
+                <button type="button" className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={installing} onClick={handleInstallVoice}>
+                  {t(lang, installing ? 'voiceInstalling' : 'voiceInstallButton')}
+                </button>
+                {whisper.install.state === 'failed' && (
+                  <span role="alert" style={{ fontSize: 11.5, color: 'var(--accent)' }}>{t(lang, 'voiceInstallFailed')} {whisper.install.error}</span>
+                )}
+              </div>
+            )}
 
             {whisper.available && settings.whisperLanguage === 'auto' && (
               <div className="field-label">

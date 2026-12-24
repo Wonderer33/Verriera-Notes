@@ -1542,7 +1542,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                               onClick={() => onOpenCanvas(memo.canvasRef!)}
                             >
                               <Network size={13} />
-                              Open Canvas: {linkedCanvas?.title || memo.canvasRef}
+                              {t(lang, 'openCanvas')}: {linkedCanvas?.title || memo.canvasRef}
                             </button>
                           )}
 

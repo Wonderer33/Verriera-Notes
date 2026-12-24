@@ -24,7 +24,7 @@ Only when you use one of these features:
 - **Link previews** (off until you turn them on): the app contacts the linked website, and services such as YouTube or X, to load a title, text and picture. Asking for video captions contacts YouTube.
 - **Links you open** go to that website in your browser.
 - **Phone access** (off until you turn it on): your notes travel between your PC and the phones you pair with a PIN. On ordinary Wi-Fi this connection is not encrypted, so use it only on a network you trust.
-- **Local speech recognition** (an optional add-on, not in the Microsoft Store edition): installing it downloads software and a speech model. Your recordings stay on your PC.
+- **Local speech recognition** (an optional add-on): installing it downloads software from the Python Package Index, and the first use downloads a speech model from Hugging Face. Your recordings stay on your PC.
 
 Text or files you copy to an AI assistant or another person yourself are handled by the service you give them to.
 

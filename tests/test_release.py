@@ -928,6 +928,31 @@ class ReleaseTests(unittest.TestCase):
                 patch("ctypes.WinDLL", side_effect=OSError("missing cuBLAS")):
             self.assertFalse(service.cuda_available())
 
+    def test_store_edition_installs_voice_from_settings(self):
+        import verriera_notes.voice_install as vi
+        card = {"gpuName": "RTX", "gpuVramMb": 8192}
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            with patch.multiple(vi, STORE_EDITION=True, VOICE_HOME=home, detect_hardware=lambda force=False: card), \
+                    patch.object(vi.whisper_service, "available", return_value=False) as available:
+                self.assertEqual(vi.VoiceInstaller().offer(), "speech")
+                available.return_value = True
+                self.assertEqual(vi.VoiceInstaller().offer(), "gpu")
+                (home / "voice" / "nvidia" / "cublas").mkdir(parents=True)
+                self.assertEqual(vi.VoiceInstaller().offer(), "")
+                self.assertFalse(vi.VoiceInstaller().start())
+                # A failed download says why and can be tried again.
+                available.return_value = False
+                with patch.object(vi, "APP_ROOT", home), patch("builtins.print"):
+                    (home / "install_voice.py").write_text("import sys; sys.exit('No internet')", encoding="utf-8")
+                    installer = vi.VoiceInstaller()
+                    installer.state = "running"
+                    installer._run()
+                self.assertEqual((installer.state, installer.error, installer.offer()), ("failed", "No internet", "speech"))
+            # The other editions keep their own installer.
+            with patch.object(vi, "STORE_EDITION", False):
+                self.assertEqual(vi.VoiceInstaller().offer(), "")
+
     def test_voice_addon_installer(self):
         import contextlib
         import importlib.util
@@ -973,6 +998,14 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual([p.name for p in root.iterdir()], ["voice"])
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(run(Path(folder), "RTX"), [speech, gpu])
+        # The Store edition's own folder is read-only: the add-on goes where it is told, and old leftovers go away.
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as beside:
+            (Path(beside) / "voice-download-old").mkdir()
+            (Path(beside) / "vault").mkdir()
+            with patch.dict(os.environ, {"VERRIERA_NOTES_VOICE_HOME": beside}):
+                self.assertEqual(run(Path(folder), "RTX"), [speech, gpu])
+            self.assertEqual(sorted(p.name for p in Path(beside).iterdir()), ["vault", "voice"])
+            self.assertEqual(list(Path(folder).iterdir()), [])
         # The ready-made download has to contain both lists.
         build = (project / "build_standalone.py").read_text(encoding="utf-8")
         self.assertIn(speech, build)
