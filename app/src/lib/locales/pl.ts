@@ -296,6 +296,7 @@ export const PL: Record<MessageKey, string> = {
   micRetry: "Spróbuj ponownie z tym samym nagraniem",
   micNothing: "Nie wykryto mowy.",
   micFailed: "Nie udało się zamienić nagrania na tekst. Nagranie jest zachowane: naciśnij przycisk, aby spróbować ponownie.",
+  micKept: "Nagranie jest zapisane jako notatka głosowa w sekcji Strumień.",
   micDenied: "Mikrofon jest zablokowany. Zezwól na niego w przeglądarce i spróbuj ponownie.",
   brainFind: "Szukaj…",
   brainFindNone: "Nic nie znaleziono.",

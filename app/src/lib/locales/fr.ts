@@ -293,6 +293,7 @@ export const FR: Record<MessageKey, string> = {
   micRetry: "Réessayer avec le même enregistrement",
   micNothing: "Aucune parole détectée.",
   micFailed: "L’enregistrement n’a pas pu être converti en texte. Il est conservé : appuyez sur le bouton pour réessayer.",
+  micKept: "L’enregistrement est conservé comme mémo vocal dans Flux.",
   micDenied: "Le micro est bloqué. Autorisez-le dans votre navigateur et réessayez.",
   brainFind: "Rechercher…",
   brainFindNone: "Aucun résultat.",
