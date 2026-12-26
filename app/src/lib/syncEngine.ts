@@ -232,7 +232,13 @@ async function flushRooms(scope: ScopeIdentity): Promise<{ pushed: number; stop?
       const { category = '', ...rest } = room.payload;
       if (room.kind === 'category') await api.createCategory({ ...rest, id: room.id });
       else await api.createChannel({ ...rest, category, id: room.id });
-      await setMeta(room.key, { ...room, sentAt: Date.now() });
+      // It may have been renamed or deleted here while it was on its way.
+      const now = (await listPendingRooms(scope.scopeId)).find((r) => r.key === room.key);
+      if (now && JSON.stringify(now.payload) !== JSON.stringify(room.payload)) {
+        if (room.kind === 'category') await api.updateCategory(room.id, now.payload);
+        else await api.updateChannel(room.id, now.payload);
+      }
+      if (now) await setMeta(room.key, { ...now, sentAt: Date.now() });
       pushed++;
     } catch (err) {
       if (err instanceof ApiError && (err.needsPair || err.status === 401)) return { pushed, stop: 'auth' };
@@ -243,9 +249,9 @@ async function flushRooms(scope: ScopeIdentity): Promise<{ pushed: number; stop?
   return { pushed };
 }
 
-/** The PC is off, or the secure tunnel in front of it answers in its place. */
+/** The PC is off, or the secure tunnel in front of it answers in its place. An `error` is from the PC itself. */
 export function unreachable(err: unknown): boolean {
-  return isNetworkError(err) || (err instanceof ApiError && err.status >= 500);
+  return isNetworkError(err) || (err instanceof ApiError && err.status >= 500 && !err.data?.error);
 }
 
 const unsentRooms = async (scopeId: string) => (await listPendingRooms(scopeId)).filter((room) => !room.sentAt).length;

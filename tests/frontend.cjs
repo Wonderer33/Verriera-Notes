@@ -688,11 +688,17 @@ async function test() {
     if (mode === 'net') throw new TypeError('Failed to fetch');
     if (mode === 'tunnel') throw new TestApiError('Bad gateway', 502);
     if (mode === 'refuse' && payload.name === 'Bad') throw new TestApiError('No', 400);
+    if (mode === 'broken' && payload.name === 'Bad') throw new TestApiError('Disk', 500, false, { error: 'Disk' });
+    if (mode === 'rename' && payload.id === 'slow-1') {
+      const { key, ...room } = (await offlineStore.listPendingRooms()).find((r) => r.id === 'slow-1');
+      await offlineStore.setMeta(key, { key, ...room, payload: { name: 'New name' } });
+    }
     return {};
   };
   const mockApi = {
     createCategory: makeRoom,
     createChannel: makeRoom,
+    updateCategory: async (id, patch) => { callsLog.push(['room', `${id}=${patch.name}`]); return {}; },
     createMemo: async (payload) => {
       callsLog.push(['memo', payload.id]);
       if (mode === 'auth') throw new TestApiError('Pair required', 401, true);
@@ -1079,6 +1085,13 @@ async function test() {
   await new Promise(r => setTimeout(r, 3));
   await offlineStore.putPendingRoom(phone, { id: 'good-1', kind: 'category', payload: { name: 'Good' } });
   assert.deepEqual(await flushRoomsAs('refuse'), ['bad-1 good-1', 1, 1]);
+  // Nor does one the PC itself fails on, and a new name given during the sending reaches the PC.
+  await offlineStore.putPendingRoom(phone, { id: 'slow-1', kind: 'category', payload: { name: 'Old name' } });
+  assert.deepEqual(await flushRoomsAs('broken'), ['bad-1 slow-1', 1, 1]);
+  await new Promise(r => setTimeout(r, 3));
+  const slowRoom = (await offlineStore.listPendingRooms(phone.scopeId)).find((r) => r.id === 'slow-1');
+  await offlineStore.setMeta(slowRoom.key, { ...slowRoom, sentAt: undefined });
+  assert.deepEqual(await flushRoomsAs('rename'), ['bad-1 slow-1 slow-1=New name', 2, 0]);
   console.log('Rooms made while the PC is off passed.');
 }
 let frontendTestFinished = false;

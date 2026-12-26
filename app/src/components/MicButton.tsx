@@ -140,7 +140,12 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
       }
       setState('idle');
       if (!heard) onToast(t(lang, 'micNothing'));
-      else if (!insert(res.text, res.language)) await keepInStream(file);
+      else if (!insert(res.text, res.language) && !await keepInStream(file) && !kept.current) {
+        // Neither here nor in Stream: hold on to the recording, so the button can try again.
+        mine.failed = true;
+        kept.current = mine;
+        if (mounted.current) setState('failed');
+      }
       if (res.truncated) onToast(t(lang, 'localTruncated'));
     } catch (err: any) {
       if (!mounted.current) {
