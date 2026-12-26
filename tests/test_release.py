@@ -1399,6 +1399,8 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(self.app["whisper_service"], "transcribe", side_effect=fake_transcribe):
                 queue.start()
                 self.assertTrue(queue.wait_idle(5.0))
+            # A worker that still runs could take the next job before its transcribe is patched.
+            queue.stop()
             after_retry = self.app["list_memos"](query="verriera!")[0]
             self.assertEqual(after_retry["transcriptCorrection"], "Здравей Verriera!")
             self.assertEqual(after_retry["body"], "Typed alongside voice")
@@ -1410,6 +1412,7 @@ class ReleaseTests(unittest.TestCase):
                 with patch.object(self.app["whisper_service"], "transcribe", side_effect=fake_transcribe) as heard:
                     queue.start()
                     self.assertTrue(queue.wait_idle(5.0))
+                queue.stop()
                 self.assertEqual(heard.call_args.args[1], "bg")
 
     def test_note_saved_on_two_devices(self):
