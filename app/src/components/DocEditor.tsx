@@ -359,6 +359,15 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     afterCommand();
   };
 
+  /** Starts or ends a list. Headings and code become plain text first: the browser would put the list inside them. */
+  const toggleList = (command: 'insertUnorderedList' | 'insertOrderedList') => {
+    focusText();
+    const sel = document.getSelection();
+    const styled = Array.from(editorRef.current?.querySelectorAll('h1, h2, h3, h4, h5, h6, pre:not(.doc-raw)') || []);
+    if (sel && styled.some((block) => sel.containsNode(block, true))) exec('formatBlock', '<p>');
+    run(command);
+  };
+
   const setBlock = (tag: 'p' | 'h1' | 'h2' | 'h3' | 'blockquote' | 'pre') => {
     editorRef.current?.focus();
     const same = active.block === tag;
@@ -1048,8 +1057,8 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
           item('h2', t(lang, 'fmtHeading2'), <Heading2 size={14} />, () => setBlock('h2')),
           item('h3', t(lang, 'fmtHeading3'), <Heading3 size={14} />, () => setBlock('h3')),
           'sep',
-          item('ul', t(lang, 'fmtBullets'), <List size={14} />, () => run('insertUnorderedList')),
-          item('ol', t(lang, 'fmtNumbers'), <ListOrdered size={14} />, () => run('insertOrderedList')),
+          item('ul', t(lang, 'fmtBullets'), <List size={14} />, () => toggleList('insertUnorderedList')),
+          item('ol', t(lang, 'fmtNumbers'), <ListOrdered size={14} />, () => toggleList('insertOrderedList')),
           item('check', t(lang, 'fmtChecklist'), <CheckSquare size={14} />, toggleChecklist),
           'sep',
           item('quote', t(lang, 'fmtQuote'), <Quote size={14} />, () => setBlock('blockquote')),
@@ -1190,8 +1199,8 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         {tool(t(lang, 'fmtStrike'), <Strikethrough size={15} />, () => run('strikeThrough'), active.marks.strikeThrough)}
         {tool(t(lang, 'fmtCode'), <Code size={15} />, insertInlineCode)}
         <span className="doc-tool-sep" />
-        {tool(t(lang, 'fmtBullets'), <List size={15} />, () => run('insertUnorderedList'), active.marks.insertUnorderedList && !active.marks.checklist, true, true)}
-        {tool(t(lang, 'fmtNumbers'), <ListOrdered size={15} />, () => run('insertOrderedList'), active.marks.insertOrderedList, true)}
+        {tool(t(lang, 'fmtBullets'), <List size={15} />, () => toggleList('insertUnorderedList'), active.marks.insertUnorderedList && !active.marks.checklist, true, true)}
+        {tool(t(lang, 'fmtNumbers'), <ListOrdered size={15} />, () => toggleList('insertOrderedList'), active.marks.insertOrderedList, true)}
         {tool(t(lang, 'fmtChecklist'), <CheckSquare size={15} />, toggleChecklist, active.marks.checklist, true, true)}
         <span className="doc-tool-sep" />
         {tool(t(lang, 'fmtQuote'), <Quote size={15} />, () => setBlock('blockquote'), active.block === 'blockquote', true)}

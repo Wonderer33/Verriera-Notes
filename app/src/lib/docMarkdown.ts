@@ -447,7 +447,10 @@ function blocksMd(container: Node): string[] {
     }
     flush();
     const tag = node.tagName;
-    if (/^H[1-6]$/.test(tag)) {
+    if (/^(H[1-6]|PRE)$/.test(tag) && node.querySelector('ul, ol')) {
+      // The browser puts a list made from a heading or code inside it. Markdown has no such thing: keep the list.
+      blocks.push(...blocksMd(node));
+    } else if (/^H[1-6]$/.test(tag)) {
       const text = inlineMd(node).replace(/\n+/g, ' ').trim();
       if (text) blocks.push(`${'#'.repeat(Number(tag[1]))} ${text}`);
     } else if (tag === 'UL' || tag === 'OL') {

@@ -450,6 +450,27 @@ async function test() {
   for (const text of ['1\\. one', '\\1. one']) assert.equal(md.markdownToHtml(text), '<p>1. one</p>');
   assert.match(md.markdownToHtml('````\na\n```\nb\n````'), /a\n```\nb/);
 
+  // The browser puts a list made from headings inside a heading. The list must be saved, with each item apart.
+  const realDom = { Node: global.Node, HTMLElement: global.HTMLElement, HTMLSpanElement: global.HTMLSpanElement, Text: global.Text };
+  try {
+    global.Node = class { static TEXT_NODE = 3; childNodes = []; };
+    global.Text = class extends global.Node { nodeType = 3; constructor(text) { super(); this.textContent = text; } };
+    global.HTMLElement = class extends global.Node {
+      nodeType = 1; dataset = {}; style = {}; classList = { contains: () => false };
+      constructor(tag, ...children) { super(); this.tagName = tag; this.childNodes = children; }
+      getAttribute() { return null; }
+      querySelector(tags) {
+        const wanted = tags.toUpperCase().split(/,\s*/);
+        const inside = this.childNodes.filter((n) => n.tagName);
+        return inside.find((n) => wanted.includes(n.tagName)) || inside.map((n) => n.querySelector(tags)).find(Boolean) || null;
+      }
+    };
+    global.HTMLSpanElement = class extends global.HTMLElement {};
+    const el = (tag, ...children) => new global.HTMLElement(tag, ...children.map((c) => (typeof c === 'string' ? new global.Text(c) : c)));
+    assert.equal(md.htmlToMarkdown(el('DIV', el('H2', el('UL', el('LI', 'One'), el('LI', 'Two'))), el('H2', 'Plain'))), '- One\n- Two\n\n## Plain\n');
+    assert.equal(md.htmlToMarkdown(el('DIV', el('H1', el('OL', el('LI', 'One'))))), '1. One\n');
+  } finally { Object.assign(global, realDom); }
+
   // Footnotes: texts leave the doc for the editor and come back in the order they are used.
   const footnotes = load('lib/docMarkdown.ts', { './spelling': load('lib/spelling.ts') });
   const noteDoc = 'One[^b] two[^a].\n\n[^a]: First *note*\n    second line\n[^b]: Other\n[^lost]: Nothing points here\n';
