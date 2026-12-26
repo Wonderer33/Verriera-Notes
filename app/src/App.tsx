@@ -2236,7 +2236,6 @@ export function App() {
                       <button
                         type="button"
                         className="icon-btn"
-                        style={{ width: 20, height: 20 }}
                         title={`${t(lang, 'editGroup')} · ${cat.name}`}
                         onClick={() => setRoomTarget({ kind: 'category', item: cat })}
                       >
@@ -2246,7 +2245,6 @@ export function App() {
                         <button
                           type="button"
                           className="icon-btn cat-del-btn"
-                          style={{ width: 20, height: 20 }}
                           title={`${t(lang, 'deleteCategory')} · ${cat.name}`}
                           onClick={() => handleDeleteCategory(cat)}
                         >
@@ -2256,7 +2254,6 @@ export function App() {
                       <button
                         type="button"
                         className="icon-btn"
-                        style={{ width: 20, height: 20 }}
                         title={`${t(lang, 'newChannel')} · ${cat.name}`}
                         onClick={() => {
                           setRoomTarget({ kind: 'room', category: cat.id });

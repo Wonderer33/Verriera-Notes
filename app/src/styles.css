@@ -448,6 +448,12 @@ body.row-resizing * {
   flex-shrink: 0;
 }
 
+.cat-actions .icon-btn { width: 20px; height: 20px; }
+@media (hover: none) {
+  .cat-actions .icon-btn { width: 34px; height: 32px; }
+  .cat-actions svg { width: 15px; height: 15px; }
+}
+
 .cat-del-btn:hover {
   color: var(--theme-danger, #ff8e96);
   background: rgba(240, 110, 119, 0.14);
@@ -2640,11 +2646,12 @@ select.lang-chip:focus {
   top: 14px;
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
   max-width: calc(100% - 16px);
-  overflow-x: auto;
-  scrollbar-width: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   padding: 5px 7px;
   border-radius: 12px;
@@ -3439,7 +3446,8 @@ select.lang-chip:focus {
 .hm-row-remove.shown { opacity: 1; }
 .hm-row-remove:hover:not(:disabled) { color: var(--rose); }
 @media (hover: none) {
-  .hm-row-remove.memo-act-btn { opacity: 1; }
+  .hm-row-remove.memo-act-btn { width: 34px; height: 32px; opacity: 1; }
+  .hm-row-remove svg { width: 15px; height: 15px; }
 }
 
 .hm-task-txt {
@@ -4532,10 +4540,14 @@ select.lang-chip:focus {
   .cal-left > * { margin: 12px 12px 0; flex: none; }
   .cal-open-tasks { order: 1; margin-bottom: calc(18px + env(safe-area-inset-bottom)); }
 
-  /* Canvas floating toolbar scroll */
+  /* The canvas tools stand in two even rows, so none is off the screen. */
   .canvas-floating-tools {
     top: 8px;
+    display: grid;
+    grid-template-columns: repeat(7, auto);
   }
+  .canvas-floating-tools .cv-tool-btn { width: 36px; height: 36px; }
+  .canvas-floating-tools .cv-divider { display: none; }
 
   /* Modals fit phone cleanly */
   .modal-backdrop {
@@ -5654,4 +5666,10 @@ select.lang-chip:focus {
 .cat-block.drop-into > .cat-header {
   background: rgb(var(--accent-rgb) / 0.14);
   border-radius: 7px;
+}
+
+/* Small buttons are hard to hit with a finger. */
+@media (hover: none) {
+  .docs-section-head button, .docs-item-actions button { min-width: 34px; min-height: 32px; }
+  .docs-section-head svg, .docs-item-actions svg { width: 15px; height: 15px; }
 }
