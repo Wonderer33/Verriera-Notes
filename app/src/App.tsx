@@ -1,4 +1,5 @@
 import { flushHabits, overlayHabits } from './lib/habits';
+import { overlayRooms } from './lib/rooms';
 import { starterRooms, starterMemo, starterNote, starterBoard, originalMemoPatch } from './lib/starter';
 import React from 'react';
 import {
@@ -76,6 +77,7 @@ import {
   migrateLegacySyncQueue,
   memoKeyLocal,
   listHabitChecks, type PendingHabit,
+  listPendingRooms, newRoomId, putPendingRoom, setMeta, type PendingRoom,
   newLocalId,
   putPendingEdit,
   rebindScopeEntries,
@@ -94,6 +96,7 @@ import {
 import {
   flushOfflineQueue,
   isScopeTrusted,
+  unreachable,
   mergeServerAndLocalMemos,
   queueStreamDeletes,
   notifySyncTabs,
@@ -121,7 +124,7 @@ import { canStep, dropCategory, dropRoom, placeRoom, roomSteps, stepCategory, st
 import { installVideoLinkHandler } from './lib/openLink';
 
 import { VoiceContext } from './components/MicButton';
-import { RoomEditor, RoomMark, type RoomTarget } from './components/RoomEditor';
+import { RoomEditor, RoomMark, type RoomFields, type RoomTarget } from './components/RoomEditor';
 
 const DEFAULT_STATS: StatsData = {
   heatmap: {},
@@ -197,7 +200,8 @@ export function App() {
   const [pendingSyncCount, setPendingSyncCount] = React.useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [view, setView] = React.useState<ActiveView>('home');
-  const [rawChannelsDoc, setChannelsDoc] = React.useState<ChannelsDoc>({ categories: [], channels: [] });
+  const [pcChannelsDoc, setChannelsDoc] = React.useState<ChannelsDoc>({ categories: [], channels: [] });
+  const [pendingRooms, setPendingRooms] = React.useState<PendingRoom[]>([]);
   const [rawMemos, setMemos] = React.useState<Memo[]>([]);
   const [rawNotes, setNotes] = React.useState<Note[]>([]);
   const [rawCanvases, setCanvases] = React.useState<CanvasSummary[]>([]);
@@ -205,7 +209,10 @@ export function App() {
   const [stats, setStats] = React.useState<StatsData>(DEFAULT_STATS);
   const [settings, setSettings] = React.useState<Settings>(DEFAULT_SETTINGS);
   const lang = settings.uiLanguage || 'en';
+  const rawChannelsDoc = React.useMemo(() => overlayRooms(pcChannelsDoc, pendingRooms, activeScope?.scopeId),
+    [pcChannelsDoc, pendingRooms, activeScope?.scopeId]);
   const channelsDoc = React.useMemo(() => starterRooms(lang, rawChannelsDoc), [lang, rawChannelsDoc]);
+
   const [confirmStreamDelete, setConfirmStreamDelete] = React.useState(() => {
     try { return localStorage.getItem('verriera.confirmStreamDelete') !== 'false'; }
     catch { return true; }
@@ -357,7 +364,10 @@ export function App() {
         : entries.length + edits.length;
       const checks = scope ? await listHabitChecks(scope.scopeId) : [];
       setHabitQueue(checks);
-      setPendingSyncCount(activeCount + checks.length);
+      const rooms = await listPendingRooms();
+      setPendingRooms(rooms);
+      const waitingRooms = rooms.filter((r) => !r.sentAt && r.scopeId === scope?.scopeId).length;
+      setPendingSyncCount(activeCount + checks.length + waitingRooms);
       setMemos(mergeServerAndLocalMemos(
         rawServerMemosRef.current,
         entries,
@@ -445,7 +455,7 @@ export function App() {
   const handleExportRecovery = React.useCallback(async () => {
     try {
       const { filename, data } = await exportPendingRecovery();
-      triggerDownload(filename, { ...data, pendingHabitChecks: habitQueue });
+      triggerDownload(filename, { ...data, pendingHabitChecks: habitQueue, pendingRooms });
       return;
     } catch {
       try {
@@ -455,7 +465,7 @@ export function App() {
         showToast(t(lang, 'queueError'));
       }
     }
-  }, [lang, habitQueue, showToast]);
+  }, [lang, habitQueue, pendingRooms, showToast]);
 
   const applySnapshotToUi = React.useCallback(
     async (snap: StoredSnapshot, isInitial: boolean, scope: ScopeIdentity) => {
@@ -507,6 +517,13 @@ export function App() {
     setIsOffline(false);
     setSettings(data.settings);
     setChannelsDoc(data.channelsDoc);
+    const madeHere = await listPendingRooms(scope.scopeId).catch(() => [] as PendingRoom[]);
+    const rooms = overlayRooms(data.channelsDoc, madeHere, scope.scopeId);
+    for (const room of madeHere) {
+      // This list may have been read just before the PC got the room, so a missing one is given a minute.
+      const listed = [...data.channelsDoc.categories, ...data.channelsDoc.channels].some((c: { id: string }) => c.id === room.id);
+      if (room.sentAt && (listed || Date.now() - room.sentAt > 60_000)) await setMeta(room.key, null).catch(() => {});
+    }
     rawServerMemosRef.current = data.memos;
     setNotes(data.notes);
     setCanvases(data.canvases);
@@ -548,9 +565,9 @@ export function App() {
       if (data.canvases.length) setActiveCanvasId(data.canvases[0].id);
     } else {
       setActiveChannelId((cur) =>
-        cur === 'all' || data.channelsDoc.channels.some((c: Channel) => c.id === cur)
+        cur === 'all' || rooms.channels.some((c: Channel) => c.id === cur)
           ? cur
-          : pickInitialRoom(data.channelsDoc.channels, null)
+          : pickInitialRoom(rooms.channels, null)
       );
       setActiveNoteId((cur) =>
         cur && data.notes.some((n: Note) => n.id === cur) ? cur : null
@@ -1340,7 +1357,7 @@ export function App() {
   // Reorder categories and rooms: show the new order at once, then save only the ids.
   const saveRoomOrder = async (next: ChannelsDoc | null, movedRoom?: string) => {
     if (!next) return;
-    const before = rawChannelsDoc;
+    const before = pcChannelsDoc;
     setChannelsDoc(next);
     const moved = movedRoom && next.channels.find((c) => c.id === movedRoom);
     try {
@@ -1503,6 +1520,54 @@ export function App() {
     setDeleteCh(null);
   });
 
+  const createRoom = async (kind: RoomTarget['kind'], fields: RoomFields) => {
+    const scope = activeScopeRef.current;
+    // A phone names the room itself: when the answer gets lost, sending it again does not make a second one.
+    const id = newRoomId(fields.name);
+    const sent = scope?.isRemote ? { ...fields, id } : fields;
+    let newId = id;
+    let doc: ChannelsDoc | null = null;
+    if (!scope || !isOffline) {
+      try {
+        if (kind === 'category') doc = (await api.createCategory(sent)).channelsDoc;
+        else {
+          const res = await api.createChannel({ ...sent, category: fields.category || '' });
+          doc = res.channelsDoc;
+          newId = res.channel.id;
+        }
+      } catch (err) {
+        if (!scope || !unreachable(err)) throw err;
+        setIsOffline(true);
+      }
+    }
+    if (doc) setChannelsDoc(doc);
+    else {
+      await putPendingRoom(scope!, { id, kind, payload: fields });
+      await refreshLocalState(scope);
+      notifySyncTabs('QUEUE_CHANGED');
+      showToast(t(lang, scope!.isRemote ? 'savedOnPhone' : 'savedLocally'));
+    }
+    setRoomTarget(null);
+    if (kind === 'room') {
+      setActiveChannelId(newId);
+      setView('stream');
+    }
+  };
+
+  const waitingRoom = async (id: string) => {
+    const scope = activeScopeRef.current;
+    return scope ? (await listPendingRooms(scope.scopeId)).find((r) => r.id === id && !r.sentAt) : undefined;
+  };
+
+  const editPendingRoom = async (id: string, fields: Partial<RoomFields>) => {
+    const room = await waitingRoom(id);
+    if (!room) return false;
+    await setMeta(room.key, { ...room, payload: { ...room.payload, ...fields } });
+    await refreshLocalState();
+    setRoomTarget(null);
+    return true;
+  };
+
   const handleDeleteCategory = React.useCallback(async (cat: Category) => {
     if (channelsDoc.categories.length <= 1) {
       showToast(t(lang, 'keepOneCategory'));
@@ -1526,8 +1591,11 @@ export function App() {
     });
     if (!ok) return;
     try {
-      const res = await api.deleteCategory(cat.id);
-      setChannelsDoc(res.channelsDoc);
+      const waiting = await waitingRoom(cat.id);
+      if (waiting) {
+        await setMeta(waiting.key, null);
+        await refreshLocalState();
+      } else setChannelsDoc((await api.deleteCategory(cat.id)).channelsDoc);
       setCollapsedCats((prev) => {
         if (!(cat.id in prev)) return prev;
         const next = { ...prev };
@@ -1809,12 +1877,17 @@ export function App() {
     () => (activeScope ? pendingEdits.filter((e) => !isScopeTrusted(e, activeScope)) : []),
     [activeScope, pendingEdits]
   );
-  const quarantinedCount = quarantinedEntries.length + quarantinedEdits.length;
+  const quarantinedRooms = React.useMemo(
+    () => (activeScope ? pendingRooms.filter((r) => !r.sentAt && !isScopeTrusted(r, activeScope)) : []),
+    [activeScope, pendingRooms]
+  );
+  const quarantinedCount = quarantinedEntries.length + quarantinedEdits.length + quarantinedRooms.length;
   const quarantinedSameVault = Boolean(
     activeScope &&
     quarantinedCount > 0 &&
     quarantinedEntries.every((e) => e.vaultId === activeScope.vaultId) &&
-    quarantinedEdits.every((e) => e.vaultId === activeScope.vaultId)
+    quarantinedEdits.every((e) => e.vaultId === activeScope.vaultId) &&
+    quarantinedRooms.every((r) => r.vaultId === activeScope.vaultId)
   );
 
   if (!loaded) {
@@ -2487,7 +2560,6 @@ export function App() {
             channels={channelsDoc.channels}
             memos={memos}
             settings={settings}
-            whisper={whisper}
             pendingMemoForCanvas={pendingMemoForCanvas}
             onClearPendingMemo={() => setPendingMemoForCanvas(null)}
             onSelectCanvas={setActiveCanvasId}
@@ -2634,13 +2706,11 @@ export function App() {
         target={roomTarget}
         defaultColor={(roomTarget.kind === 'room' && channelsDoc.categories.find(c => c.id === roomTarget.category)?.color) || '#e5a94c'}
         onClose={() => setRoomTarget(null)}
-        onSaved={(doc, newRoom) => {
+        onCreate={createRoom}
+        onEditPending={editPendingRoom}
+        onSaved={(doc) => {
           setChannelsDoc(doc);
           setRoomTarget(null);
-          if (newRoom) {
-            setActiveChannelId(newRoom);
-            setView('stream');
-          }
         }}
       />}
 

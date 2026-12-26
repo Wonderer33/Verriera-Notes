@@ -37,13 +37,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { CanvasDoc, CanvasNode, CanvasSummary, Channel, Memo, Settings, UILanguage, WhisperStatus } from '../types';
+import type { CanvasDoc, CanvasNode, CanvasSummary, Channel, Memo, Settings, UILanguage } from '../types';
 import { api } from '../api';
 import { appConfirm, appPrompt } from './AppDialog';
-import { limitLocalRecording, resolveVoiceEngine, startBrowserDictation, type BrowserDictationController } from '../lib/voice';
+import { MicButton, useSpeechToText } from './MicButton';
 import { plainText } from '../lib/tasks';
 import { localeOf, t } from '../lib/i18n';
-import { englishOnlyConflict, englishOnlyConflictMessage, liveDictationLanguage } from '../lib/languages';
 import { downloadSharePack } from './SharePackModal';
 import { createCanvasSaves } from '../lib/canvasSaves';
 import { EntryContextMenu, type MenuEntry } from './EntryContextMenu';
@@ -230,7 +229,6 @@ interface CanvasViewProps {
   channels: Channel[];
   memos: Memo[];
   settings: Settings;
-  whisper: WhisperStatus;
   pendingMemoForCanvas: Memo | null;
   onClearPendingMemo: () => void;
   onSelectCanvas: (id: string) => void;
@@ -245,7 +243,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   channels,
   memos,
   settings,
-  whisper,
   pendingMemoForCanvas,
   onClearPendingMemo,
   onSelectCanvas,
@@ -285,38 +282,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
   const listResize = useColumnResize({ storageKey: 'atrium.canvasListWidth', defaultSize: 230, min: 180, max: 420, direction: 'left' });
   const [spaceDown, setSpaceDown] = React.useState(false);
-  const [recording, setRecording] = React.useState(false);
-  const [transcribing, setTranscribing] = React.useState(false);
-  const streamRef = React.useRef<MediaStream | null>(null);
-  const recRef = React.useRef<MediaRecorder | null>(null);
-  const browserRecRef = React.useRef<BrowserDictationController | null>(null);
-  const recChunks = React.useRef<BlobPart[]>([]);
-  const micSession = React.useRef(0);
-  React.useEffect(() => () => {
-    micSession.current++;
-    browserRecRef.current?.stop();
-    const recorder = recRef.current;
-    if (recorder) {
-      recorder.onstop = null;
-      if (recorder.state !== 'inactive') recorder.stop();
-    }
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-  }, []);
-
-  // When the screen turns off, what was said so far is kept and written out, like with the other microphones.
-  React.useEffect(() => {
-    if (!recording) return;
-    const hidden = () => {
-      if (!document.hidden) return;
-      browserRecRef.current?.stop();
-      if (recRef.current?.state === 'recording') recRef.current.stop();
-      setRecording(false);
-    };
-    document.addEventListener('visibilitychange', hidden);
-    return () => document.removeEventListener('visibilitychange', hidden);
-  }, [recording]);
-
-  const activeVoiceEngine = resolveVoiceEngine(settings, whisper);
+  // Without a way to make text, the shared microphone is hidden. This bar then explains why there is none.
+  const hasSpeechToText = useSpeechToText() !== null;
   const lang = settings.uiLanguage || 'en';
 
   const svgRef = React.useRef<SVGSVGElement | null>(null);
@@ -930,110 +897,27 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serializer.serializeToString(clone));
   };
 
-  // Adaptive Voice -> drop concept box right onto the canvas!
-  const toggleVoiceBox = async () => {
-    if (recording) {
-      browserRecRef.current?.stop();
-      browserRecRef.current = null;
-      recRef.current?.stop();
-      setRecording(false);
-      return;
-    }
-    if (!doc) return;
-    if (activeVoiceEngine === 'record') {
-      onToast(t(lang, 'voiceNoEngine'));
-      return;
-    }
-    const dropVoiceBox = (text: string, label: string) => {
-      const vp = doc.viewport;
-      const node: CanvasNode = {
-        id: `vb_${Date.now()}`,
-        type: 'rect',
-        x: Math.round((-vp.x + 360) / vp.zoom),
-        y: Math.round((-vp.y + 220) / vp.zoom),
-        w: 195,
-        h: 68,
-        text,
-        stroke: '#e5a94c',
-        fill: 'rgba(229,169,76,0.14)',
-        strokeWidth: 1.8,
-      };
-      // The board may have changed while the recording was running.
-      commitNodes((nodes) => [...nodes, node]);
-      setSelectedIds([node.id]);
-      onToast(t(lang, 'cvVoiceAdded').replace('{label}', label));
+  /** Puts dictated words on the board as a new box. */
+  const dropVoiceBox = (text: string, language: string): boolean => {
+    if (!doc || conflict?.id === doc.id) return false;
+    const vp = doc.viewport;
+    const node: CanvasNode = {
+      id: `vb_${Date.now()}`,
+      type: 'rect',
+      x: Math.round((-vp.x + 360) / vp.zoom),
+      y: Math.round((-vp.y + 220) / vp.zoom),
+      w: 195,
+      h: 68,
+      text: text.trim(),
+      stroke: '#e5a94c',
+      fill: 'rgba(229,169,76,0.14)',
+      strokeWidth: 1.8,
     };
-
-    if (activeVoiceEngine === 'browser') {
-      setRecording(true);
-      let collected = '';
-      browserRecRef.current = startBrowserDictation(lang, settings.whisperLanguage, {
-        onText: (chunk) => {
-          collected = collected ? `${collected} ${chunk}` : chunk;
-        },
-        onError: (msg) => onToast(msg),
-        onEnd: () => {
-          setRecording(false);
-          browserRecRef.current = null;
-          if (collected.trim()) dropVoiceBox(collected.trim(), liveDictationLanguage(settings.whisperLanguage).toUpperCase());
-        },
-      });
-      onToast(t(lang, 'liveSpeakStop'));
-      return;
-    }
-
-    if (activeVoiceEngine === 'local' && englishOnlyConflict(settings.whisperModel, settings.whisperLanguage)) {
-      onToast(englishOnlyConflictMessage(settings.whisperModel, lang));
-      return;
-    }
-    try {
-      if (activeVoiceEngine === 'local') api.whisperWarm(settings.whisperModel).catch(() => {});
-      const session = ++micSession.current;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (session !== micSession.current) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      streamRef.current = stream;
-      const rec = new MediaRecorder(stream);
-      recChunks.current = [];
-      rec.ondataavailable = (ev) => { if (ev.data.size > 0) recChunks.current.push(ev.data); };
-      rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(recChunks.current, { type: 'audio/webm' });
-        setTranscribing(true);
-        try {
-          const res =
-            activeVoiceEngine === 'cloud'
-              ? await api.cloudTranscribe(blob, { language: settings.whisperLanguage, save: false })
-              : await api.whisperTranscribe(blob, {
-                  language: settings.whisperLanguage,
-                  model: settings.whisperModel,
-                  mixed: settings.whisperMixed,
-                  save: false,
-                });
-          if (res.text) dropVoiceBox(res.text, res.language.toUpperCase());
-          if (res.truncated) onToast(t(lang, 'localTruncated'));
-        } catch (err: any) {
-          onToast(err.message);
-        } finally {
-          setTranscribing(false);
-        }
-      };
-      recRef.current = rec;
-      rec.start();
-      if (activeVoiceEngine === 'local') {
-        limitLocalRecording(rec, () => {
-          rec.stop();
-          setRecording(false);
-          onToast(t(lang, 'localStopped'));
-        });
-      }
-      setRecording(true);
-    } catch (err: any) {
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      onToast(err?.name === 'NotAllowedError' ? t(lang, 'micDenied') : err.message || t(lang, 'micDenied'));
-    }
+    // The board may have changed while the recording was running.
+    commitNodes((nodes) => [...nodes, node]);
+    setSelectedIds([node.id]);
+    onToast(t(lang, 'cvVoiceAdded').replace('{label}', language.toUpperCase()));
+    return true;
   };
 
   const handleNewCanvas = async () => {
@@ -1491,7 +1375,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         {icon}
       </button>
     );
-    const voiceLabel = t(lang, recording ? 'stop' : 'voiceBox');
     const saveLabel = t(lang, saveState === 'saved' ? 'synced' : 'docUnsaved');
 
     return (
@@ -1526,17 +1409,15 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             {panelButton('font', t(lang, 'font'), <ALargeSmall size={17} />)}
             {panelButton('background', t(lang, 'bg'), <Wallpaper size={16} />)}
             <div className="cv-divider" />
-            <button
-              type="button"
-              className={`cv-tool-btn ${recording ? 'recording' : ''}`}
-              title={voiceLabel}
-              aria-label={voiceLabel}
-              aria-pressed={recording}
-              disabled={transcribing}
-              onClick={toggleVoiceBox}
-            >
-              {transcribing ? <Loader2 size={16} className="spin" /> : recording ? <Square size={14} fill="currentColor" /> : <Mic size={16} />}
-            </button>
+            {hasSpeechToText ? (
+              // A new board gets a new button, so the words never land on another board than they were meant for.
+              <MicButton key={doc.id} look="cv-tool-btn" iconSize={16} label={t(lang, 'voiceBox')} onText={dropVoiceBox} whole keep />
+            ) : (
+              <button type="button" className="cv-tool-btn" title={t(lang, 'voiceBox')} aria-label={t(lang, 'voiceBox')}
+                onClick={() => onToast(t(lang, 'voiceNoEngine'))}>
+                <Mic size={16} />
+              </button>
+            )}
             {panelButton('entries', t(lang, 'memosDrawer'), <StickyNote size={16} />)}
             <button type="button" className="cv-tool-btn" title={t(lang, 'shareBtn')} aria-label={t(lang, 'shareBtn')} onClick={() => void shareCanvas()}>
               <Share2 size={15} />

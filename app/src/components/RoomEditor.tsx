@@ -2,7 +2,9 @@ import React from 'react';
 import { Ban, BookOpen, CheckSquare, Compass, Inbox, Layers, Lightbulb, Sparkles, Sun, X } from 'lucide-react';
 import type { Category, Channel, ChannelsDoc, UILanguage } from '../types';
 import { t } from '../lib/i18n';
-import { api } from '../api';
+import { api, ApiError } from '../api';
+import type { PendingRoom } from '../lib/offlineStore';
+import { isNetworkError } from '../lib/sync';
 import { isTodoRoom } from '../lib/tasks';
 
 const colors = ['#e5a94c', '#f59e0b', '#34c98b', '#10b981', '#2dd4bf', '#38bdf8', '#60a5fa', '#818cf8', '#a78bfa', '#c084fc', '#f26878'];
@@ -22,9 +24,15 @@ export function RoomMark({ icon, color }: { icon?: string; color: string }) {
 
 export type RoomTarget = { kind: 'room'; item?: Channel; category: string } | { kind: 'category'; item?: Category };
 
-export function RoomEditor({ lang, target, defaultColor, onClose, onSaved }: {
+export type RoomFields = PendingRoom['payload'];
+
+export function RoomEditor({ lang, target, defaultColor, onClose, onCreate, onEditPending, onSaved }: {
   lang: UILanguage; target: RoomTarget; defaultColor: string; onClose: () => void;
-  onSaved: (doc: ChannelsDoc, newRoom?: string) => void;
+  /** Creates it, or keeps it on this device until the PC is back. */
+  onCreate: (kind: RoomTarget['kind'], fields: RoomFields) => Promise<void>;
+  /** Changes one the PC does not have yet. False when the PC does have it. */
+  onEditPending: (id: string, fields: Partial<RoomFields>) => Promise<boolean>;
+  onSaved: (doc: ChannelsDoc) => void;
 }) {
   const dialog = React.useRef<HTMLDialogElement>(null);
   const room = target.kind === 'room';
@@ -59,17 +67,18 @@ export function RoomEditor({ lang, target, defaultColor, onClose, onSaved }: {
         if (item) {
           const changes = description === originalDesc ? patch : { ...patch, description: description.trim() };
           // Saved also when only the name changed, so renaming a list does not turn it off.
-          onSaved((await api.updateChannel(item.id, todo || wasTodo ? { ...changes, todo } : changes)).channelsDoc);
+          const all = todo || wasTodo ? { ...changes, todo } : changes;
+          if (await onEditPending(item.id, all)) return;
+          onSaved((await api.updateChannel(item.id, all)).channelsDoc);
         } else {
-          const res = await api.createChannel({ ...style, name: name.trim(), category: target.category, description: description.trim(), ...(todo ? { todo } : {}) });
-          onSaved(res.channelsDoc, res.channel.id);
+          await onCreate('room', { ...style, name: name.trim(), category: target.category, description: description.trim(), ...(todo ? { todo } : {}) });
         }
       } else {
-        const res = item ? await api.updateCategory(item.id, patch) : await api.createCategory({ ...style, name: name.trim() });
-        onSaved(res.channelsDoc);
+        if (!item) await onCreate('category', { ...style, name: name.trim() });
+        else if (!await onEditPending(item.id, patch)) onSaved((await api.updateCategory(item.id, patch)).channelsDoc);
       }
     } catch (err) {
-      setError(String(err));
+      setError(isNetworkError(err) ? t(lang, 'offlineNow') : err instanceof ApiError || err instanceof Error ? err.message : String(err));
       setBusy(false);
     }
   };

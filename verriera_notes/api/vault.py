@@ -159,6 +159,14 @@ def _reorder_rooms(body: dict) -> JSONResponse:
     return JSONResponse({"channelsDoc": doc})
 
 
+def _phone_room_id(body: Dict[str, Any]) -> str:
+    """The id a phone gave a room or category it created, perhaps while this PC was off. Entries may already use it,
+    and sending it again must not create a second one."""
+    given = body.get("id")
+    # Only what slugify would make itself, so the id is always a safe file name.
+    return given if isinstance(given, str) and given and slugify(given) == given else ""
+
+
 async def api_channels(request: Request):
     if request.method == "GET":
         return JSONResponse(load_channels_doc())
@@ -183,7 +191,11 @@ async def api_channels(request: Request):
     name = str(body.get("name") or "").strip()
     if not name:
         return JSONResponse({"error": "Channel name required"}, status_code=400)
-    cid = slugify(name, short_id("ch"))
+    given = _phone_room_id(body)
+    known = next((c for c in doc["channels"] if given and c["id"].casefold() == given.casefold()), None)
+    if known:
+        return JSONResponse({"channel": known, "channelsDoc": doc}, status_code=201)
+    cid = given or slugify(name, short_id("ch"))
     existing = {c["id"] for c in doc["channels"]}
     base = cid
     i = 2
@@ -191,6 +203,8 @@ async def api_channels(request: Request):
         cid = f"{base}-{i}"
         i += 1
     cat_id = str(body.get("category") or (doc["categories"][0]["id"] if doc["categories"] else "daily"))
+    if given and doc["categories"] and all(c["id"] != cat_id for c in doc["categories"]):
+        cat_id = doc["categories"][0]["id"]  # Deleted here while the phone was away.
     cat_color = next((c.get("color", "#e5a94c") for c in doc["categories"] if c["id"] == cat_id), "#e5a94c")
     new_ch = {
         "id": cid,
@@ -219,7 +233,11 @@ async def api_category_create(request: Request):
     if not name:
         return JSONResponse({"error": "Category name required"}, status_code=400)
     doc = load_channels_doc()
-    cid = slugify(name, short_id("cat"))
+    given = _phone_room_id(body)
+    known = next((c for c in doc["categories"] if given and c["id"].casefold() == given.casefold()), None)
+    if known:
+        return JSONResponse({"category": known, "channelsDoc": doc}, status_code=201)
+    cid = given or slugify(name, short_id("cat"))
     if any(c["id"] == cid for c in doc["categories"]):
         cid = f"{cid}-{secrets.token_hex(2)}"
     cat = {"id": cid, "name": name, "color": body.get("color") or "#e5a94c",

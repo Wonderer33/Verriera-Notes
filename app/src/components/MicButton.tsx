@@ -2,7 +2,7 @@ import React from 'react';
 import { Loader2, Mic, RotateCcw, Square } from 'lucide-react';
 import type { Settings, WhisperResult, WhisperStatus } from '../types';
 import { api } from '../api';
-import { englishOnlyConflict, englishOnlyConflictMessage } from '../lib/languages';
+import { englishOnlyConflict, englishOnlyConflictMessage, liveDictationLanguage } from '../lib/languages';
 import { t } from '../lib/i18n';
 import { newLocalId } from '../lib/offlineStore';
 import {
@@ -17,7 +17,7 @@ interface VoiceSetup { settings: Settings; whisper: WhisperStatus; isRemote: boo
 export const VoiceContext = React.createContext<VoiceSetup | null>(null);
 
 /** How speech becomes text here, or null when it can't: then there is no microphone to show. */
-function useSpeechToText() {
+export function useSpeechToText() {
   const voice = React.useContext(VoiceContext);
   if (!voice) return null;
   const engine = resolveVoiceEngine(voice.settings, voice.whisper);
@@ -32,7 +32,14 @@ interface MicButtonProps {
   value?: string;
   onChange?: (text: string) => void;
   /** Receives the spoken text instead, for editors that insert it themselves. False means it could not be inserted. */
-  onText?: (text: string) => boolean;
+  onText?: (text: string, language: string) => boolean;
+  /** Live dictation arrives in parts. This waits for the end and gives them as one text. */
+  whole?: boolean;
+  /** The look of the button, instead of the one for text fields. */
+  look?: string;
+  iconSize?: number;
+  /** What the button is called while it is not listening. */
+  label?: string;
   /** Closing the editor keeps an unfinished recording in Stream. Elsewhere, closing a dialog cancels it. */
   keep?: boolean;
   /** With the field, text goes in at the cursor while the field is in use. */
@@ -96,9 +103,9 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     return () => document.removeEventListener('visibilitychange', hidden);
   }, [state, stop]);
 
-  const insert = (spoken: string): boolean => {
+  const insert = (spoken: string, language: string): boolean => {
     const { value = '', onChange, onText, field, line } = now.current.props;
-    if (onText) return onText(spoken);
+    if (onText) return onText(spoken, language);
     const el = field?.current;
     const inUse = !!el && document.activeElement === el;
     // A cursor at the very start means the field was only just opened, so the words go at the end.
@@ -133,7 +140,7 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
       }
       setState('idle');
       if (!heard) onToast(t(lang, 'micNothing'));
-      else if (!insert(res.text)) await keepInStream(file);
+      else if (!insert(res.text, res.language)) await keepInStream(file);
       if (res.truncated) onToast(t(lang, 'localTruncated'));
     } catch (err: any) {
       if (!mounted.current) {
@@ -181,13 +188,20 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     if (engine === 'browser') {
       stopListening = stop;
       setState('listening');
+      const parts: string[] = [];
+      const spokenLanguage = liveDictationLanguage(settings.whisperLanguage);
       live.current = startBrowserDictation(lang, settings.whisperLanguage, {
-        onText: (text) => { if (mounted.current) insert(text); },
+        onText: (text) => {
+          if (now.current.props.whole) parts.push(text);
+          else if (mounted.current) insert(text, spokenLanguage);
+        },
         onError: onToast,
         onEnd: () => {
           live.current = null;
           if (stopListening === stop) stopListening = null;
-          if (mounted.current) setState('idle');
+          if (!mounted.current) return;
+          setState('idle');
+          if (parts.length) insert(parts.join(' '), spokenLanguage);
         },
       });
       return;
@@ -233,11 +247,12 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     }
   };
 
-  const label = t(lang, state === 'listening' ? 'micStop' : state === 'failed' ? 'micRetry' : state === 'writing' ? 'micWriting' : 'micSpeak');
+  const size = props.iconSize || 14;
+  const label = state === 'idle' && props.label ? props.label : t(lang, state === 'listening' ? 'micStop' : state === 'failed' ? 'micRetry' : state === 'writing' ? 'micWriting' : 'micSpeak');
   return (
     <button
       type="button"
-      className={`comp-btn comp-mic-btn mic-btn ${state === 'listening' ? 'recording' : state === 'writing' ? 'busy' : ''} ${props.className || ''}`}
+      className={`${props.look || 'comp-btn comp-mic-btn'} mic-btn ${state === 'listening' ? 'recording' : state === 'writing' ? 'busy' : ''} ${props.className || ''}`}
       title={label}
       aria-label={label}
       disabled={props.disabled || state === 'starting' || state === 'writing'}
@@ -250,8 +265,8 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
         else void start();
       }}
     >
-      {state === 'listening' ? <Square size={10} fill="currentColor" /> : state === 'writing' ? <Loader2 size={14} className="spin" />
-        : state === 'failed' ? <RotateCcw size={14} /> : <Mic size={14} />}
+      {state === 'listening' ? <Square size={size - 4} fill="currentColor" /> : state === 'writing' ? <Loader2 size={size} className="spin" />
+        : state === 'failed' ? <RotateCcw size={size} /> : <Mic size={size} />}
     </button>
   );
 };

@@ -309,6 +309,41 @@ export async function listHabitChecks(scopeId: string): Promise<PendingHabit[]> 
   });
 }
 
+/** A room or category made on this device that the PC does not have yet. */
+export interface PendingRoom {
+  key: string;
+  scopeId: string;
+  vaultId: string;
+  pairingId: string;
+  /** Also its id on the PC, so entries can be written in the room straight away. */
+  id: string;
+  kind: 'room' | 'category';
+  payload: { name: string; color?: string; icon?: string; category?: string; description?: string; todo?: boolean };
+  /** When the PC accepted it. It stays until a fresh list from the PC holds it. */
+  sentAt?: number;
+}
+
+export function newRoomId(name: string): string {
+  const slug = name.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+  return `${slug || 'room'}-${newLocalId().split('-').pop()}`;
+}
+
+export async function putPendingRoom(scope: ScopeIdentity, room: Pick<PendingRoom, 'id' | 'kind' | 'payload'>): Promise<void> {
+  // The key keeps the order they were made in, so a category goes out before its rooms.
+  const key = `room:${scope.scopeId}/${new Date().toISOString()}/${room.id}`;
+  await setMeta(key, { ...room, key, scopeId: scope.scopeId, vaultId: scope.vaultId, pairingId: scope.pairingId });
+}
+
+/** Without a scope: those of every vault and pairing. */
+export async function listPendingRooms(scopeId?: string): Promise<PendingRoom[]> {
+  const prefix = scopeId === undefined ? 'room:' : `room:${scopeId}/`;
+  return withDb(async db => {
+    const tx = db.transaction('meta', 'readonly');
+    const req = tx.objectStore('meta').getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+    return waitTx(tx, () => req.result as PendingRoom[]);
+  });
+}
+
 export async function getActiveScope(): Promise<ScopeIdentity | null> {
   return getMeta<ScopeIdentity>('activeScope');
 }
@@ -698,12 +733,22 @@ export async function rebindScopeEntries(fromVaultId: string, toScope: ScopeIden
     throw new Error('Refusing to move unsynced entries to a different vault.');
   }
   return withDb(async (db) => {
-    const tx = db.transaction(['entries', 'pendingEdits'], 'readwrite');
+    const tx = db.transaction(['entries', 'pendingEdits', 'meta'], 'readwrite');
     const entryStore = tx.objectStore('entries');
     const editStore = tx.objectStore('pendingEdits');
+    const meta = tx.objectStore('meta');
+    const rooms = await idbReq<PendingRoom[]>(meta.getAll(IDBKeyRange.bound('room:', 'room:\uffff')));
     const entries = await idbReq<OfflineEntry[]>(entryStore.getAll());
     const edits = await idbReq<PendingEdit[]>(editStore.getAll());
     let moved = 0;
+    for (const room of rooms || []) {
+      if (room.vaultId === fromVaultId && room.scopeId !== toScope.scopeId) {
+        const key = room.key.replace(`room:${room.scopeId}/`, () => `room:${toScope.scopeId}/`);
+        meta.delete(room.key);
+        meta.put({ ...room, key, scopeId: toScope.scopeId, pairingId: toScope.pairingId }, key);
+        moved++;
+      }
+    }
     for (const e of entries || []) {
       if (e.vaultId === fromVaultId && e.scopeId !== toScope.scopeId) {
         entryStore.put({

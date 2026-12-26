@@ -8,8 +8,10 @@ import {
   getOfflineAudioBlob,
   listOfflineEntries,
   listPendingEdits,
+  listPendingRooms,
   memoKeyLocal,
   offlineEntryToMemo,
+  setMeta,
   settleOfflineEntry,
   settlePendingEdit,
   updateOfflineEntry,
@@ -128,7 +130,7 @@ export function flushOfflineQueue(opts: {
       const edits = await listPendingEdits();
       return {
         pushed: 0,
-        remaining: entries.filter((e) => e.scopeId === opts.scope.scopeId).length + edits.filter((e) => e.scopeId === opts.scope.scopeId).length,
+        remaining: await unsentRooms(opts.scope.scopeId) + entries.filter((e) => e.scopeId === opts.scope.scopeId).length + edits.filter((e) => e.scopeId === opts.scope.scopeId).length,
         quarantined: entries.filter((e) => !isScopeTrusted(e, opts.scope)).length,
         conflicts: edits.filter((e) => e.conflict).length,
         needsPair: false,
@@ -221,6 +223,33 @@ async function pushSingleEntry(entry: OfflineEntry): Promise<{
   }
 }
 
+/** Sends the rooms made on this device. They go first, because waiting entries may be in them. */
+async function flushRooms(scope: ScopeIdentity): Promise<{ pushed: number; stop?: 'auth' | 'network' }> {
+  let pushed = 0;
+  for (const room of await listPendingRooms(scope.scopeId)) {
+    if (room.sentAt || !isScopeTrusted(room, scope)) continue;
+    try {
+      const { category = '', ...rest } = room.payload;
+      if (room.kind === 'category') await api.createCategory({ ...rest, id: room.id });
+      else await api.createChannel({ ...rest, category, id: room.id });
+      await setMeta(room.key, { ...room, sentAt: Date.now() });
+      pushed++;
+    } catch (err) {
+      if (err instanceof ApiError && (err.needsPair || err.status === 401)) return { pushed, stop: 'auth' };
+      if (unreachable(err)) return { pushed, stop: 'network' };
+      // The PC refused it. It keeps waiting, but does not hold up the entries.
+    }
+  }
+  return { pushed };
+}
+
+/** The PC is off, or the secure tunnel in front of it answers in its place. */
+export function unreachable(err: unknown): boolean {
+  return isNetworkError(err) || (err instanceof ApiError && err.status >= 500);
+}
+
+const unsentRooms = async (scopeId: string) => (await listPendingRooms(scopeId)).filter((room) => !room.sentAt).length;
+
 async function flushInsideLock(
   scope: ScopeIdentity,
   force: boolean,
@@ -232,7 +261,12 @@ async function flushInsideLock(
   let latestStats: any;
   const syncedMemos: Memo[] = [];
 
-  const allEntries = await listOfflineEntries();
+  const rooms = await flushRooms(scope);
+  pushed += rooms.pushed;
+  if (rooms.pushed) onEntryChange?.();
+  needsPair = rooms.stop === 'auth';
+
+  const allEntries = rooms.stop ? [] : await listOfflineEntries();
   for (const entry of allEntries) {
     if (!isScopeTrusted(entry, scope)) continue;
     if (entry.syncState === 'conflict' || entry.syncState === 'quarantined') continue;
@@ -278,7 +312,7 @@ async function flushInsideLock(
     }
   }
 
-  if (!needsPair) {
+  if (!rooms.stop && !needsPair) {
     const allEdits = await listPendingEdits();
     for (const edit of allEdits) {
       if (!isScopeTrusted(edit, scope)) continue;
@@ -357,6 +391,7 @@ async function flushInsideLock(
   return {
     pushed,
     remaining:
+      await unsentRooms(scope.scopeId) +
       remainingEntries.filter((e) => e.scopeId === scope.scopeId).length +
       remainingEdits.filter((e) => e.scopeId === scope.scopeId).length,
     quarantined:
