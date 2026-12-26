@@ -4,12 +4,15 @@ import type { Settings, WhisperResult, WhisperStatus } from '../types';
 import { api } from '../api';
 import { englishOnlyConflict, englishOnlyConflictMessage } from '../lib/languages';
 import { t } from '../lib/i18n';
+import { newLocalId } from '../lib/offlineStore';
 import {
   addSpoken, getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation,
   type BrowserDictationController,
 } from '../lib/voice';
 
-interface VoiceSetup { settings: Settings; whisper: WhisperStatus; isRemote: boolean; onToast: (msg: string) => void }
+interface VoiceSetup { settings: Settings; whisper: WhisperStatus; isRemote: boolean; onToast: (msg: string) => void;
+  /** Keeps a recording that could not become text here, as a voice memo in Stream. */
+  onKeepRecording: (file: File) => Promise<unknown> }
 /** Set once in App, so any writing field can offer the microphone. */
 export const VoiceContext = React.createContext<VoiceSetup | null>(null);
 
@@ -28,8 +31,10 @@ type Field = HTMLInputElement | HTMLTextAreaElement;
 interface MicButtonProps {
   value?: string;
   onChange?: (text: string) => void;
-  /** Receives the spoken text instead, for editors that insert it themselves. */
-  onText?: (text: string) => void;
+  /** Receives the spoken text instead, for editors that insert it themselves. False means it could not be inserted. */
+  onText?: (text: string) => boolean;
+  /** Closing the editor keeps an unfinished recording in Stream. Elsewhere, closing a dialog cancels it. */
+  keep?: boolean;
   /** With the field, text goes in at the cursor while the field is in use. */
   field?: React.RefObject<Field | null>;
   /** One line, such as a task: no line breaks and no full stop at the end. */
@@ -49,7 +54,8 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
   now.current = { props, voice };
   const recorder = React.useRef<MediaRecorder | null>(null);
   const live = React.useRef<BrowserDictationController | null>(null);
-  const kept = React.useRef<File | null>(null);
+  /** The recording that is not text yet, with the id the PC knows it by. */
+  const kept = React.useRef<{ file: File; job: string; failed?: boolean } | null>(null);
   const mounted = React.useRef(true);
 
   const stop = React.useCallback(() => {
@@ -57,10 +63,30 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     if (recorder.current?.state === 'recording') recorder.current.stop();
   }, []);
 
+  /** Moves the recording to Stream. It stays here if that fails too. */
+  const keepInStream = React.useCallback(async (file: File) => {
+    const { voice } = now.current;
+    if (!voice) return false;
+    const lang = voice.settings.uiLanguage || 'en';
+    try {
+      await voice.onKeepRecording(file);
+    } catch (err: any) {
+      voice.onToast(err?.message || t(lang, 'micFailed'));
+      return false;
+    }
+    voice.onToast(t(lang, 'micKept'));
+    return true;
+  }, []);
+
   React.useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; stop(); };
-  }, [stop]);
+    return () => {
+      mounted.current = false;
+      stop();
+      // While the text is still being made, write() decides when it is done.
+      if (kept.current?.failed) { void keepInStream(kept.current.file); kept.current = null; }
+    };
+  }, [stop, keepInStream]);
 
   // Like the Stream microphone, it does not go on listening in the background.
   React.useEffect(() => {
@@ -70,9 +96,9 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     return () => document.removeEventListener('visibilitychange', hidden);
   }, [state, stop]);
 
-  const insert = (spoken: string) => {
+  const insert = (spoken: string): boolean => {
     const { value = '', onChange, onText, field, line } = now.current.props;
-    if (onText) { onText(spoken); return; }
+    if (onText) return onText(spoken);
     const el = field?.current;
     const inUse = !!el && document.activeElement === el;
     // A cursor at the very start means the field was only just opened, so the words go at the end.
@@ -80,6 +106,7 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     const added = addSpoken(value, spoken, line, at);
     onChange?.(added.text);
     if (el && inUse) window.requestAnimationFrame(() => el.setSelectionRange(added.cursor, added.cursor));
+    return true;
   };
 
   const write = async (file: File) => {
@@ -87,26 +114,44 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     if (!voice) return;
     const { settings, onToast } = voice;
     const lang = settings.uiLanguage || 'en';
-    setState('writing');
+    const again = kept.current?.file === file;
+    const mine = again && kept.current ? kept.current : { file, job: newLocalId('dictation') };
+    mine.failed = false;
+    kept.current = mine;
+    if (mounted.current) setState('writing');
     try {
       const res: WhisperResult = voice.engine === 'cloud'
         ? await api.cloudTranscribe(file, { language: settings.whisperLanguage, save: false, filename: file.name })
-        : await api.whisperTranscribe(file, {
-            language: settings.whisperLanguage, model: settings.whisperModel, mixed: settings.whisperMixed, save: false, filename: file.name,
+        : await api.whisperDictate(file, {
+            job: mine.job, language: settings.whisperLanguage, model: settings.whisperModel, mixed: settings.whisperMixed, filename: file.name,
           });
       kept.current = null;
-      if (!mounted.current) return;
+      const heard = Boolean(res.text?.trim());
+      if (!mounted.current) {
+        if (heard && now.current.props.keep) await keepInStream(file);
+        return;
+      }
       setState('idle');
-      if (res.text?.trim()) insert(res.text);
-      else onToast(t(lang, 'micNothing'));
+      if (!heard) onToast(t(lang, 'micNothing'));
+      else if (!insert(res.text)) await keepInStream(file);
       if (res.truncated) onToast(t(lang, 'localTruncated'));
     } catch (err: any) {
-      if (!mounted.current) return;
-      // The first failure keeps the recording for another try. After a second one, a new recording can start.
-      const again = kept.current !== file;
-      kept.current = again ? file : null;
-      setState(again ? 'failed' : 'idle');
-      onToast(again ? t(lang, 'micFailed') : err.message);
+      if (!mounted.current) {
+        kept.current = null;
+        if (now.current.props.keep) await keepInStream(file);
+        return;
+      }
+      mine.failed = true;
+      setState('failed');
+      if (!again) {
+        onToast(`${t(lang, 'micFailed')}${err?.data?.error ? ` (${err.data.error})` : ''}`);
+        return;
+      }
+      // A second failure moves the recording to Stream, so a new one can start and nothing is lost.
+      if (await keepInStream(file) && kept.current === mine) {
+        kept.current = null;
+        if (mounted.current) setState('idle');
+      }
     }
   };
 
@@ -167,11 +212,13 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
         tracks.forEach((track) => track.stop());
         recorder.current = null;
         if (stopListening === stop) stopListening = null;
-        if (!mounted.current) return;
+        if (!mounted.current && !now.current.props.keep) return;
         if (!chunks.length) { setState('idle'); onToast(t(lang, 'micNothing')); return; }
         const type = rec.mimeType || mime || 'audio/webm';
         const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
-        void write(new File(chunks, `voice.${ext}`, { type }));
+        const file = new File(chunks, `voice.${ext}`, { type });
+        if (mounted.current) void write(file);
+        else void keepInStream(file);
       };
       rec.start();
       recorder.current = rec;
@@ -199,7 +246,7 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
       onClick={(e) => {
         e.stopPropagation();
         if (state === 'listening') stop();
-        else if (state === 'failed' && kept.current) void write(kept.current);
+        else if (state === 'failed' && kept.current) void write(kept.current.file);
         else void start();
       }}
     >

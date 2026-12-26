@@ -364,7 +364,8 @@ class WhisperService:
         if not self.available():
             return
         st = load_settings()
-        target = model_name or st.get("whisperModel") or self.installed_models()[0]
+        installed = self.installed_models()
+        target = model_name or st.get("whisperModel") or (installed[0] if installed else detect_hardware()["recommendedModel"])
         if self._model is not None and self._model_name == target:
             return
 

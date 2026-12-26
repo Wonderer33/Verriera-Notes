@@ -984,6 +984,27 @@ async function test() {
   assert.equal(slow.status(), 'saved');
   assert.equal(pc.stored.nodes[0].id, 'y');
   console.log('Notes and canvases edited on two devices passed.');
+
+  // Dictation: a lost answer is asked for again, a restarted PC gets the recording again, a real error ends it.
+  const { waitForText } = load('lib/dictation.ts');
+  const lost = () => new TypeError('Load failed');
+  const refused = (status, error) => Object.assign(new Error(error), { status, data: { error } });
+  const dictate = async (sends, asks) => {
+    const next = (list) => async () => {
+      const step = list.shift();
+      if (step instanceof Error) throw step;
+      return step;
+    };
+    const text = await waitForText(next(sends), next(asks), async () => {}).then(r => r.text, e => 'error: ' + e.message);
+    return [text, sends.length, asks.length];
+  };
+  const busy = { pending: true };
+  assert.deepEqual(await dictate([{ text: 'now' }], []), ['now', 0, 0]);
+  assert.deepEqual(await dictate([lost(), busy], [busy, lost(), lost(), busy, { text: 'late' }]), ['late', 0, 0]);
+  assert.deepEqual(await dictate([busy, busy], [refused(404, 'unknown'), { text: 'again' }]), ['again', 0, 0]);
+  assert.deepEqual(await dictate([busy, busy], [refused(500, 'broken'), busy]), ['error: broken', 1, 1]);
+  assert.deepEqual(await dictate(Array.from({ length: 8 }, lost), []), ['error: Load failed', 2, 0]);
+  console.log('Dictation over an unreliable connection passed.');
 }
 let frontendTestFinished = false;
 process.on('beforeExit', () => {

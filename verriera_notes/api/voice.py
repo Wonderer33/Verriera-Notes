@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import secrets
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Dict, Optional
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -109,12 +113,73 @@ async def api_whisper_warm(request: Request):
     return JSONResponse({"ok": True, "status": whisper_service.status()})
 
 
+class DictationJobs:
+    """Speech to text for a writing field, which can outlast one request.
+
+    A phone drops a request that stays silent for about a minute, and a first model load or a slow PC takes longer.
+    So the phone sends the recording once, then asks for the text. The phone keeps the recording, so nothing is
+    written to disk here: after a restart the job is unknown and the phone sends the recording again.
+    """
+    KEEP_SECONDS = 3600
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._jobs: Dict[str, Dict[str, Any]] = {}
+
+    def start(self, job_id: str, work: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+        """Starts the work, unless the same job is already running or done."""
+        with self._lock:
+            now = time.monotonic()
+            self._jobs = {k: j for k, j in self._jobs.items() if not j["ended"] or now - j["ended"] < self.KEEP_SECONDS}
+            job = self._jobs.get(job_id)
+            if job and "error" not in job:
+                return dict(job)
+            job = self._jobs[job_id] = {"ended": 0.0}
+            threading.Thread(target=self._run, args=(job, work), daemon=True, name="verriera-dictation").start()
+            return {"ended": 0.0}
+
+    def _run(self, job: Dict[str, Any], work: Callable[[], Dict[str, Any]]) -> None:
+        try:
+            outcome: Dict[str, Any] = {"result": work()}
+        except VoiceSettingsError as exc:
+            outcome = {"error": str(exc), "status": 400}
+        except Exception as exc:
+            logging.exception("Dictation failed")
+            outcome = {"error": str(exc) or "Local transcription failed.", "status": 500}
+        with self._lock:
+            job.update(outcome, ended=time.monotonic())
+
+    def get(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return dict(job) if job else None
+
+
+dictation_jobs = DictationJobs()
+
+
+def _dictation_response(job: Dict[str, Any]) -> JSONResponse:
+    if "result" in job:
+        return JSONResponse(job["result"])
+    if "error" in job:
+        return JSONResponse({"error": job["error"]}, status_code=job["status"])
+    return JSONResponse({"pending": True}, status_code=202)
+
+
+async def api_whisper_job(request: Request):
+    job = dictation_jobs.get(request.path_params["job_id"])
+    if job is None:
+        return JSONResponse({"error": "Unknown recording. Send it again."}, status_code=404)
+    return _dictation_response(job)
+
+
 async def api_whisper_transcribe(request: Request):
     ctype = request.headers.get("content-type", "")
     save_clip = request.query_params.get("save", "1") != "0"
     lang = request.query_params.get("language") or "auto"
     model_name = request.query_params.get("model") or None
     mixed = request.query_params.get("mixed", "1") != "0"
+    job_id = request.query_params.get("job") or ""
     ext = ".webm"
     audio_bytes = b""
 
@@ -127,6 +192,7 @@ async def api_whisper_transcribe(request: Request):
         lang = str(form.get("language") or lang)
         model_name = str(form.get("model") or model_name or "") or None
         mixed = str(form.get("mixed", "1")) not in ("0", "false", "False")
+        job_id = str(form.get("job") or job_id)
         save_clip = str(form.get("save", "1")) not in ("0", "false", "False")
         orig_name = getattr(file, "filename", "") or "recording.webm"
         ext = Path(orig_name).suffix.lower() or ".webm"
@@ -139,6 +205,12 @@ async def api_whisper_transcribe(request: Request):
         return JSONResponse({"error": "Audio exceeds 25 MB"}, status_code=413)
     if not audio_bytes:
         return JSONResponse({"error": "Empty audio recording"}, status_code=400)
+
+    if job_id:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", job_id):
+            return JSONResponse({"error": "Invalid recording id"}, status_code=400)
+        return _dictation_response(dictation_jobs.start(
+            job_id, lambda: whisper_service.transcribe(audio_bytes, lang, model_name, mixed)))
 
     try:
         result = await asyncio.to_thread(whisper_service.transcribe, audio_bytes, lang, model_name, mixed)

@@ -320,8 +320,11 @@ export function App() {
     const id = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(id);
   }, [toast]);
-  const voice = React.useMemo(() => ({ settings, whisper, isRemote: Boolean(activeScope?.isRemote), onToast: showToast }),
-    [settings, whisper, activeScope?.isRemote, showToast]);
+  const keepRecording = React.useRef<(file: File) => Promise<unknown>>(async () => {});
+  const voice = React.useMemo(() => ({
+    settings, whisper, isRemote: Boolean(activeScope?.isRemote), onToast: showToast,
+    onKeepRecording: (file: File) => keepRecording.current(file),
+  }), [settings, whisper, activeScope?.isRemote, showToast]);
 
   const updateScope = React.useCallback((scope: ScopeIdentity | null) => {
     activeScopeRef.current = scope;
@@ -1057,6 +1060,11 @@ export function App() {
     }
     return true;
   };
+
+  keepRecording.current = (file) => handleCreateVoiceMemo(file, {
+    channel: 'inbox', body: '', attachments: [], filename: file.name, mime: file.type,
+    language: settings.whisperLanguage, model: settings.whisperModel, mixed: settings.whisperMixed,
+  });
 
   const handleUpdateMemo = async (id: string, patch: Partial<Memo>) => {
     const scope = activeScopeRef.current;

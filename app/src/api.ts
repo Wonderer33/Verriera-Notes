@@ -1,4 +1,5 @@
 import { writeItems, type CalendarItem } from './lib/calendar';
+import { waitForText } from './lib/dictation';
 import type {
   Attachment,
   AuthStatus,
@@ -281,6 +282,20 @@ export const api = {
     fd.append('save', opts.save === false ? '0' : '1');
     return req<WhisperResult>('/api/whisper/transcribe', { method: 'POST', body: fd });
   },
+  /** Speech to text for a writing field. The same `job` again continues the earlier try instead of starting over. */
+  whisperDictate: (blob: Blob, opts: { job: string; language: string; model?: string; mixed?: boolean; filename: string }) =>
+    waitForText<WhisperResult>(
+      () => {
+        const fd = new FormData();
+        fd.append('file', blob, opts.filename);
+        fd.append('language', opts.language);
+        if (opts.model) fd.append('model', opts.model);
+        fd.append('mixed', opts.mixed === false ? '0' : '1');
+        fd.append('job', opts.job);
+        return req<WhisperResult>('/api/whisper/transcribe', { method: 'POST', body: fd });
+      },
+      () => req<WhisperResult>(`/api/whisper/jobs/${encodeURIComponent(opts.job)}`, { signal: AbortSignal.timeout?.(10000) }),
+    ),
   cloudSaveConfig: (payload: { provider: string; apiKey?: string; model?: string }) =>
     req<any>('/api/whisper/cloud', { method: 'PUT', body: JSON.stringify(payload) }),
   cloudClearConfig: () => req<any>('/api/whisper/cloud', { method: 'DELETE' }),

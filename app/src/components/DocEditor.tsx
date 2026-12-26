@@ -546,9 +546,10 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   const onNoteRemove = React.useCallback((label: string) => noteActions.current.removeNote(label), []);
   const onNoteLeave = React.useCallback(() => void saveRef.current(), []);
 
-  const insertSpoken = (spoken: string) => {
+  /** False when the words could not go into the doc, so the caller can keep the recording. */
+  const insertSpoken = (spoken: string): boolean => {
     const el = textOf(document.activeElement) || editorRef.current;
-    if (!el || conflictRef.current) return;
+    if (!el || conflictRef.current) return false;
     const selection = window.getSelection();
     if (!selection?.anchorNode || !el.contains(selection.anchorNode)) {
       el.focus();
@@ -556,8 +557,15 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
       selection?.collapseToEnd();
     } else if (document.activeElement !== el) el.focus();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-    const previous = range?.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.textContent?.[range.startOffset - 1] : '';
+    const upTo = document.createRange();
+    if (range) {
+      upTo.setStart(closestBlock(range.startContainer, el) || el, 0);
+      upTo.setEnd(range.startContainer, range.startOffset);
+    }
+    const previous = upTo.toString().slice(-1);
+    const before = el.innerHTML;
     exec('insertText', (previous && !/\s/.test(previous) ? ' ' : '') + spoken.trim());
+    return el.innerHTML !== before;
   };
 
   const insertImages = async (files: File[]) => {
@@ -1189,7 +1197,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         {tool(`${t(lang, 'docFootnote')} (Ctrl+Alt+F)`, <Superscript size={15} />, insertFootnote, false, true)}
         {tool(t(lang, 'fmtImage'), <ImagePlus size={15} />, () => imageInputRef.current?.click(), false, true)}
         {tool(t(lang, 'fmtClear'), <RemoveFormatting size={15} />, () => { run('removeFormat'); setBlock('p'); })}
-        {!trashed && <MicButton className="doc-mic" onText={insertSpoken} />}
+        {!trashed && <MicButton className="doc-mic" onText={insertSpoken} keep />}
         </div>
         <div className="doc-actions">
         {roomForTwo && (

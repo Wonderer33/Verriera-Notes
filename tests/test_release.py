@@ -10,6 +10,7 @@ import runpy
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -1142,6 +1143,52 @@ class ReleaseTests(unittest.TestCase):
             response = asyncio.run(self.app["api_whisper_transcribe"](req))
         self.assertEqual(response.status_code, 400)
         self.assertIn("only understands English", json.loads(response.body)["error"])
+
+    def test_dictation_outlasts_the_request(self):
+        import threading
+        from starlette.requests import Request as HTTPRequest
+        service = type(self.app["whisper_service"])
+        go = threading.Event()
+        calls = []
+
+        def slow(_self, data, *args):
+            calls.append(data)
+            self.assertTrue(go.wait(10))
+            if len(calls) == 1:
+                raise RuntimeError("model broke")
+            return {"text": "hello"}
+
+        def send(job="dictation-1-abc"):
+            async def receive():
+                return {"type": "http.request", "body": b"audio", "more_body": False}
+            return asyncio.run(self.app["api_whisper_transcribe"](HTTPRequest({
+                "type": "http", "method": "POST", "path": "/api/whisper/transcribe", "headers": [],
+                "query_string": f"job={job}".encode()}, receive)))
+
+        def ask(job="dictation-1-abc"):
+            return asyncio.run(self.app["api_whisper_job"](HTTPRequest({
+                "type": "http", "method": "GET", "path": "/", "headers": [], "path_params": {"job_id": job}})))
+
+        def finished():
+            deadline = time.monotonic() + 10
+            while (reply := ask()).status_code == 202 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return reply
+
+        with patch.object(service, "transcribe", slow), self.assertLogs(level="ERROR"):
+            self.assertEqual(send().status_code, 202)
+            self.assertEqual(send().status_code, 202)  # The answer got lost: the same recording is not heard twice.
+            self.assertEqual(ask().status_code, 202)
+            go.set()
+            failed = finished()
+            self.assertEqual((failed.status_code, len(calls)), (500, 1))
+            self.assertIn("model broke", json.loads(failed.body)["error"])
+            self.assertEqual(send().status_code, 202)  # After a failure it does try again.
+            self.assertEqual(json.loads(finished().body)["text"], "hello")
+            self.assertEqual(json.loads(send().body)["text"], "hello")
+            self.assertEqual(len(calls), 2)
+        self.assertEqual(ask("dictation-2-abc").status_code, 404)
+        self.assertEqual(send("../x").status_code, 400)
 
     def test_network_paths_are_never_opened(self):
         from starlette.requests import Request as HTTPRequest
