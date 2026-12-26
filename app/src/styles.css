@@ -4601,6 +4601,18 @@ select.lang-chip:focus {
   border-radius: 12px;
   box-shadow: 0 6px 24px #0003;
 }
+@media (max-width: 780px) {
+  /* Floating, it would cover the menu button. */
+  .main-stage > .sync-notice {
+    position: static;
+    transform: none;
+    width: auto;
+    max-width: none;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
 .storage-panel {
   display: grid;
   gap: 8px;

@@ -2001,6 +2001,24 @@ class ReleaseTests(unittest.TestCase):
             undone = self.app["_confirmed_runs"](model, [0] * 600, runs, "en")
             self.assertEqual(undone, [("en", spans)])
 
+    def test_rooms_made_on_a_phone_while_the_pc_was_off(self):
+        doc = self.app["load_channels_doc"]()
+        first = doc["categories"][0]["id"]
+        cat = {"id": "идеи-a1b2", "name": "Идеи"}
+        room = {"id": "plans-c3d4", "name": "Plans", "category": cat["id"], "todo": True}
+        for _ in range(2):  # Sent again when the answer got lost.
+            self.assertEqual(self.api("category_create", cat, 201)["category"]["id"], cat["id"])
+            self.assertEqual(self.api("channels", room, 201)["channel"]["category"], cat["id"])
+        after = self.app["load_channels_doc"]()
+        self.assertEqual(len(after["categories"]), len(doc["categories"]) + 1)
+        self.assertEqual(len(after["channels"]), len(doc["channels"]) + 1)
+        # Its category was deleted on the PC in the meantime.
+        lost = self.api("channels", {"id": "lost-e5f6", "name": "Lost", "category": "gone-0000"}, 201)["channel"]
+        self.assertEqual(lost["category"], first)
+        # An id that is not a safe file name is ignored.
+        for bad in ("../x", "con", "", 5):
+            self.assertRegex(self.api("channels", {"id": bad, "name": "Safe"}, 201)["channel"]["id"], r"^safe(-\d+)?$")
+
     def test_category_create_rename_delete_and_revision(self):
         from starlette.requests import Request as HTTPRequest
         from starlette.responses import Response

@@ -566,6 +566,10 @@ async function test() {
                   getAll: (range) => track(() => {
                     const rows = [...sm.rows.values()];
                     if (!range) return rows;
+                    if (typeof range.lower === 'string') {
+                      return [...sm.rows].map(([k, v]) => [JSON.parse(k), v])
+                        .filter(([k]) => k >= range.lower && k <= range.upper).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, v]) => v);
+                    }
                     return rows.filter(r => r.sessionId === range.lower[0]);
                   }),
                   getAllKeys: () => track(() => [...sm.rows.keys()].map(k => JSON.parse(k))),
@@ -658,7 +662,16 @@ async function test() {
   }
   const callsLog = [];
   let mode = 'ok';
+  const makeRoom = async (payload) => {
+    callsLog.push(['room', payload.id]);
+    if (mode === 'net') throw new TypeError('Failed to fetch');
+    if (mode === 'tunnel') throw new TestApiError('Bad gateway', 502);
+    if (mode === 'refuse' && payload.name === 'Bad') throw new TestApiError('No', 400);
+    return {};
+  };
   const mockApi = {
+    createCategory: makeRoom,
+    createChannel: makeRoom,
     createMemo: async (payload) => {
       callsLog.push(['memo', payload.id]);
       if (mode === 'auth') throw new TestApiError('Pair required', 401, true);
@@ -1005,6 +1018,47 @@ async function test() {
   assert.deepEqual(await dictate([busy, busy], [refused(500, 'broken'), busy]), ['error: broken', 1, 1]);
   assert.deepEqual(await dictate(Array.from({ length: 8 }, lost), []), ['error: Load failed', 2, 0]);
   console.log('Dictation over an unreliable connection passed.');
+
+  // Rooms made while the PC is off: shown at once, sent before the entries in them, and never sent twice.
+  const { overlayRooms } = load('lib/rooms.ts');
+  const phone = { scopeId: 'remote:v_9:p_1', vaultId: 'v_9', pairingId: 'p_1', isRemote: true, updatedAt: '' };
+  assert.match(offlineStore.newRoomId(' Нови идеи! '), /^нови-идеи-[a-z0-9]+$/);
+  assert.match(offlineStore.newRoomId('🔥'), /^room-[a-z0-9]+$/);
+  await offlineStore.putPendingRoom(phone, { id: 'cat-1', kind: 'category', payload: { name: 'Cat' } });
+  await new Promise(r => setTimeout(r, 3));
+  await offlineStore.putPendingRoom(phone, { id: 'room-1', kind: 'room', payload: { name: 'Room', category: 'cat-1' } });
+  await offlineStore.commitOfflineEntry({ ...recovered[0], ...phone, localId: 'offline-900-in', channel: 'room-1', hasAudio: false, syncState: 'saved_local' });
+  const queued = await offlineStore.listPendingRooms(phone.scopeId);
+  const pcRooms = { categories: [{ id: 'home', name: 'Home' }], channels: [{ id: 'inbox', category: 'home', name: 'inbox' }] };
+  const shown = overlayRooms(pcRooms, queued, phone.scopeId);
+  assert.equal(ids(shown, 'categories'), 'home cat-1');
+  assert.equal(shown.channels[1].category, 'cat-1');
+  assert.equal(overlayRooms(pcRooms, queued, 'other'), pcRooms);
+  assert.equal(overlayRooms(pcRooms, [queued[1]], phone.scopeId).channels[1].category, 'home');
+  assert.equal(ids(overlayRooms(shown, queued, phone.scopeId)), 'inbox room-1');
+  mockApi.createMemo = async (payload) => { callsLog.push(['memo', payload.id]); return { memo: { id: payload.id }, stats: {} }; };
+  const flushRoomsAs = async (next) => {
+    mode = next;
+    callsLog.length = 0;
+    const res = await syncEngine.flushOfflineQueue({ scope: phone, force: true });
+    return [callsLog.map(c => c[1]).join(' '), res.pushed, res.remaining];
+  };
+  assert.deepEqual(await flushRoomsAs('net'), ['cat-1', 0, 3]);
+  assert.deepEqual(await flushRoomsAs('tunnel'), ['cat-1', 0, 3]);
+  // A new pairing with the same PC takes the waiting rooms along.
+  const paired = { ...phone, scopeId: 'remote:v_9:p_2', pairingId: 'p_2' };
+  assert.equal(await offlineStore.rebindScopeEntries('v_9', paired), 3);
+  assert.equal((await offlineStore.listPendingRooms(phone.scopeId)).length, 0);
+  Object.assign(phone, paired);
+  assert.deepEqual(await flushRoomsAs('ok'), ['cat-1 room-1 offline-900-in', 3, 0]);
+  assert.deepEqual(await flushRoomsAs('ok'), ['', 0, 0]);
+  assert.equal((await offlineStore.listPendingRooms(phone.scopeId)).every(r => r.sentAt), true);
+  // A room the PC refuses does not hold up the next one.
+  await offlineStore.putPendingRoom(phone, { id: 'bad-1', kind: 'category', payload: { name: 'Bad' } });
+  await new Promise(r => setTimeout(r, 3));
+  await offlineStore.putPendingRoom(phone, { id: 'good-1', kind: 'category', payload: { name: 'Good' } });
+  assert.deepEqual(await flushRoomsAs('refuse'), ['bad-1 good-1', 1, 1]);
+  console.log('Rooms made while the PC is off passed.');
 }
 let frontendTestFinished = false;
 process.on('beforeExit', () => {

@@ -40,6 +40,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     : url === '/api/auth/pair' ? 10000
     : url === '/api/bootstrap' ? 10000
     : url === '/api/memos' ? 15000
+    : url === '/api/channels' || url === '/api/categories' ? 8000
     : url === '/api/upload' || url === '/api/doc-convert' || url === '/api/voice/memos' || url.endsWith('/transcribe') ? 180000
     // Without a limit, an edit sent to a PC that is off can hold up the whole sync for minutes.
     : url.startsWith('/api/memos/') ? 15000
@@ -102,7 +103,8 @@ export const api = {
   saveSettings: (patch: Partial<Settings>) =>
     req<Settings>('/api/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
 
-  createChannel: (payload: { name: string; category: string; description?: string; color?: string; icon?: string; todo?: boolean }) =>
+  /** With `id` (made by a phone), sending the same room again does not create a second one. */
+  createChannel: (payload: { id?: string; name: string; category: string; description?: string; color?: string; icon?: string; todo?: boolean }) =>
     req<{ channel: any; channelsDoc: ChannelsDoc }>('/api/channels', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -113,7 +115,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ order, moves }),
     }),
-  createCategory: (payload: { name: string; color?: string; icon?: string }) =>
+  createCategory: (payload: { id?: string; name: string; color?: string; icon?: string }) =>
     req<{ category: any; channelsDoc: ChannelsDoc }>('/api/categories', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -270,18 +272,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ model }),
     }),
-  whisperTranscribe: async (
-    blob: Blob,
-    opts: { language: string; model?: string; mixed?: boolean; save?: boolean; filename?: string }
-  ): Promise<WhisperResult> => {
-    const fd = new FormData();
-    fd.append('file', blob, opts.filename || 'recording.webm');
-    fd.append('language', opts.language);
-    if (opts.model) fd.append('model', opts.model);
-    fd.append('mixed', opts.mixed === false ? '0' : '1');
-    fd.append('save', opts.save === false ? '0' : '1');
-    return req<WhisperResult>('/api/whisper/transcribe', { method: 'POST', body: fd });
-  },
   /** Speech to text for a writing field. The same `job` again continues the earlier try instead of starting over. */
   whisperDictate: (blob: Blob, opts: { job: string; language: string; model?: string; mixed?: boolean; filename: string }) =>
     waitForText<WhisperResult>(
