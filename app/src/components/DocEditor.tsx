@@ -39,6 +39,8 @@ import {
   Type,
   Underline,
   Undo2,
+  ChevronUp,
+  Ellipsis,
 } from 'lucide-react';
 import { ApiError, api } from '../api';
 import { docToHtmlFile, docToMarkdownFile, docToPlainText, downloadBlob, fileNameFor } from '../lib/docFiles';
@@ -1082,6 +1084,8 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   // Download menu: Markdown, plain text and web page are made here; Word comes from the server
   // (after saving, so it has the latest text); PDF goes through the browser's print dialog.
   const [openMenuName, setOpenMenuName] = React.useState<'export' | 'settings' | null>(null);
+  /** On a phone: also show the tools that do not fit in the first row. */
+  const [allTools, setAllTools] = React.useState(false);
   const exportOpen = openMenuName === 'export';
   const settingsOpen = openMenuName === 'settings';
   const [exporting, setExporting] = React.useState(false);
@@ -1152,11 +1156,11 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     : t(lang, 'docSaved');
 
   const updatedLabel = new Date(savedRef.current.updated).toLocaleString(localeOf(lang), { dateStyle: 'medium', timeStyle: 'short' });
-  /** `block` marks what works on whole paragraphs, which a footnote does not have. */
-  const tool = (label: string, icon: React.ReactNode, onClick: () => void, on = false, block = false) => (
+  /** `block` marks what works on whole paragraphs, which a footnote does not have. `main` stays in view on a phone. */
+  const tool = (label: string, icon: React.ReactNode, onClick: () => void, on = false, block = false, main = false) => (
     <button
       type="button"
-      className={`doc-tool ${on ? 'active' : ''}`}
+      className={`doc-tool ${main ? 'main' : ''} ${on ? 'active' : ''}`}
       title={label}
       aria-label={label}
       aria-pressed={on}
@@ -1170,25 +1174,25 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
 
   return (
     <div className="doc-editor">
-      <div className="doc-toolbar" role="toolbar" aria-label={t(lang, 'docFormatting')}>
+      <div className={`doc-toolbar ${allTools ? 'all' : ''}`} role="toolbar" aria-label={t(lang, 'docFormatting')}>
         <div className="doc-tools">
-        {tool(t(lang, 'fmtUndo'), <Undo2 size={15} />, () => run('undo'))}
-        {tool(t(lang, 'fmtRedo'), <Redo2 size={15} />, () => run('redo'))}
+        {tool(t(lang, 'fmtUndo'), <Undo2 size={15} />, () => run('undo'), false, false, true)}
+        {tool(t(lang, 'fmtRedo'), <Redo2 size={15} />, () => run('redo'), false, false, true)}
         <span className="doc-tool-sep" />
         {tool(t(lang, 'fmtParagraph'), <Pilcrow size={15} />, () => setBlock('p'), active.block === 'p', true)}
         {tool(t(lang, 'fmtHeading1'), <Heading1 size={16} />, () => setBlock('h1'), active.block === 'h1', true)}
         {tool(t(lang, 'fmtHeading2'), <Heading2 size={16} />, () => setBlock('h2'), active.block === 'h2', true)}
         {tool(t(lang, 'fmtHeading3'), <Heading3 size={16} />, () => setBlock('h3'), active.block === 'h3', true)}
         <span className="doc-tool-sep" />
-        {tool(t(lang, 'fmtBold'), <Bold size={15} />, () => run('bold'), active.marks.bold)}
-        {tool(t(lang, 'fmtItalic'), <Italic size={15} />, () => run('italic'), active.marks.italic)}
+        {tool(t(lang, 'fmtBold'), <Bold size={15} />, () => run('bold'), active.marks.bold, false, true)}
+        {tool(t(lang, 'fmtItalic'), <Italic size={15} />, () => run('italic'), active.marks.italic, false, true)}
         {tool(t(lang, 'fmtUnderline'), <Underline size={15} />, () => run('underline'), active.marks.underline)}
         {tool(t(lang, 'fmtStrike'), <Strikethrough size={15} />, () => run('strikeThrough'), active.marks.strikeThrough)}
         {tool(t(lang, 'fmtCode'), <Code size={15} />, insertInlineCode)}
         <span className="doc-tool-sep" />
-        {tool(t(lang, 'fmtBullets'), <List size={15} />, () => run('insertUnorderedList'), active.marks.insertUnorderedList && !active.marks.checklist, true)}
+        {tool(t(lang, 'fmtBullets'), <List size={15} />, () => run('insertUnorderedList'), active.marks.insertUnorderedList && !active.marks.checklist, true, true)}
         {tool(t(lang, 'fmtNumbers'), <ListOrdered size={15} />, () => run('insertOrderedList'), active.marks.insertOrderedList, true)}
-        {tool(t(lang, 'fmtChecklist'), <CheckSquare size={15} />, toggleChecklist, active.marks.checklist, true)}
+        {tool(t(lang, 'fmtChecklist'), <CheckSquare size={15} />, toggleChecklist, active.marks.checklist, true, true)}
         <span className="doc-tool-sep" />
         {tool(t(lang, 'fmtQuote'), <Quote size={15} />, () => setBlock('blockquote'), active.block === 'blockquote', true)}
         {tool(t(lang, 'fmtCodeBlock'), <Code2 size={15} />, () => setBlock('pre'), active.block === 'pre', true)}
@@ -1199,6 +1203,17 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         {tool(t(lang, 'fmtClear'), <RemoveFormatting size={15} />, () => { run('removeFormat'); setBlock('p'); })}
         {!trashed && <MicButton className="doc-mic" onText={insertSpoken} keep />}
         </div>
+        <button
+          type="button"
+          className={`doc-tool main doc-more ${allTools ? 'active' : ''}`}
+          title={t(lang, 'more')}
+          aria-label={t(lang, 'more')}
+          aria-expanded={allTools}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => { setOpenMenuName(null); setAllTools((open) => !open); }}
+        >
+          {allTools ? <ChevronUp size={17} /> : <Ellipsis size={17} />}
+        </button>
         <div className="doc-actions">
         {roomForTwo && (
           <button
@@ -1213,7 +1228,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
             <BookOpen size={15} />
           </button>
         )}
-        <button type="button" className="doc-tool" title={t(lang, 'dlPrint')} aria-label={t(lang, 'dlPrint')} onClick={() => window.print()}>
+        <button type="button" className="doc-tool doc-print" title={t(lang, 'dlPrint')} aria-label={t(lang, 'dlPrint')} onClick={() => window.print()}>
           <Printer size={15} />
         </button>
         {trashed ? (

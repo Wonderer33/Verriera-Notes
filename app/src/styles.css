@@ -5038,6 +5038,7 @@ select.lang-chip:focus {
 }
 .doc-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 10px;
   padding: 6px 10px;
@@ -5067,10 +5068,11 @@ select.lang-chip:focus {
   margin: 0 5px;
   background: var(--border-strong);
 }
-/* Formatting wraps on its own, so page settings stay at the top right. */
+/* Formatting wraps on its own, so page settings stay at the top right. In a narrow pane they go under it. */
 .doc-tools, .doc-actions { display: flex; align-items: center; gap: 2px; }
-.doc-tools { flex: 1; min-width: 0; flex-wrap: wrap; }
-.doc-actions { flex-shrink: 0; }
+.doc-tools { flex: 1 1 260px; min-width: 0; flex-wrap: wrap; }
+.doc-actions { flex-shrink: 0; margin-left: auto; }
+.doc-more { display: none; }
 .doc-move select {
   position: absolute;
   inset: 0;
@@ -5235,6 +5237,26 @@ select.lang-chip:focus {
 .doc-save-state.error, .doc-save-state.conflict { color: var(--rose); }
 
 @media (max-width: 1020px) {
+  /* The most used tools fill one row. The others open under it, in the same columns. */
+  .doc-toolbar {
+    display: grid;
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 2px;
+    padding: 4px 6px;
+  }
+  .doc-tools, .doc-actions { display: contents; }
+  .doc-tool-sep, .doc-toolbar .doc-print { display: none; }
+  .doc-tool, .doc-tool.named { width: 100%; height: 40px; }
+  .doc-toolbar .doc-mic { width: 100%; align-self: center; }
+  .doc-tool svg { width: 18px; height: 18px; }
+  .doc-tool.named { justify-content: center; padding: 0; }
+  .doc-tool.named span { display: none; }
+  .doc-toolbar:not(.all) .doc-tool:not(.main, .doc-gear) { display: none; }
+  .doc-toolbar .main, .doc-toolbar .doc-mic { order: -2; }
+  .doc-toolbar .doc-more, .doc-toolbar .doc-gear { display: grid; order: -1; }
+  .doc-toolbar .doc-more { grid-column: 8; }
+  .doc-toolbar .doc-gear { grid-column: 9; }
+  .doc-restore-btn { grid-column: 1 / -1; justify-content: center; }
   .doc-scroll { padding: 18px 14px 48px; }
   .doc-page { padding-top: 40px; }
 }
@@ -5265,19 +5287,6 @@ select.lang-chip:focus {
     font-size: 13px;
     align-self: flex-start;
   }
-  .doc-toolbar {
-    gap: 2px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .doc-toolbar::-webkit-scrollbar { display: none; }
-  .doc-tools { flex: none; flex-wrap: nowrap; }
-  .doc-actions { display: contents; }
-  .doc-tool, .doc-tool.named { flex-shrink: 0; width: 34px; height: 34px; }
-  .doc-tool.named { justify-content: center; padding: 0; }
-  .doc-tool.named span { display: none; }
-  .doc-gear { position: sticky; right: -4px; background: var(--bg-rail); box-shadow: -8px 0 8px var(--bg-rail), 12px 0 0 var(--bg-rail); }
-  .doc-gear.active { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-rail); }
   .doc-scroll { padding: 0; background: var(--bg-surface); }
   .doc-page {
     border: 0;
