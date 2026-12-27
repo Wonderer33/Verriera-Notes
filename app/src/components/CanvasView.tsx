@@ -901,10 +901,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   const dropVoiceBox = (text: string, language: string): boolean => {
     if (!doc || conflict?.id === doc.id) return false;
     const vp = doc.viewport;
+    // On a phone, 360 would be off the screen.
+    const left = Math.min(360, Math.max(12, ((svgRef.current?.clientWidth || 1000) - 195 * vp.zoom) / 2));
     const node: CanvasNode = {
       id: `vb_${Date.now()}`,
       type: 'rect',
-      x: Math.round((-vp.x + 360) / vp.zoom),
+      x: Math.round((-vp.x + left) / vp.zoom),
       y: Math.round((-vp.y + 220) / vp.zoom),
       w: 195,
       h: 68,
