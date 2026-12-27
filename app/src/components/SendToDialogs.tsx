@@ -200,7 +200,7 @@ export function SendToDocDialog({ memo, lang, onClose, onToast }: {
     try {
       if (mode === 'new') {
         const res = await api.createDoc({ title: title.trim(), folder, body: text + '\n' });
-        onToast(t(lang, 'sentToDoc').replace('{title}', res.doc.title));
+        onToast(t(lang, 'sentToDoc').replace('{title}', () => res.doc.title));
         onClose();
         return;
       }
@@ -209,7 +209,7 @@ export function SendToDocDialog({ memo, lang, onClose, onToast }: {
         const body = doc.body.trimEnd() ? `${doc.body.trimEnd()}\n\n${text}\n` : `${text}\n`;
         try {
           await api.saveDoc(pick, { body, expectedUpdated: doc.updated });
-          onToast(t(lang, 'sentToDoc').replace('{title}', doc.title));
+          onToast(t(lang, 'sentToDoc').replace('{title}', () => doc.title));
           onClose();
           return;
         } catch (err) {

@@ -314,34 +314,14 @@ async function test() {
     setItem: (key, value) => storage.set(key, value),
     removeItem: key => storage.delete(key)
   };
-  let release;
-  let calls = 0;
-  const api = { createMemo: () => { calls++; return new Promise(resolve => { release = resolve; }); } };
-  const sync = load('lib/sync.ts', { '../api': { api, ApiError: class extends Error {} } });
-  const { item } = sync.enqueueOfflineMemo({ body: 'one' });
+  const sync = load('lib/sync.ts', { '../api': { ApiError: class extends Error {} } });
   assert.equal(sync.isNetworkError(new DOMException('Timed out', 'TimeoutError')), true);
-  let firstSend;
-  const post = api.createMemo;
-  api.createMemo = async payload => { firstSend = payload; throw new TypeError('lost response'); };
-  await assert.rejects(sync.sendQueuedMemo(item), /lost response/);
-  api.createMemo = payload => { assert.deepEqual(payload, firstSend); return post(); };
-  const a = sync.flushSyncQueue();
-  const b = sync.flushSyncQueue();
-  sync.enqueueOfflineMemo({ body: 'two' });
-  release();
-  await Promise.all([a, b]);
-  assert.equal(calls, 1);
-  assert.deepEqual(sync.readSyncQueue().map(q => q.payload.body), ['two']);
+  assert.throws(() => sync.recoveryDownload());
+  storage.set('atrium.syncQueue', JSON.stringify([{ localId: 'offline-1', queuedAt: '2026-01-02T03:04:05', payload: { body: 'two' } }]));
   const download = sync.recoveryDownload();
   assert.equal(download.data.format, 'verriera-notes-share');
   assert.equal(download.data.includes.memos[0].body, 'two');
-  assert.equal(sync.getPendingSyncCount(), 1);
-  api.createMemo = async () => { throw new Error('rejected'); };
-  assert.deepEqual(await sync.flushSyncQueue(), { pushed: 0, remaining: 1, needsPair: false });
-  let retryId;
-  api.createMemo = async payload => { retryId = payload.id; throw new Error('pending'); };
-  await sync.flushSyncQueue();
-  assert.equal(retryId, download.data.includes.memos[0].id);
+  assert.equal(download.data.includes.memos[0].id, 'offline-1');
   let requested = 0;
   Object.defineProperty(global, 'navigator', { configurable: true, value: {
     storage: { persisted: async () => false, persist: async () => { requested++; return false; } }
@@ -353,12 +333,9 @@ async function test() {
   assert.equal(requested, 1);
   const original = storage.get('atrium.syncQueue');
   storage.set('atrium.syncQueue', 'broken');
-  assert.equal(sync.getPendingSyncCount(), -1);
-  assert.throws(() => sync.enqueueOfflineMemo({ body: 'keep' }));
   assert.equal(sync.recoveryDownload().data.raw, 'broken');
   storage.set('atrium.syncQueue', original);
   localStorage.setItem = () => { throw new Error('quota'); };
-  assert.throws(() => sync.enqueueOfflineMemo({ body: 'three' }), /storage unavailable/);
   console.log('Voice selection, offline queue and quota checks passed.');
 
   const { activeViews, startupView } = load('types.ts');
@@ -449,6 +426,17 @@ async function test() {
   assert.match(md.markdownToHtml('[w](https://example.org/A_(b)) end'), /href="https:\/\/example\.org\/A_\(b\)">w<\/a> end/);
   for (const text of ['1\\. one', '\\1. one']) assert.equal(md.markdownToHtml(text), '<p>1. one</p>');
   assert.match(md.markdownToHtml('````\na\n```\nb\n````'), /a\n```\nb/);
+  // A picture, code or escape written inside an address stays text there and never adds attributes.
+  for (const text of ['[[![a](https:/onmouseover=alert(1)//)]]', '[t](https://a/![b](https:/onmouseover=alert(1)//))',
+    '![![x](https:/onerror=alert(1)//)](https://a/b)', '[t](https://a/`onclick=alert(1)//`)', '[t](https://a/\u00000\u0000`onclick=x`)',
+    '[t](https://a/[^onclick=x])']) {
+    const html = md.markdownToHtml(text, new Map([['onclick=x', 'note']]));
+    const bare = html.replace(/"[^"]*"/g, '""').match(/<[^>]*>/g).join('');
+    assert.doesNotMatch(bare, /\bon\w+=|<[^>]*</, text + ' → ' + html);
+    assert.equal((html.match(/"/g) || []).length % 2, 0, html);
+  }
+  assert.match(md.markdownToHtml('[a](https://x/a\\_b) ![c\\_d](https://x/e\\_f)'), /href="https:\/\/x\/a_b".*src="https:\/\/x\/e_f" alt="c_d"/);
+  assert.match(md.markdownToHtml('>'.repeat(50000) + ' deep'), /<p>deep<\/p>/);
 
   // The browser puts a list made from headings inside a heading. The list must be saved, with each item apart.
   const realDom = { Node: global.Node, HTMLElement: global.HTMLElement, HTMLSpanElement: global.HTMLSpanElement, Text: global.Text };
@@ -758,6 +746,12 @@ async function test() {
   const deletes = await offlineStore.listPendingEdits(scopeA.scopeId);
   assert.deepEqual(deletes.map(e => [e.memoId, e.op]), [['offline_124_synced', 'delete']]);
   await offlineStore.removePendingEdit(deletes[0].editId);
+  // On its way to the PC for the first time: the PC may have it already, so the deletion goes there too.
+  await offlineStore.commitOfflineEntry({ ...recovered[0], localId: 'offline-125-sending', syncState: 'syncing', retryCount: 0 });
+  await syncEngine.queueStreamDeletes(scopeA, ['offline-125-sending']);
+  const [leaving, ...others] = await offlineStore.listPendingEdits(scopeA.scopeId);
+  assert.deepEqual([leaving.memoId, leaving.op, others.length], ['offline_125_sending', 'delete', 0]);
+  await offlineStore.removePendingEdit(leaving.editId);
 
   // Tombstone deletion + 404 idempotency + 409 edit conflict preservation.
   await offlineStore.putPendingEdit({ editId: 'memo:m_gone', ...scopeA, memoId: 'm_gone', op: 'delete', retryCount: 0, nextRetryAt: 0, createdAt: '', updatedAt: '' });

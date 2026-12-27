@@ -1,6 +1,6 @@
 # Privacy policy for Verriera Notes
 
-Last updated: December 22, 2026
+Last updated: December 28, 2026
 
 Verriera Notes keeps your notes on your own computer. There is no account, no advertising and no tracking, and the developers do not receive or collect your notes, recordings or any other personal information.
 
@@ -22,6 +22,7 @@ Only when you use one of these features:
 - **Browser dictation:** your browser may send your voice to its speech service, such as Google's or Microsoft's.
 - **Reading aloud:** some browser voices send the text to an online service.
 - **Link previews** (off until you turn them on): the app contacts the linked website, and services such as YouTube or X, to load a title, text and picture. Asking for video captions contacts YouTube.
+- **Pictures from the web:** if an entry or document holds a picture by its web address, your browser loads it from that website when you view the text. This includes text that you import from someone else.
 - **Links you open** go to that website in your browser.
 - **Phone access** (off until you turn it on): your notes travel between your PC and the phones you pair with a PIN. On ordinary Wi-Fi this connection is not encrypted, so use it only on a network you trust.
 - **Local speech recognition** (an optional add-on): installing it downloads software from the Python Package Index, and the first use downloads a speech model from Hugging Face. Your recordings stay on your PC.

@@ -1338,7 +1338,7 @@ export function App() {
     const res = await api.updateChannel(ch.id, { category: categoryId, archived: false });
     setChannelsDoc(res.channelsDoc);
     const catName = channelsDoc.categories.find((c) => c.id === categoryId)?.name || categoryId;
-    showToast(t(lang, 'toastMovedRoom').replace('{room}', ch.name).replace('{category}', catName));
+    showToast(t(lang, 'toastMovedRoom').replace('{room}', () => ch.name).replace('{category}', () => catName));
   });
 
   // To-do lists: a room at the top of a section, and whether the section's tasks show on Home.
@@ -1456,7 +1456,7 @@ export function App() {
     setStats(res.stats);
     setActiveChannelId(res.channel.id);
     setView('stream');
-    showToast(t(lang, 'toastForked').replace('{room}', ch.name).replace('{copy}', res.channel.name).replace('{n}', String(res.memos.length)));
+    showToast(t(lang, 'toastForked').replace('{room}', () => ch.name).replace('{copy}', res.channel.name).replace('{n}', String(res.memos.length)));
   };
 
   const handleToggleArchiveChannel = guarded(async (ch: Channel) => {
@@ -1486,13 +1486,13 @@ export function App() {
     rawServerMemosRef.current = rawServerMemosRef.current.filter((m) => !delSet.has(m.id));
     void refreshLocalState();
     setStats(res.stats);
-    showToast(t(lang, 'toastCleared').replace('{room}', ch.name));
+    showToast(t(lang, 'toastCleared').replace('{room}', () => ch.name));
   });
 
   const handleCopyChannelMarkdown = guarded(async (ch: Channel) => {
     const res = await api.exportChannel(ch.id);
     await navigator.clipboard.writeText(res.markdown);
-    showToast(t(lang, 'toastCopiedMd').replace('{room}', ch.name));
+    showToast(t(lang, 'toastCopiedMd').replace('{room}', () => ch.name));
   });
 
   const handleDownloadChannelMarkdown = guarded(async (ch: Channel) => {
@@ -1502,7 +1502,8 @@ export function App() {
     a.href = URL.createObjectURL(blob);
     a.download = res.filename;
     a.click();
-    showToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    showToast(t(lang, 'toastDownloaded').replace('{name}', () => res.filename));
   });
 
   const handleConfirmDeleteChannel = guarded(async (purge: boolean) => {
@@ -1605,8 +1606,8 @@ export function App() {
         return next;
       });
       const toastMsg = movedCount > 0
-        ? t(lang, 'deletedCategoryMovedToast').replace('{name}', cat.name).replace('{target}', fallback.name)
-        : t(lang, 'deletedCategoryToast').replace('{name}', cat.name);
+        ? t(lang, 'deletedCategoryMovedToast').replace('{name}', () => cat.name).replace('{target}', () => fallback.name)
+        : t(lang, 'deletedCategoryToast').replace('{name}', () => cat.name);
       showToast(toastMsg);
     } catch (err: any) {
       showToast(err?.message || t(lang, 'actionFailed'));
@@ -1757,7 +1758,7 @@ export function App() {
     await refreshNotes();
     setActiveNoteId(created.note.id);
     setView('brain');
-    showToast(t(lang, 'toastCreatedNote').replace('{name}', target));
+    showToast(t(lang, 'toastCreatedNote').replace('{name}', () => target));
   });
 
   const handlePromoteToNote = guarded(async (memo: Memo) => {
@@ -1773,7 +1774,7 @@ export function App() {
     await refreshNotes();
     setActiveNoteId(res.note.id);
     setView('brain');
-    showToast(t(lang, 'toastPromoted').replace('{name}', res.note.title));
+    showToast(t(lang, 'toastPromoted').replace('{name}', () => res.note.title));
   });
 
   const handleSendToCanvas = (memo: Memo) => {
@@ -1808,7 +1809,7 @@ export function App() {
         includeAttachments: true,
       });
       if (!await downloadSharePack(res, lang)) return;
-      showToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
+      showToast(t(lang, 'toastDownloaded').replace('{name}', () => res.filename));
     } catch (err: any) {
       showToast(err.message || t(lang, 'exportFailed'));
     }
@@ -1988,8 +1989,8 @@ export function App() {
       }}
       onDrop={(e) => {
         const file = e.dataTransfer.files?.[0];
+        if (file) e.preventDefault(); // Or the browser leaves the app to show the file.
         if (file && /\.(verriera-notes|atrium)\.json$/i.test(file.name)) {
-          e.preventDefault();
           file.text().then((txt) => {
             try {
               const parsed = JSON.parse(txt);
@@ -2687,7 +2688,7 @@ export function App() {
             </div>
           </div>
 
-          <div className="drawer-section" style={{ marginTop: 'auto' }}>
+          {vaultPath && <div className="drawer-section" style={{ marginTop: 'auto' }}>
             <h3>{t(lang, 'llmVault')}</h3>
             <button
               type="button"
@@ -2696,7 +2697,7 @@ export function App() {
             >
               <FolderOpen size={13} /> {t(lang, 'openVaultFolder')}
             </button>
-          </div>
+          </div>}
         </aside>
       )}
 
@@ -2776,7 +2777,7 @@ export function App() {
             y={ctxMenu.y}
             onClose={() => setCtxMenu(null)}
             onOpenNewWindow={(c) => window.open(`${window.location.origin}/?channel=${encodeURIComponent(c.id)}`, '_blank', 'width=1180,height=820')}
-            onOpenInExplorer={(c) => api.openVault(c.id).catch((e) => showToast(e.message))}
+            onOpenInExplorer={vaultPath ? (c) => api.openVault(c.id).catch((e) => showToast(e.message)) : undefined}
             onCopyMarkdown={handleCopyChannelMarkdown}
             onDownloadMarkdown={handleDownloadChannelMarkdown}
             onShare={() => {

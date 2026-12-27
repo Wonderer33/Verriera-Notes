@@ -543,6 +543,7 @@ export const FR: Record<MessageKey, string> = {
   docSaveFailed: "Pas encore enregistré, nouvel essai…",
   docConflict: "Ce document a été modifié sur un autre appareil pendant que vous écriviez.",
   docConflictShort: "Modifié ailleurs",
+  docConflictCopy: "« {title} » a été modifié ou supprimé sur un autre appareil. Ce que vous avez écrit est enregistré dans un document séparé.",
   docLoadLatest: "Charger la dernière version",
   docKeepMine: "Garder la mienne",
   docWords: "{n} mots",

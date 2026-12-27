@@ -131,31 +131,34 @@ export const footnoteToMarkdown = (el: Node) => inlineMd(el).split('\n').map((l)
 let knownNotes: DocNotes | undefined;
 
 function inlineToHtml(src: string): string {
-  const tokens: string[] = [];
-  const hold = (html: string) => `\u0000${tokens.push(html) - 1}\u0000`;
+  const tokens: { html: string; text: string }[] = [];
+  const hold = (html: string, text: string) => `\u0000${tokens.push({ html, text }) - 1}\u0000`;
+  // The plain text of a piece that can hold tokens. An attribute takes only this: the HTML of a token
+  // inside it (a picture written in a link's address, say) would end the attribute and add others.
+  const plain = (part: string) => part.replace(/\u0000(\d+)\u0000/g, (_m, i) => tokens[Number(i)].text);
 
   // A number at the start of a line was once kept from becoming a list with "\1." instead of "1\.".
-  let s = src.replace(/^(\s*)\\(?=\d{1,9}[.)]\s)/gm, '$1');
+  let s = src.replace(/\u0000/g, '').replace(/^(\s*)\\(?=\d{1,9}[.)]\s)/gm, '$1');
   // Code spans keep their content literally.
-  s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_m, _t, code) => hold(`<code>${escHtml(code.replace(/^ (.*) $/s, '$1'))}</code>`));
+  s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (m, _t, code) => hold(`<code>${escHtml(code.replace(/^ (.*) $/s, '$1'))}</code>`, m));
   // Backslash escapes.
-  s = s.replace(/\\([\\`*_{}\[\]()#+\-.!~<>|])/g, (_m, ch) => hold(escHtml(ch)));
+  s = s.replace(/\\([\\`*_{}\[\]()#+\-.!~<>|])/g, (_m, ch) => hold(escHtml(ch), ch));
   // Images, links and wikilinks become single tokens; their text is formatted on its own.
   s = s.replace(IMAGE_RE, (m, alt, url) => {
-    const ok = safeImageSrc(url);
-    return ok ? hold(`<img src="${escHtml(ok)}" alt="${escHtml(alt)}">`) : hold(escHtml(m));
+    const ok = safeImageSrc(plain(url));
+    return hold(ok ? `<img src="${escHtml(ok)}" alt="${escHtml(plain(alt))}">` : escHtml(m), plain(m));
   });
-  s = s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (_m, target, alias) =>
-    hold(`<span class="doc-wikilink" contenteditable="false" data-target="${escHtml(target.trim())}">${escHtml((alias || target).trim())}</span>`));
-  if (knownNotes?.size) s = s.replace(NOTE_REF_RE, (m, label) => (knownNotes!.has(label) ? hold(footnoteMark(label)) : m));
+  s = s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g, (m, target, alias) =>
+    hold(`<span class="doc-wikilink" contenteditable="false" data-target="${escHtml(plain(target).trim())}">${escHtml((alias || target).trim())}</span>`, plain(m)));
+  if (knownNotes?.size) s = s.replace(NOTE_REF_RE, (m, label) => (knownNotes!.has(label) ? hold(footnoteMark(label), m) : m));
   s = s.replace(LINK_RE, (m, text, url) => {
-    const ok = safeHref(url);
-    return ok ? hold(`<a href="${escHtml(ok)}">${formatEmphasis(escHtml(text))}</a>`) : hold(escHtml(m));
+    const ok = safeHref(plain(url));
+    return hold(ok ? `<a href="${escHtml(ok)}">${formatEmphasis(escHtml(text))}</a>` : escHtml(m), plain(m));
   });
   s = formatEmphasis(escHtml(s).replace(APP_NAME_RE, '<span spellcheck="false">$&</span>'));
   // Restore tokens (they can nest, so repeat until none are left).
   for (let guard = 0; guard < 5 && s.includes('\u0000'); guard++) {
-    s = s.replace(/\u0000(\d+)\u0000/g, (_m, i) => tokens[Number(i)]);
+    s = s.replace(/\u0000(\d+)\u0000/g, (_m, i) => tokens[Number(i)].html);
   }
   return s;
 }
@@ -180,7 +183,9 @@ function startsBlock(line: string): boolean {
   return FENCE_RE.test(line) || HEADING_RE.test(line) || HR_RE.test(line) || /^\s{0,3}>/.test(line) || LIST_RE.test(line) || /^\s*\|/.test(line);
 }
 
-function parseBlocks(lines: string[]): string {
+function parseBlocks(lines: string[], quote = 0): string {
+  // Quotes in quotes, `quote` levels deep. After 20, all further marks count as one.
+  const mark = quote < 20 ? /^\s{0,3}>\s?/ : /^(\s{0,3}>)+\s?/;
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -213,8 +218,8 @@ function parseBlocks(lines: string[]): string {
     }
     if (/^\s{0,3}>/.test(line)) {
       const inner: string[] = [];
-      while (i < lines.length && /^\s{0,3}>/.test(lines[i])) inner.push(lines[i++].replace(/^\s{0,3}>\s?/, ''));
-      out.push(`<blockquote>${parseBlocks(inner)}</blockquote>`);
+      while (i < lines.length && /^\s{0,3}>/.test(lines[i])) inner.push(lines[i++].replace(mark, ''));
+      out.push(`<blockquote>${parseBlocks(inner, quote + 1)}</blockquote>`);
       continue;
     }
     if (LIST_RE.test(line)) {

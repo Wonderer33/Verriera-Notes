@@ -361,7 +361,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     saves.listen({
       onChange,
       onSaved: onCanvasesChanged,
-      onError: (failedDoc, err) => onToast(t(lang, 'saveFailedNamed').replace('{name}', failedDoc.title).replace('{error}', err.message)),
+      onError: (failedDoc, err) => onToast(t(lang, 'saveFailedNamed').replace('{name}', () => failedDoc.title).replace('{error}', err.message)),
       onNewer: (next) => {
         if (next.id !== currentId) return true;
         if (editingId || (dragRef.current && dragRef.current.mode !== 'pan')) return false;
@@ -455,8 +455,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   // The arrows tied to a removed shape go with it.
   const removeNodes = (ids: Set<string>) => {
-    if (!doc) return;
-    commitNodes(doc.nodes.filter((n) => !ids.has(n.id) && !(n.fromId && ids.has(n.fromId)) && !(n.toId && ids.has(n.toId))));
+    // From the newest shapes, not those of the last drawing: a fast eraser removes several in between.
+    commitNodes((nodes) => nodes.filter((n) => !ids.has(n.id) && !(n.fromId && ids.has(n.fromId)) && !(n.toId && ids.has(n.toId))));
   };
 
   const deleteSelected = () => {
@@ -973,7 +973,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       await saves.flush(true); // the pack is made from the saved file
       const res = await api.shareExport({ title: doc.title, canvases: [doc.id] });
       if (!await downloadSharePack(res, lang)) return;
-      onToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
+      onToast(t(lang, 'toastDownloaded').replace('{name}', () => res.filename));
     } catch (err: any) {
       onToast(err.message);
     }
@@ -1634,6 +1634,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
             >
               <g transform={`translate(${vp.x},${vp.y}) scale(${vp.zoom})`}>
                 {shapes}

@@ -142,6 +142,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
   const timerRef = React.useRef<number | null>(null);
   const savingRef = React.useRef<Promise<void> | null>(null);
   const conflictRef = React.useRef(false);
+  const toldRef = React.useRef(false); // that a closed doc is not saved yet
 
   const refreshCounts = React.useCallback(() => {
     const text = editorRef.current?.innerText || '';
@@ -185,7 +186,26 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const currentBody = () => (editorRef.current ? joinFootnotes(htmlToMarkdown(editorRef.current), notesRef.current) : savedRef.current.body);
+  // The text when the editor closed with changes to save. React clears editorRef before that save can read it.
+  const closedBodyRef = React.useRef<string | null>(null);
+  const currentBody = () => (editorRef.current
+    ? joinFootnotes(htmlToMarkdown(editorRef.current), notesRef.current)
+    : closedBodyRef.current ?? savedRef.current.body);
+  React.useLayoutEffect(() => () => {
+    // Not for a doc that was only read: its Markdown may be written in another way, and must stay as it is.
+    if (timerRef.current || savingRef.current) closedBodyRef.current = currentBody();
+  }, []);
+
+  /** The doc was changed or deleted elsewhere, and this editor is closed, so nobody can choose: keep both. */
+  const saveAsCopy = async (title: string, folder: string, body: string): Promise<boolean> => {
+    try {
+      onSaved((await api.createDoc({ title: `${title} (2)`, folder, body })).doc);
+      onToast(fill(t(lang, 'docConflictCopy'), { title }));
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const save = React.useCallback(async (force = false): Promise<void> => {
     if (trashed || conflictRef.current) return;
@@ -214,11 +234,16 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
         if (theirs && theirs.title === sent.title && !!theirs.noTitle === sent.noTitle && sameText(theirs.body, body)) {
           // This text did arrive before; only the reply was lost.
           done(theirs);
-        } else if (theirs) {
+        } else if (theirs && editorRef.current) {
           conflictRef.current = true;
           setConflictDoc(theirs);
           setState('conflict');
+        } else if (!editorRef.current && err instanceof ApiError && (theirs || err.status === 404)
+          && await saveAsCopy(sent.title, theirs?.folder || '', body)) {
+          conflictRef.current = true; // Nothing is left to save here.
         } else {
+          if (!editorRef.current && !toldRef.current) onToast(t(lang, 'docSaveFailed'));
+          toldRef.current = !editorRef.current;
           setState('error');
           if (timerRef.current) window.clearTimeout(timerRef.current);
           timerRef.current = window.setTimeout(() => void save(), 5000);
@@ -254,7 +279,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ title: nameNow(), noTitle: noTitleRef.current, body, expectedUpdated: savedRef.current.updated }),
-        });
+        }).catch(() => {});
       } catch { /* the next visit shows the last saved version */ }
     };
     const onVisibility = () => { if (document.hidden) void saveRef.current(); };

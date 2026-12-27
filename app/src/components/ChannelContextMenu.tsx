@@ -36,7 +36,8 @@ interface ChannelContextMenuProps {
   y: number;
   onClose: () => void;
   onOpenNewWindow: (ch: Channel) => void;
-  onOpenInExplorer: (ch: Channel) => void;
+  /** Only on the PC that holds the vault. */
+  onOpenInExplorer?: (ch: Channel) => void;
   onCopyMarkdown: (ch: Channel) => void;
   onDownloadMarkdown: (ch: Channel) => void;
   onShareRoom: (ch: Channel) => void;
@@ -113,7 +114,7 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
       if (!channel || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = keyLetter(e);
       if (sub === 'open' && (k === '1' || k === '2' || k === '3')) {
-        (k === '1' ? onOpenNewWindow : k === '2' ? onOpenInExplorer : onCopyMarkdown)(channel);
+        (k === '1' ? onOpenNewWindow : k === '2' ? onOpenInExplorer : onCopyMarkdown)?.(channel);
         onClose();
       } else if (k === 'p') { onTogglePin(channel); onClose(); }
       else if (k === 'u') { onToggleUnread(channel); onClose(); }
@@ -164,11 +165,11 @@ export const ChannelContextMenu: React.FC<ChannelContextMenuProps> = ({
                 <span>{t(lang, 'newWindow')}</span>
                 <span className="ctx-key">1</span>
               </button>
-              <button type="button" className="ctx-item" onClick={() => { onOpenInExplorer(channel); onClose(); }}>
+              {onOpenInExplorer && <button type="button" className="ctx-item" onClick={() => { onOpenInExplorer(channel); onClose(); }}>
                 <FolderOpen size={13} className="ctx-ico" />
                 <span>{t(lang, 'explorerVault')}</span>
                 <span className="ctx-key">2</span>
-              </button>
+              </button>}
               <button type="button" className="ctx-item" onClick={() => { onCopyMarkdown(channel); onClose(); }}>
                 <Copy size={13} className="ctx-ico" />
                 <span>{t(lang, 'copyMd')}</span>

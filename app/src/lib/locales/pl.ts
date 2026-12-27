@@ -546,6 +546,7 @@ export const PL: Record<MessageKey, string> = {
   docSaveFailed: "Jeszcze nie zapisano, ponawiam…",
   docConflict: "Ten dokument zmienił się na innym urządzeniu w trakcie Twojego pisania.",
   docConflictShort: "Zmieniono gdzie indziej",
+  docConflictCopy: "Dokument „{title}” został zmieniony lub usunięty na innym urządzeniu. Twój tekst zapisano jako osobny dokument.",
   docLoadLatest: "Wczytaj najnowszą wersję",
   docKeepMine: "Zachowaj moją",
   docWords: "Słowa: {n}",

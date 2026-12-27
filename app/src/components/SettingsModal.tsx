@@ -798,9 +798,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <StoragePanel lang={lang} host={!!vaultPath} />
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={() => api.openVault().catch((e) => onToast(e.message))}>
+                  {vaultPath && <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={() => api.openVault().catch((e) => onToast(e.message))}>
                     <FolderOpen size={13} /> {t(lang, 'openVaultBtn')}
-                  </button>
+                  </button>}
                   <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={onCopyLlmBundle}>
                     <Copy size={13} /> {t(lang, 'copyLlmBtn')}
                   </button>

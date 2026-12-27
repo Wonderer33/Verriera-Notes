@@ -124,7 +124,7 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
         includeAttachments: includeAssets,
       });
       if (!await downloadSharePack(res, lang)) return;
-      onToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
+      onToast(t(lang, 'toastDownloaded').replace('{name}', () => res.filename));
       onClose();
     } catch (err: any) {
       onToast(err.message || t(lang, 'exportFailed'));

@@ -495,8 +495,8 @@ export async function commitStreamDeletes(scope: ScopeIdentity, ids: string[]): 
           if (current.result.scopeId !== scope.scopeId) return tx.abort();
           entries.delete(id);
           tx.objectStore('audioBlobs').delete(id);
-          // Never tried means it cannot be on the PC. After a try the answer may have been lost, so delete it there too.
-          if (!current.result.retryCount) return;
+          // Never tried means it cannot be on the PC. After a try, or during one, the PC may have it, so delete it there too.
+          if (!current.result.retryCount && current.result.syncState !== 'syncing') return;
         }
         const memoId = id.startsWith('offline-') ? memoKeyLocal(id) : id;
         const editId = 'memo:' + memoId;

@@ -517,7 +517,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
     setSubmitting(true);
     try {
       if (settings.streamOrder === 'chat') forceScrollBottomRef.current = true;
-      if (clips.length && activeVoiceEngine !== 'cloud') {
+      // With cloud speech these are recordings it could not transcribe. They are sent as recordings.
+      if (clips.length) {
         const sentClips = clips;
         let voiceClip: File;
         try {
@@ -583,7 +584,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
       try {
         const uploaded = await api.uploadFile(file);
         setAttachments((prev) => [...prev, uploaded]);
-        onToast(t(lang, 'attachedFile').replace('{name}', uploaded.name));
+        onToast(t(lang, 'attachedFile').replace('{name}', () => uploaded.name));
       } catch (err: any) {
         onToast(err.message || t(lang, 'uploadFailed'));
       }
@@ -914,24 +915,26 @@ export const StreamView: React.FC<StreamViewProps> = ({
       return;
     }
 
-    // Explicit cloud Whisper API engine keeps existing behavior: one clip, transcribed into the text.
+    // Explicit cloud Whisper API engine: transcribed into the text, together with recordings that failed before.
     setTranscribing(true);
-    setClips([file]);
-    try { await clipDraft(draftKey, [file]); } catch { setVolatile(true); }
-    // Clearing the clip in the same update as the transcript lets the text draft be stored first.
-    const finish = () => setClips([]);
+    const staged = [...clipsRef.current, file];
+    setClips(staged);
+    try { await clipDraft(draftKey, staged); } catch { setVolatile(true); }
+    // Clearing the clips in the same update as the transcript lets the text draft be stored first.
+    const finish = () => setClips(prev => prev.filter(clip => !staged.includes(clip)));
     try {
-      const res = await api.cloudTranscribe(file, {
+      const voice = await joinClips(staged).catch(() => { throw new Error(t(lang, 'joinClipsFailed')); });
+      const res = await api.cloudTranscribe(voice, {
         language: settings.whisperLanguage,
         save: settings.saveAudioClips,
-        filename: file.name,
+        filename: voice.name,
       });
       if (res.text) {
         setDraft((prev) => (prev ? `${prev.trim()}\n${res.text}` : res.text));
         if (res.audioUrl) setPendingAudioUrl(res.audioUrl);
         if (res.language) setPendingLang(res.language);
         finish();
-        onToast(t(lang, 'transcribedFile').replace('{name}', file.name).replace('{language}', res.language.toUpperCase()).replace('{seconds}', String(res.elapsed)));
+        onToast(t(lang, 'transcribedFile').replace('{name}', () => file.name).replace('{language}', res.language.toUpperCase()).replace('{seconds}', String(res.elapsed)));
       }
       if (!res.text) onToast(t(lang, 'micNothing'));
       if (res.truncated) onToast(t(lang, 'localTruncated'));
@@ -1009,7 +1012,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
         includeAttachments: true,
       });
       if (!await downloadSharePack(res, lang)) return;
-      onToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
+      onToast(t(lang, 'toastDownloaded').replace('{name}', () => res.filename));
     } catch (err: any) {
       onToast(err.message);
     }
@@ -1018,14 +1021,29 @@ export const StreamView: React.FC<StreamViewProps> = ({
     setEditingId(memo.id);
     setEditBody(memo.body);
   };
-  const saveEdit = async (memo: Memo) => {
+  /** Saves a change to an entry. If that fails it says why, and the caller keeps its box open with the text. */
+  const saveEntry = async (id: string, patch: Partial<Memo>, done = ''): Promise<boolean> => {
     try {
-      await onUpdateMemo(memo.id, { body: editBody });
-      setEditingId(null);
+      await onUpdateMemo(id, patch);
+      if (done) onToast(done);
+      return true;
     } catch (err: any) {
-      // Keep the box open, so the text is not lost.
       onToast(err?.message || t(lang, 'actionFailed'));
+      return false;
     }
+  };
+  const saveEdit = async (memo: Memo) => {
+    if (await saveEntry(memo.id, { body: editBody })) setEditingId(null);
+  };
+  const saveHighlight = async (memo: Memo) => {
+    const highlight = {
+      id: `hl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      quote: hlQuote.trim(),
+      note: hlNote.trim() || undefined,
+      timestamp: hlTimestamp.trim() || undefined,
+      url: hlUrl,
+    };
+    if (await saveEntry(memo.id, { highlights: [...(memo.highlights || []), highlight] }, t(lang, 'highlightSaved'))) setHlTargetId(null);
   };
   const copyAndTell = async (text: string) => {
     if (await copyToClipboard(text)) onToast(t(lang, 'copied'));
@@ -1083,13 +1101,13 @@ export const StreamView: React.FC<StreamViewProps> = ({
     const roomId = todoTarget(channels, memo.channel);
     const task = entryText(memo).replace(/^- \[[ xX]\]\s*/gm, '').replace(/\s+/g, ' ').trim();
     if (await copyEntryTo(memo, roomId, `- [ ] ${task}`, 'task', false)) {
-      onToast(t(lang, 'sentToTodo').replace('{room}', roomName(roomId)));
+      onToast(t(lang, 'sentToTodo').replace('{room}', () => roomName(roomId)));
     }
   };
   const moveEntryTo = async (memo: Memo, room: string) => {
     try {
       await onUpdateMemo(memo.id, { channel: room });
-      onToast(t(lang, 'movedToRoom').replace('{room}', roomName(room)));
+      onToast(t(lang, 'movedToRoom').replace('{room}', () => roomName(room)));
     } catch (err: any) {
       onToast(err.message);
     }
@@ -1105,7 +1123,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
           run: () => {
             if (move) void moveEntryTo(memo, c.id);
             else void copyEntryTo(memo, c.id, entryText(memo) || memo.body, memo.kind).then((ok) => {
-              if (ok) onToast(t(lang, 'copiedToRoom').replace('{room}', roomName(c.id)));
+              if (ok) onToast(t(lang, 'copiedToRoom').replace('{room}', () => roomName(c.id)));
             });
           },
         }))
@@ -1143,7 +1161,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
     if (items.length && items[items.length - 1] !== 'sep') items.push('sep');
     items.push(
       { key: 'edit', label: t(lang, 'edit'), icon: <Edit3 size={14} />, run: () => startEdit(memo) },
-      { key: 'pin', label: t(lang, memo.pinned ? 'unpin' : 'pin'), icon: <Pin size={14} />, run: () => void onUpdateMemo(memo.id, { pinned: !memo.pinned }) },
+      { key: 'pin', label: t(lang, memo.pinned ? 'unpin' : 'pin'), icon: <Pin size={14} />, run: () => void saveEntry(memo.id, { pinned: !memo.pinned }) },
     );
     if (settings.ttsEnabled !== false) {
       const speaking = speakingId === memo.id;
@@ -1244,7 +1262,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 try { return await onCreateMemo({ channel: todoRoom.id, body, kind: 'task' }); }
                 catch (err: any) { onToast(err.message); return false; }
               }}
-              onUpdateMemo={onUpdateMemo} onDeleteMemo={onDeleteMemo}
+              onUpdateMemo={async (id, patch) => { await saveEntry(id, patch); }} onDeleteMemo={onDeleteMemo}
               onShowHome={(show) => onShowTasksHome(todoRoom.category, show)}
               onOpenChannel={onOpenChannel} onWikilink={onWikilink} onTag={onTag} />
           )}
@@ -1365,7 +1383,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                             type="button"
                             className="memo-act-btn"
                             title={memo.pinned ? t(lang, 'unpin') : t(lang, 'pin')}
-                            onClick={() => onUpdateMemo(memo.id, { pinned: !memo.pinned })}
+                            onClick={() => void saveEntry(memo.id, { pinned: !memo.pinned })}
                           >
                             <Pin size={13.5} />
                           </button>
@@ -1466,7 +1484,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                               onChannel={onOpenChannel}
                               onToggleTask={(lineIdx) => {
                                 const nextBody = toggleTaskLine(memo.body, lineIdx);
-                                onUpdateMemo(memo.id, { body: nextBody });
+                                void saveEntry(memo.id, { body: nextBody });
                               }}
                             />
                           )}
@@ -1567,9 +1585,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                       type="button"
                                       className="btn btn-primary"
                                       style={{ height: 26 }}
-                                      onClick={() =>
-                                        onUpdateMemo(memo.id, { transcriptCorrection: editTrText.trim() || null }).then(() => setEditingTrId(null))
-                                      }
+                                      onClick={async () => {
+                                        if (await saveEntry(memo.id, { transcriptCorrection: editTrText.trim() || null })) setEditingTrId(null);
+                                      }}
                                     >
                                       <Check size={12} /> {t(lang, 'save')}
                                     </button>
@@ -1640,8 +1658,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                       preferredCaptionLang={settings.whisperLanguage}
                                       onAddHighlight={(hl) => {
                                         const next = [...(memo.highlights || []), hl];
-                                        onUpdateMemo(memo.id, { highlights: next });
-                                        onToast(t(lang, 'highlightSaved'));
+                                        void saveEntry(memo.id, { highlights: next }, t(lang, 'highlightSaved'));
                                       }}
                                     />
                                   );
@@ -1696,18 +1713,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                   onChange={(e) => setHlNote(e.target.value)}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Escape') setHlTargetId(null);
-                                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && (hlQuote.trim() || hlNote.trim())) {
-                                      const hl = {
-                                        id: `hl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                                        quote: hlQuote.trim(),
-                                        note: hlNote.trim() || undefined,
-                                        timestamp: hlTimestamp.trim() || undefined,
-                                        url: hlUrl,
-                                      };
-                                      onUpdateMemo(memo.id, { highlights: [...(memo.highlights || []), hl] });
-                                      setHlTargetId(null);
-                                      onToast(t(lang, 'highlightSaved'));
-                                    }
+                                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && (hlQuote.trim() || hlNote.trim())) void saveHighlight(memo);
                                   }}
                                 />
                               </div>
@@ -1734,18 +1740,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                                   className="btn btn-primary"
                                   style={{ height: 30 }}
                                   disabled={!hlQuote.trim() && !hlNote.trim()}
-                                  onClick={() => {
-                                    const hl = {
-                                      id: `hl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                                      quote: hlQuote.trim(),
-                                      note: hlNote.trim() || undefined,
-                                      timestamp: hlTimestamp.trim() || undefined,
-                                      url: hlUrl,
-                                    };
-                                    onUpdateMemo(memo.id, { highlights: [...(memo.highlights || []), hl] });
-                                    setHlTargetId(null);
-                                    onToast(t(lang, 'highlightSaved'));
-                                  }}
+                                  onClick={() => void saveHighlight(memo)}
                                 >
                                   <Highlighter size={12} /> {t(lang, 'save')}
                                 </button>
@@ -1758,12 +1753,11 @@ export const StreamView: React.FC<StreamViewProps> = ({
                             lang={lang}
                             onUpdate={(updated) => {
                               const next = (memo.highlights || []).map((h) => (h.id === updated.id ? updated : h));
-                              onUpdateMemo(memo.id, { highlights: next });
-                              onToast(t(lang, 'highlightSaved'));
+                              void saveEntry(memo.id, { highlights: next }, t(lang, 'highlightSaved'));
                             }}
                             onDelete={(hlId) => {
                               const next = (memo.highlights || []).filter((h) => h.id !== hlId);
-                              onUpdateMemo(memo.id, { highlights: next });
+                              void saveEntry(memo.id, { highlights: next });
                             }}
                           />
                         </>

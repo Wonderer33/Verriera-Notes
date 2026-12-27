@@ -152,16 +152,6 @@ export const api = {
   deleteCategory: (id: string) =>
     req<{ channelsDoc: ChannelsDoc }>(`/api/categories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  listMemos: (params?: { channel?: string; date?: string; tag?: string; q?: string; pinned?: boolean }) => {
-    const sp = new URLSearchParams();
-    if (params?.channel) sp.set('channel', params.channel);
-    if (params?.date) sp.set('date', params.date);
-    if (params?.tag) sp.set('tag', params.tag);
-    if (params?.q) sp.set('q', params.q);
-    if (params?.pinned) sp.set('pinned', 'true');
-    const qs = sp.toString();
-    return req<{ memos: Memo[]; stats: StatsData }>(`/api/memos${qs ? `?${qs}` : ''}`);
-  },
   createMemo: (payload: Partial<Memo> & { body: string }) =>
     req<{ memo?: Memo; deleted?: boolean; stats: StatsData }>('/api/memos', { method: 'POST', body: JSON.stringify(payload) }),
   createVoiceMemo: (formData: FormData) =>
@@ -235,7 +225,6 @@ export const api = {
   saveDaily: (day: string, payload: { focus: string; mood: string; body: string }) =>
     req<DailyNote & { stats?: StatsData }>(`/api/daily/${encodeURIComponent(day)}`, { method: 'PUT', body: JSON.stringify(payload) }),
 
-  listCanvases: () => req<{ canvases: CanvasSummary[] }>('/api/canvases'),
   getCanvas: (id: string) => req<{ canvas: CanvasDoc }>(`/api/canvases/${encodeURIComponent(id)}`),
   /** With expectedUpdated, rejects with ApiError status 409 (data.current) when the canvas changed elsewhere. */
   saveCanvas: (id: string | null, payload: Partial<CanvasDoc> & { expectedUpdated?: string }) =>

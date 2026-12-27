@@ -632,7 +632,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   includeAttachments: includeEntries,
                 });
                 if (!await downloadSharePack(res, lang)) return;
-                onToast(t(lang, 'toastDownloaded').replace('{name}', res.filename));
+                onToast(t(lang, 'toastDownloaded').replace('{name}', () => res.filename));
               } catch (err: any) {
                 onToast(err.message);
               }
