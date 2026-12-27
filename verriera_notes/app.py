@@ -21,7 +21,7 @@ from .api.docs import (
     api_doc_export,
 )
 from .api.storage import api_checks, api_storage, lifespan
-from .api.share import api_share_export, api_share_import
+from .api.share import api_room_import, api_room_preview, api_share_export, api_share_import
 from .api.system import api_auth_pair, api_auth_status, api_open_link, api_phone_info, api_phone_regenerate_pin, api_shutdown
 from .api.vault import (
     api_attachment,
@@ -138,6 +138,8 @@ routes = [
     Route("/api/llm-bundle", api_llm_bundle, methods=["GET"]),
     Route("/api/share/export", api_share_export, methods=["POST"]),
     Route("/api/share/import", api_share_import, methods=["POST"]),
+    Route("/api/share/room", api_room_import, methods=["POST"]),
+    Route("/api/share/room/preview", api_room_preview, methods=["POST"]),
     Route("/api/link-preview", api_link_preview, methods=["GET"]),
     Route("/api/youtube/transcript", api_youtube_transcript, methods=["GET"]),
     Route("/api/youtube/transcript", api_youtube_transcript_save, methods=["POST"]),

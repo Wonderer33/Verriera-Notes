@@ -630,16 +630,20 @@ def delete_channel_memos(channel_id: str) -> List[str]:
     return deleted
 
 
-def _parse_note_file(p: Path) -> Dict[str, Any]:
-    raw = p.read_text(encoding="utf-8")
-    meta, body = parse_frontmatter(raw)
+def note_title(meta: Dict[str, Any], body: str, stem: str) -> str:
     title = str(meta.get("title") or "")
     if not title:
         for line in body.splitlines():
             if line.startswith("# "):
                 title = line[2:].strip()
                 break
-    title = title or p.stem.replace("-", " ").title()
+    return title or stem.replace("-", " ").title()
+
+
+def _parse_note_file(p: Path) -> Dict[str, Any]:
+    raw = p.read_text(encoding="utf-8")
+    meta, body = parse_frontmatter(raw)
+    title = note_title(meta, body, p.stem)
     return {
         "id": p.stem,
         "source": meta.get("source"),

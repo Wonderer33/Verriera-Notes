@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import type { CanvasSummary, Channel, ChannelsDoc, Memo, Note, StatsData, UILanguage } from '../types';
 import { appConfirm } from './AppDialog';
-import { api } from '../api';
+import { api, ApiError, type RoomZipPreview } from '../api';
 import { t } from '../lib/i18n';
 
 export function triggerDownload(filename: string, obj: any) {
@@ -76,7 +76,16 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
 
   const [importPack, setImportPack] = React.useState<any | null>(null);
   const [importError, setImportError] = React.useState<string | null>(null);
+  const [zip, setZip] = React.useState<{ file: File; info: RoomZipPreview | null } | null>(null);
+  const [zipCopies, setZipCopies] = React.useState(false);
+  const latestZip = React.useRef<File | null>(null);
   const fileRef = React.useRef<HTMLInputElement | null>(null);
+
+  const pickZip = (file: File | null) => {
+    latestZip.current = file;
+    setZip(file && { file, info: null });
+    setZipCopies(false);
+  };
 
   React.useEffect(() => {
     if (!open) return;
@@ -88,6 +97,7 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
     setSelCanvases(new Set());
     setImportPack(droppedPack || null);
     setImportError(null);
+    pickZip(null);
     if (droppedPack) {
       setTab('import');
     } else {
@@ -133,8 +143,29 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
     }
   };
 
+  const zipError = (err: any) => setImportError(
+    err instanceof ApiError && [400, 413].includes(err.status) ? t(lang, 'zipInvalid') : err.message || t(lang, 'importUnreadable'));
+
+  const readZip = async (file: File) => {
+    setImportPack(null);
+    pickZip(file);
+    try {
+      const info = await api.roomZipPreview(file);
+      if (latestZip.current === file) setZip({ file, info });
+    } catch (err: any) {
+      if (latestZip.current !== file) return; // Another file was picked meanwhile.
+      pickZip(null);
+      zipError(err);
+    }
+  };
+
   const readFile = (file: File) => {
     setImportError(null);
+    if (/\.zip$/i.test(file.name)) {
+      void readZip(file);
+      return;
+    }
+    pickZip(null);
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -158,10 +189,10 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
     .replace('{notes}', String(noteCount)).replace('{canvases}', String(boards));
 
   const handleImport = async () => {
-    if (!importPack) return;
+    if (!importPack && !zip) return;
     setBusy(true);
     try {
-      const res = await api.shareImport(importPack);
+      const res = zip ? await api.roomZipImport(zip.file, zipCopies) : await api.shareImport(importPack);
       onImported({
         channelsDoc: res.channelsDoc,
         memos: res.memos,
@@ -175,15 +206,19 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
           (c.skipped ? ` · ${t(lang, 'packSkipped').replace('{n}', String(c.skipped))}` : '')
       );
       setImportPack(null);
+      pickZip(null);
       onClose();
     } catch (err: any) {
-      setImportError(err.message || t(lang, 'importUnreadable'));
+      if (zip) zipError(err);
+      else setImportError(err.message || t(lang, 'importUnreadable'));
     } finally {
       setBusy(false);
     }
   };
 
   const inc = importPack?.includes;
+  const found = zip?.info;
+  const zipAdds = !!found && (!found.room.exists || Object.values(found.new).some((n) => n > 0) || (zipCopies && found.different.length > 0));
   const assetCount = importPack?.attachments ? Object.keys(importPack.attachments).length : 0;
 
   return (
@@ -356,16 +391,16 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
               >
                 <FileJson size={24} style={{ color: 'var(--accent)' }} />
                 <span style={{ fontSize: 13, fontWeight: 500 }}>
-                  {importPack ? importPack.title || t(lang, 'readyToImport') : t(lang, 'shareDropHint')}
+                  {zip ? zip.file.name : importPack ? importPack.title || t(lang, 'readyToImport') : t(lang, 'shareDropHint')}
                 </span>
                 <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  .verriera-notes.json
+                  {zip && !found ? t(lang, 'zipChecking') : '.verriera-notes.json · .zip'}
                 </span>
               </div>
               <input
                 ref={fileRef}
                 type="file"
-                accept=".json,.verriera-notes.json,application/json"
+                accept=".json,.verriera-notes.json,application/json,.zip,application/zip"
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -388,11 +423,41 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
                 </div>
               )}
 
+              {found && (
+                <div style={{ padding: 12, borderRadius: 10, background: 'rgba(52,201,139,0.08)', border: '1px solid rgba(52,201,139,0.28)', fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6, overflowWrap: 'anywhere' }}>
+                  <strong style={{ color: 'var(--emerald)' }}>
+                    {t(lang, found.room.exists ? 'zipIntoRoom' : 'zipNewRoom').replace('{room}', () => found.room.name)}
+                  </strong>
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    {t(lang, 'zipCounts').replace('{entries}', String(found.new.memos)).replace('{notes}', String(found.new.notes))
+                      .replace('{canvases}', String(found.new.canvases)).replace('{files}', String(found.new.files))}
+                  </div>
+                  {found.same > 0 && <div style={{ color: 'var(--text-secondary)' }}>{t(lang, 'packSkipped').replace('{n}', String(found.same))}</div>}
+                  {found.different.length > 0 && (
+                    <>
+                      <div>{t(lang, 'zipDifferent').replace('{n}', String(found.different.length))}</div>
+                      <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--text-secondary)', maxHeight: 96, overflowY: 'auto' }}>
+                        {found.different.map((d, i) => <li key={i}>{d.title}</li>)}
+                      </ul>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                        <input type="checkbox" style={{ accentColor: 'var(--accent)' }} checked={zipCopies} onChange={(e) => setZipCopies(e.target.checked)} />
+                        {t(lang, 'zipAddCopies')}
+                      </label>
+                    </>
+                  )}
+                  {found.leftOut.length > 0 && (
+                    <div style={{ color: 'var(--rose)' }} title={found.leftOut.slice(0, 30).join('\n')}>
+                      {t(lang, 'zipLeftOut').replace('{n}', String(found.leftOut.length))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button type="button" className="btn btn-ghost" onClick={onClose}>
                   {t(lang, 'cancel')}
                 </button>
-                <button type="button" className="btn btn-primary" disabled={busy || !importPack} onClick={handleImport}>
+                <button type="button" className="btn btn-primary" disabled={busy || !(importPack || zipAdds)} onClick={handleImport}>
                   <Upload size={13} /> {busy ? t(lang, 'importing') : t(lang, 'shareMergeBtn')}
                 </button>
               </div>

@@ -74,6 +74,10 @@ MAX_AUDIO_BYTES = 25_000_000
 
 MAX_UPLOAD_BYTES = 25_000_000
 
+# Other uploads are kept as .bin, which is only ever downloaded.
+ATTACHMENT_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".webm", ".wav", ".mp3", ".m4a", ".ogg", ".opus",
+                    ".aac", ".flac", ".3gp", ".amr", ".mp4", ".pdf", ".txt", ".md", ".bin")
+
 MAX_IMPORT_ASSETS = 100
 
 MAX_IMPORT_TOTAL_BYTES = 50_000_000
@@ -83,6 +87,16 @@ MAX_IMPORT_TOTAL_BYTES = 50_000_000
 MAX_REQUEST_BODY_BYTES = 32_000_000
 
 MAX_IMPORT_BODY_BYTES = 80_000_000
+
+# A room's ZIP is written to disk as it arrives, so it can be larger. The other limits are for what is inside.
+MAX_ROOM_ZIP_BYTES = 500_000_000
+
+MAX_ROOM_ZIP_UNPACKED_BYTES = 1_000_000_000
+
+MAX_ROOM_ZIP_TEXT_BYTES = 100_000_000
+
+MAX_ROOM_ZIP_FILES = 20_000
+
 # Pairing only sends a 6-digit PIN.
 MAX_PAIR_BODY_BYTES = 4_096
 

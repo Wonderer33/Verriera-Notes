@@ -194,7 +194,7 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"} and response.status_code < 300 and (
             path.startswith(("/api/habits", "/api/memos", "/api/voice/memos", "/api/channels", "/api/categories", "/api/notes", "/api/daily", "/api/canvases",
                              "/api/docs", "/api/doc-trash", "/api/doc-folders"))
-            or path in {"/api/share/import", "/api/vault/import", "/api/settings"}
+            or path in {"/api/share/import", "/api/share/room", "/api/vault/import", "/api/settings"}
         ):
             bump_revision()
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -218,6 +218,10 @@ class _BodyLimitMiddleware:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+        if scope["path"] in ("/api/share/room", "/api/share/room/preview"):
+            # Not held in memory: the handler writes it to disk and has its own limit.
             await self.app(scope, receive, send)
             return
         limit = {

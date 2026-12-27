@@ -24,6 +24,7 @@ from . import json_object
 from ..config import (
     APP_ROOT,
     STORE_EDITION,
+    ATTACHMENT_TYPES,
     ATTACHMENTS_DIR,
     CANVASES_DIR,
     CHANNELS_DIR,
@@ -50,6 +51,7 @@ from ..helpers import (
     write_text_atomic,
 )
 from .. import security, writers
+from ..room_zip import attachment_names
 from ..security import _is_loopback, get_scope_info
 from ..settings import load_settings, save_settings
 from ..transcription import audio_filename_from_url, check_local_transcription_ready, transcription_queue
@@ -350,8 +352,20 @@ def channel_archive(ch, memos):
     try:
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("channel.json", json.dumps(ch, ensure_ascii=False, indent=2))
-            paths = {m["path"] for m in memos}
-            paths.update(n["path"] for n in list_notes(strict=True) if n["channel"] == ch["id"])
+            notes = [n for n in list_notes(strict=True) if n["channel"] == ch["id"]]
+            paths = {item["path"] for item in [*memos, *notes]}
+            linked = set().union(*(attachment_names(item["body"]) for item in [*memos, *notes]))
+            for p in CANVASES_DIR.glob("*.canvas.json"):
+                text = p.read_text(encoding="utf-8")
+                if (json.loads(text).get("channel") or "projects") != ch["id"]:
+                    continue
+                linked |= attachment_names(text)
+                paths.add(f"canvases/{p.name}")
+                outline = p.name.replace(".canvas.json", ".md")
+                if (CANVASES_DIR / outline).is_file():
+                    paths.add(f"canvases/{outline}")
+            # A text can mention a file that is long gone. Only an entry's own files must be there.
+            paths.update(f"attachments/{name}" for name in linked if (ATTACHMENTS_DIR / name).is_file())
             for memo in memos:
                 for url in [memo.get("audio"), *(a.get("url") for a in memo["attachments"] if isinstance(a, dict))]:
                     if url and re.fullmatch(r"/api/attachments/[\w.-]+", str(url)):
@@ -389,7 +403,7 @@ async def api_channel_export(request: Request):
         try:
             entries = [m for m in list_memos(channel=cid, strict=True) if m["channel"] == cid]
             return channel_archive(ch, entries)
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, AttributeError):
             return JSONResponse({"error": "Missing or inaccessible channel file."}, status_code=409)
     ch_memos = [m for m in list_memos() if m["channel"] == cid]
     lines = [
@@ -766,7 +780,7 @@ async def api_upload(request: Request):
         return JSONResponse({"error": "File empty or larger than 25 MB"}, status_code=400)
     orig = Path(getattr(file, "filename", "upload.bin") or "upload.bin").name
     ext = Path(orig).suffix.lower() or mimetypes.guess_extension(getattr(file, "content_type", "") or "") or ".bin"
-    if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".webm", ".wav", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".flac", ".3gp", ".amr", ".mp4", ".pdf", ".txt", ".md"):
+    if ext not in ATTACHMENT_TYPES:
         ext = ".bin"
     safe_stem = slugify(Path(orig).stem, "asset")[:40]
     fname = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}_{safe_stem}{ext}"

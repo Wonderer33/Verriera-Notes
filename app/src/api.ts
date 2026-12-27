@@ -77,6 +77,24 @@ export interface StorageInfo {
   error: string;
 }
 
+export interface ImportResult {
+  ok: boolean;
+  imported: { channels: number; memos: number; notes: number; canvases: number; dailies: number; attachments: number; skipped: number };
+  channelsDoc: ChannelsDoc;
+  memos: Memo[];
+  notes: Note[];
+  canvases: CanvasSummary[];
+  stats: StatsData;
+}
+
+export interface RoomZipPreview {
+  room: { name: string; exists: boolean };
+  new: { memos: number; notes: number; canvases: number; files: number };
+  same: number;
+  different: { kind: 'memos' | 'notes' | 'canvases'; title: string }[];
+  leftOut: string[];
+}
+
 export const api = {
   habits: (scopeId: string, method = 'GET', suffix = '', data: object = {}) =>
     req<{ stats: StatsData }>('/api/habits' + suffix, {
@@ -309,15 +327,12 @@ export const api = {
     method: 'POST', body: JSON.stringify(payload),
   }),
   shareImport: (pack: any) =>
-    req<{
-      ok: boolean;
-      imported: { channels: number; memos: number; notes: number; canvases: number; dailies: number; attachments: number; skipped: number };
-      channelsDoc: ChannelsDoc;
-      memos: Memo[];
-      notes: Note[];
-      canvases: CanvasSummary[];
-      stats: StatsData;
-    }>('/api/share/import', { method: 'POST', body: JSON.stringify({ pack }) }),
+    req<ImportResult>('/api/share/import', { method: 'POST', body: JSON.stringify({ pack }) }),
+  /** What a room's "Original files" ZIP would add. Changes nothing. */
+  roomZipPreview: (file: File) =>
+    req<RoomZipPreview>('/api/share/room/preview', { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
+  roomZipImport: (file: File, copies: boolean) =>
+    req<ImportResult>('/api/share/room' + (copies ? '?copies=1' : ''), { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
   linkPreview: (url: string) =>
     req<LinkPreview>(`/api/link-preview?url=${encodeURIComponent(url)}`),
   youtubeTranscript: (url: string, lang = 'auto') =>

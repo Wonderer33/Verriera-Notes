@@ -1,13 +1,17 @@
-"""HTTP handlers for exporting and importing .verriera-notes.json share packs."""
+"""HTTP handlers for exporting and importing .verriera-notes.json share packs, and for importing a room's ZIP."""
 from __future__ import annotations
 
+import asyncio
 import json
 import mimetypes
 import re
+import tempfile
+import traceback
 from pathlib import Path
-from typing import Any, Dict
+from typing import IO, Any, Dict, Optional, Tuple
 
-from starlette.requests import Request
+from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
 
 from . import json_object
@@ -17,10 +21,12 @@ from ..config import (
     DAILY_DIR,
     MAX_IMPORT_ASSETS,
     MAX_IMPORT_TOTAL_BYTES,
+    MAX_ROOM_ZIP_BYTES,
     NOTES_DIR,
 )
 from ..graph import build_heatmap_and_stats
 from ..helpers import memo_key, new_id, now_iso, parse_frontmatter, safe_child, short_id, slugify
+from ..room_zip import RoomZip, RoomZipError, preview, read_room_zip, store
 from ..vault import (
     guides_once,
     create_memo,
@@ -156,6 +162,34 @@ def _room_id(value: Any, fallback: str) -> str:
     return "all-2" if cid == "all" else cid
 
 
+def _new_room(ch: Dict[str, Any], cid: str, category: str) -> Dict[str, Any]:
+    return {
+        "id": cid,
+        "category": category,
+        "name": str(ch.get("name") or cid).strip() or cid,
+        "literalName": ch.get("literalName") is True,
+        "icon": str(ch.get("icon") or "hash"),
+        "description": str(ch.get("description") or ""),
+        "color": str(ch.get("color") or "#e5a94c"),
+        "pinned": False,
+        "archived": False,
+        "unread": True,
+        **({"todo": ch["todo"]} if isinstance(ch.get("todo"), bool) else {}),
+    }
+
+
+def _import_result(counts: Dict[str, int]) -> JSONResponse:
+    return JSONResponse({
+        "ok": True,
+        "imported": counts,
+        "channelsDoc": load_channels_doc(),
+        "memos": list_memos(),
+        "notes": list_notes(),
+        "canvases": list_canvases(),
+        "stats": build_heatmap_and_stats(),
+    })
+
+
 async def api_share_import(request: Request):
     """Safely merge a .verriera-notes.json share pack into this vault without overwriting existing user data."""
     body = await json_object(request)
@@ -244,19 +278,7 @@ def _import_pack(body: Dict[str, Any]) -> JSONResponse:
             cat_id = slugify(str(ch.get("category") or fallback_cat), fallback_cat)
             if cat_id not in existing_cats:
                 cat_id = fallback_cat
-            ch_doc["channels"].append({
-                "id": cid,
-                "category": cat_id,
-                "name": str(ch.get("name") or cid).strip() or cid,
-                "literalName": ch.get("literalName") is True,
-                "icon": str(ch.get("icon") or "hash"),
-                "description": str(ch.get("description") or ""),
-                "color": str(ch.get("color") or "#e5a94c"),
-                "pinned": False,
-                "archived": False,
-                "unread": True,
-                **({"todo": ch["todo"]} if isinstance(ch.get("todo"), bool) else {}),
-            })
+            ch_doc["channels"].append(_new_room(ch, cid, cat_id))
             existing_chs.add(cid)
             counts["channels"] += 1
     save_channels_doc(ch_doc)
@@ -402,12 +424,65 @@ def _import_pack(body: Dict[str, Any]) -> JSONResponse:
 
     write_agents_and_index()
     sync_channel_hubs()
-    return JSONResponse({
-        "ok": True,
-        "imported": counts,
-        "channelsDoc": load_channels_doc(),
-        "memos": list_memos(),
-        "notes": list_notes(),
-        "canvases": list_canvases(),
-        "stats": build_heatmap_and_stats(),
-    })
+    return _import_result(counts)
+
+
+async def _received_room(request: Request) -> Tuple[IO[bytes], RoomZip]:
+    file = tempfile.SpooledTemporaryFile(max_size=4 * 1024 * 1024)
+    size = 0
+    try:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_ROOM_ZIP_BYTES:
+                raise HTTPException(413, "This ZIP is too large to import.")
+            file.write(chunk)
+        return file, await asyncio.to_thread(read_room_zip, file)
+    except BaseException as exc:
+        file.close()
+        if isinstance(exc, (RoomZipError, ClientDisconnect)):
+            raise HTTPException(400, str(exc) or "Client disconnected.") from exc
+        raise
+
+
+def _room_here(room: Dict[str, Any], doc: Dict[str, Any]) -> Tuple[str, Optional[Dict[str, Any]]]:
+    """The id for the room of a ZIP, and the room that already has it."""
+    rooms = {c["id"]: c for c in doc["channels"]}
+    cid = room["id"] if room["id"] in rooms else _room_id(room["id"], "shared-room")
+    return cid, rooms.get(cid)
+
+
+async def api_room_preview(request: Request):
+    """What importing this ZIP would add. Changes nothing."""
+    file, room_zip = await _received_room(request)
+    with file:
+        cid, here = _room_here(room_zip.room, load_channels_doc())
+        found = await asyncio.to_thread(preview, room_zip)
+        return JSONResponse({"room": {"name": (here or _new_room(room_zip.room, cid, ""))["name"], "exists": bool(here)}, **found})
+
+
+async def api_room_import(request: Request):
+    """Add a room from its "Original files" ZIP. Nothing in the vault is changed or replaced."""
+    file, room_zip = await _received_room(request)
+    with file:
+        # The room list is only ever changed here on the event loop, so the thread below gets a finished one.
+        doc = load_channels_doc()
+        cid, here = _room_here(room_zip.room, doc)
+        if not here:
+            room = _new_room(room_zip.room, cid, "")
+            if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", room["color"]):
+                room["color"] = "#e5a94c"
+            wanted = room_zip.room.get("category")
+            categories = [c["id"] for c in doc["categories"]]
+            room["category"] = wanted if wanted in categories else categories[0] if categories else "daily"
+            doc["channels"].append(room)
+            save_channels_doc(doc)
+        try:
+            counts = await asyncio.to_thread(store, room_zip, cid, request.query_params.get("copies") == "1")
+        except Exception:
+            traceback.print_exc()
+            doc = load_channels_doc()
+            if not here and not any(m["channel"] == cid for m in list_memos()):
+                doc["channels"] = [c for c in doc["channels"] if c["id"] != cid]
+                save_channels_doc(doc)
+            return JSONResponse({"error": "The import did not finish, so nothing was added."}, status_code=500)
+    return _import_result({**counts, "channels": 0 if here else 1, "dailies": 0})
