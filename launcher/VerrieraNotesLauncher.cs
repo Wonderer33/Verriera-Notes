@@ -204,8 +204,13 @@ namespace VerrieraNotesLauncher
         private static readonly string Url = Program.Url;
         private static readonly string ScreenPenExe = (Environment.GetEnvironmentVariable("VERRIERA_NOTES_SCREENPEN") ?? "").Trim();
 
+        // Right after sign-in, or while Windows finishes an update, Python can need far longer than usual.
+        // A server that stops early is reported at once, so this only limits one that is still starting.
+        private const int StartTimeoutMs = 180000;
+
         private readonly string root;
         private readonly string logFile;
+        private readonly Control ui = new Control();
         private readonly NotifyIcon tray;
         private readonly object procLock = new object();
         private Process serverProc;
@@ -216,6 +221,7 @@ namespace VerrieraNotesLauncher
         public TrayApp(string root, bool trayOnly)
         {
             this.root = root;
+            IntPtr uiHandle = ui.Handle; // Created here so that other threads can hand work to this one.
             string logDir = Path.Combine(Program.DataDir, "logs");
             Directory.CreateDirectory(logDir);
             this.logFile = Path.Combine(logDir, "server.log");
@@ -309,7 +315,7 @@ namespace VerrieraNotesLauncher
                 {
                     StopRunningServer();
                     Thread.Sleep(400);
-                    bool ready = StartServer() && WaitForOwnServer(20000);
+                    bool ready = StartServer() && WaitForOwnServer(StartTimeoutMs);
                     if (ready)
                         tray.ShowBalloonTip(2500, "Verriera Notes", "Server restarted and ready.", ToolTipIcon.Info);
                     else
@@ -331,7 +337,7 @@ namespace VerrieraNotesLauncher
             if (!ready)
             {
                 if (!StartServer()) return;
-                ready = WaitForServer(22000);
+                ready = WaitForServer(StartTimeoutMs);
             }
 
             if (!ready)
@@ -357,7 +363,7 @@ namespace VerrieraNotesLauncher
             {
                 if (!Program.IsServerUp())
                 {
-                    if (!StartServer() || !WaitForServer(20000)) return;
+                    if (!StartServer() || !WaitForServer(StartTimeoutMs)) return;
                 }
                 if (appMode) Program.OpenAppWindow(Url);
                 else Program.OpenDefaultBrowser(Url);
@@ -574,10 +580,24 @@ namespace VerrieraNotesLauncher
             if (exiting) return;
             exiting = true;
             StopRunningServer();
+            // A launcher that hangs here would stay unseen and block every later start.
+            Thread watchdog = new Thread(delegate()
+            {
+                Thread.Sleep(5000);
+                Process.GetCurrentProcess().Kill();
+            });
+            watchdog.IsBackground = true;
+            watchdog.Start();
+            // The tray belongs to the window thread. Closing it from another one can deadlock.
+            if (ui.InvokeRequired) ui.BeginInvoke(new MethodInvoker(CloseTray));
+            else CloseTray();
+        }
+
+        private void CloseTray()
+        {
             tray.Visible = false;
             tray.Dispose();
             ExitThread();
-            Application.Exit();
         }
     }
 }
