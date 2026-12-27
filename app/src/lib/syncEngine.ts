@@ -226,17 +226,22 @@ async function pushSingleEntry(entry: OfflineEntry): Promise<{
 /** Sends the rooms made on this device. They go first, because waiting entries may be in them. */
 async function flushRooms(scope: ScopeIdentity): Promise<{ pushed: number; stop?: 'auth' | 'network' }> {
   let pushed = 0;
+  const waiting = new Set<string>();
   for (const room of await listPendingRooms(scope.scopeId)) {
     if (room.sentAt || !isScopeTrusted(room, scope)) continue;
+    // Without its category, the PC would put the room in the first one for good.
+    if (room.kind === 'room' && waiting.has(room.payload.category || '')) continue;
     try {
       const { category = '', ...rest } = room.payload;
       if (room.kind === 'category') await api.createCategory({ ...rest, id: room.id });
       else await api.createChannel({ ...rest, category, id: room.id });
       // It may have been renamed or deleted here while it was on its way.
-      const now = (await listPendingRooms(scope.scopeId)).find((r) => r.key === room.key);
-      if (now && JSON.stringify(now.payload) !== JSON.stringify(room.payload)) {
-        if (room.kind === 'category') await api.updateCategory(room.id, now.payload);
-        else await api.updateChannel(room.id, now.payload);
+      const latest = async () => (await listPendingRooms(scope.scopeId)).find((r) => r.key === room.key);
+      let now = await latest();
+      for (let sent = room.payload; now && JSON.stringify(now.payload) !== JSON.stringify(sent); now = await latest()) {
+        sent = now.payload;
+        if (room.kind === 'category') await api.updateCategory(room.id, sent);
+        else await api.updateChannel(room.id, sent);
       }
       if (now) await setMeta(room.key, { ...now, sentAt: Date.now() });
       pushed++;
@@ -244,14 +249,15 @@ async function flushRooms(scope: ScopeIdentity): Promise<{ pushed: number; stop?
       if (err instanceof ApiError && (err.needsPair || err.status === 401)) return { pushed, stop: 'auth' };
       if (unreachable(err)) return { pushed, stop: 'network' };
       // The PC refused it. It keeps waiting, but does not hold up the entries.
+      waiting.add(room.id);
     }
   }
   return { pushed };
 }
 
-/** The PC is off, or the secure tunnel in front of it answers in its place. An `error` is from the PC itself. */
+/** The PC is off, or the secure tunnel in front of it answers in its place. An `error` or a plain 500 is from the PC itself. */
 export function unreachable(err: unknown): boolean {
-  return isNetworkError(err) || (err instanceof ApiError && err.status >= 500 && !err.data?.error);
+  return isNetworkError(err) || (err instanceof ApiError && err.status > 500 && !err.data?.error);
 }
 
 const unsentRooms = async (scopeId: string) => (await listPendingRooms(scopeId)).filter((room) => !room.sentAt).length;

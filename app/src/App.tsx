@@ -1527,7 +1527,9 @@ export function App() {
     const sent = scope?.isRemote ? { ...fields, id } : fields;
     let newId = id;
     let doc: ChannelsDoc | null = null;
-    if (!scope || !isOffline) {
+    // A room in a category that still waits must wait too, or the PC would put it in another one.
+    const waits = kind === 'room' && fields.category && await waitingRoom(fields.category);
+    if (!scope || (!isOffline && !waits)) {
       try {
         if (kind === 'category') doc = (await api.createCategory(sent)).channelsDoc;
         else {

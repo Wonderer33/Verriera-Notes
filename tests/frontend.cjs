@@ -689,6 +689,7 @@ async function test() {
     if (mode === 'tunnel') throw new TestApiError('Bad gateway', 502);
     if (mode === 'refuse' && payload.name === 'Bad') throw new TestApiError('No', 400);
     if (mode === 'broken' && payload.name === 'Bad') throw new TestApiError('Disk', 500, false, { error: 'Disk' });
+    if (mode === 'crash' && payload.name === 'Bad') throw new TestApiError('Internal Server Error', 500);
     if (mode === 'rename' && payload.id === 'slow-1') {
       const { key, ...room } = (await offlineStore.listPendingRooms()).find((r) => r.id === 'slow-1');
       await offlineStore.setMeta(key, { key, ...room, payload: { name: 'New name' } });
@@ -1092,6 +1093,15 @@ async function test() {
   const slowRoom = (await offlineStore.listPendingRooms(phone.scopeId)).find((r) => r.id === 'slow-1');
   await offlineStore.setMeta(slowRoom.key, { ...slowRoom, sentAt: undefined });
   assert.deepEqual(await flushRoomsAs('rename'), ['bad-1 slow-1 slow-1=New name', 2, 0]);
+  // A room waits for its category: sent alone, the PC would put it in the first category for good.
+  await offlineStore.putPendingRoom(phone, { id: 'bad-2', kind: 'category', payload: { name: 'Bad' } });
+  await new Promise(r => setTimeout(r, 3));
+  await offlineStore.putPendingRoom(phone, { id: 'inside-2', kind: 'room', payload: { name: 'Inside', category: 'bad-2' } });
+  assert.deepEqual(await flushRoomsAs('broken'), ['bad-2', 0, 2]);
+  // A crash on the PC answers with plain text. That is not a PC that is off, so entries still go out.
+  await offlineStore.commitOfflineEntry({ ...recovered[0], ...phone, localId: 'offline-901-crash', channel: 'inbox', hasAudio: false, syncState: 'saved_local' });
+  assert.deepEqual(await flushRoomsAs('crash'), ['bad-2 offline-901-crash', 1, 2]);
+  assert.deepEqual(await flushRoomsAs('ok'), ['bad-2 inside-2', 2, 0]);
   console.log('Rooms made while the PC is off passed.');
 }
 let frontendTestFinished = false;
