@@ -55,8 +55,12 @@ let stopListening: (() => void) | null = null;
 
 /** Speech to text for the field beside it. Shown only when speech to text is set up. */
 export const MicButton: React.FC<MicButtonProps> = (props) => {
-  const voice = useSpeechToText();
+  const available = useSpeechToText();
   const [state, setState] = React.useState<'idle' | 'starting' | 'listening' | 'writing' | 'failed'>('idle');
+  const lastVoice = React.useRef(available);
+  if (available) lastVoice.current = available;
+  // Speech to text can be turned off on the PC during a recording. The button then stays until that one is done.
+  const voice = available || (state === 'idle' ? null : lastVoice.current);
   const now = React.useRef({ props, voice });
   now.current = { props, voice };
   const recorder = React.useRef<MediaRecorder | null>(null);
@@ -102,6 +106,20 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     document.addEventListener('visibilitychange', hidden);
     return () => document.removeEventListener('visibilitychange', hidden);
   }, [state, stop]);
+
+  // A recording that waits for another try is only in memory, and a phone may close an app in the background.
+  React.useEffect(() => {
+    if (state !== 'failed') return;
+    const hidden = async () => {
+      const mine = kept.current;
+      if (!document.hidden || !mine?.failed) return;
+      kept.current = null;
+      if (await keepInStream(mine.file)) { if (mounted.current && !kept.current) setState('idle'); }
+      else if (!kept.current) kept.current = mine;
+    };
+    document.addEventListener('visibilitychange', hidden);
+    return () => document.removeEventListener('visibilitychange', hidden);
+  }, [state, keepInStream]);
 
   const insert = (spoken: string, language: string): boolean => {
     const { value = '', onChange, onText, field, line } = now.current.props;
