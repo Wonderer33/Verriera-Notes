@@ -372,6 +372,8 @@ def _move_to_trash(p: Path, doc_id: Optional[str] = None) -> None:
     raw = p.read_text(encoding="utf-8")
     DOCS_TRASH_DIR.mkdir(parents=True, exist_ok=True)
     target = safe_child(DOCS_TRASH_DIR, f"{doc_id}.md")
+    if target.exists():  # a copy of this doc, put back by hand or by a sync program, was deleted before
+        target.replace(DOCS_TRASH_DIR / f"{_new_doc_id()}.md")
     write_text_atomic(target, patch_header(raw, {"id": doc_id, "deletedAt": now_iso(), "originalFolder": folder}))
     p.unlink()
     _ID_CACHE.pop(str(p), None)

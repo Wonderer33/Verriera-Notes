@@ -1,9 +1,12 @@
 """The Starlette application: vault start-up, routes and middleware."""
 from __future__ import annotations
 
+import mimetypes
+
 from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import FileResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 from .api.habits import api_habits
 
@@ -151,7 +154,20 @@ routes = [
     Route("/{path:path}", spa_fallback, methods=["GET"]),
 ]
 
-app = Starlette(routes=routes, lifespan=lifespan)
+
+
+# Windows takes these types from the registry, where another program may have changed them. The browser then
+# refuses the app's own files.
+for ext, kind in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml"), (".json", "application/json")):
+    mimetypes.add_type(kind, ext)
+
+
+async def http_error(request: Request, exc: HTTPException):
+    """Errors have the same form as in the handlers, which is what the app shows."""
+    return JSONResponse({"error": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+
+app = Starlette(routes=routes, lifespan=lifespan, exception_handlers={HTTPException: http_error})
 
 # The last middleware added runs first: host, origin and PIN checks happen before any body is read.
 app.add_middleware(_BodyLimitMiddleware)

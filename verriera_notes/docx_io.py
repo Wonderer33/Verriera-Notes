@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from xml.etree import ElementTree as ET
-from xml.sax.saxutils import escape as _xml_escape
+from xml.sax.saxutils import escape
 
 from .helpers import safe_child, slugify
 
@@ -39,6 +39,14 @@ def _w(tag: str) -> str:
 
 
 # --------------------------------------------------------------------------- import
+
+# Characters XML has no way to write. Word refuses to open a file that holds one.
+_NOT_IN_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _xml_escape(text: str, entities: Optional[Dict[str, str]] = None) -> str:
+    return escape(_NOT_IN_XML.sub("", text), entities or {})
+
 
 def _escape_md(text: str) -> str:
     text = text.replace("\\", "\\\\")
@@ -710,7 +718,9 @@ class _DocxWriter:
         self.paras.append("".join(xml))
         self.paras.append("<w:p/>")
 
-    def _blocks(self, lines: List[str], quote: bool = False) -> None:
+    def _blocks(self, lines: List[str], quote: int = 0) -> None:
+        # Quotes in quotes, `quote` levels deep. After 20, all further marks count as one.
+        mark = r"^\s{0,3}>\s?" if quote < 20 else r"^(\s{0,3}>)+\s?"
         i = 0
         while i < len(lines):
             line = lines[i]
@@ -750,9 +760,9 @@ class _DocxWriter:
             if re.match(r"^\s{0,3}>", line):
                 inner: List[str] = []
                 while i < len(lines) and re.match(r"^\s{0,3}>", lines[i]):
-                    inner.append(re.sub(r"^\s{0,3}>\s?", "", lines[i]))
+                    inner.append(re.sub(mark, "", lines[i]))
                     i += 1
-                self._blocks(inner, quote=True)
+                self._blocks(inner, quote + 1)
                 continue
             item = re.match(r"^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$", line)
             if item:

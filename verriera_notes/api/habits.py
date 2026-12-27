@@ -1,5 +1,6 @@
 from starlette.responses import JSONResponse
 
+from . import json_object
 from ..graph import build_heatmap_and_stats
 from ..habits import change
 from ..security import get_scope_info
@@ -8,9 +9,7 @@ from ..security import get_scope_info
 async def api_habits(request):
     if request.method != "GET":
         try:
-            data = await request.json()
-            if not isinstance(data, dict):
-                raise ValueError("Invalid habit")
+            data = await json_object(request)
             if "scopeId" in data and data["scopeId"] != get_scope_info(request)["scopeId"]:
                 return JSONResponse({"error": "Vault changed"}, status_code=409)
             change(request.method, request.path_params.get("habit_id"), data)

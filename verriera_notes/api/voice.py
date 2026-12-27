@@ -11,9 +11,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from . import json_object
 from ..cloud_voice import cloud_transcribe, load_cloud_config, public_cloud_status, save_cloud_config
 from ..config import ATTACHMENTS_DIR, CLOUD_KEY_FILE, CLOUD_PROVIDERS, MAX_AUDIO_BYTES
 from ..hardware import detect_hardware
@@ -33,7 +35,7 @@ async def api_cloud_whisper_config(request: Request):
         if CLOUD_KEY_FILE.is_file():
             CLOUD_KEY_FILE.unlink()
         return JSONResponse(public_cloud_status())
-    body = await request.json()
+    body = await json_object(request)
     existing = load_cloud_config()
     api_key = str(body.get("apiKey") if body.get("apiKey") is not None else existing.get("apiKey") or "")
     provider = str(body.get("provider") or existing.get("provider") or "groq")
@@ -63,7 +65,7 @@ async def api_cloud_whisper_transcribe(request: Request):
     if "multipart/form-data" in ctype:
         form = await request.form()
         file = form.get("file") or form.get("audio")
-        if file is None:
+        if not hasattr(file, "read"):
             return JSONResponse({"error": "Missing audio file"}, status_code=400)
         audio_bytes = await file.read(MAX_AUDIO_BYTES + 1)
         lang = str(form.get("language") or lang)
@@ -106,10 +108,10 @@ async def api_voice_install(request: Request):
 
 async def api_whisper_warm(request: Request):
     try:
-        body = await request.json()
-    except Exception:
+        body = await json_object(request)
+    except HTTPException:
         body = {}
-    whisper_service.warm(body.get("model"))
+    whisper_service.warm(str(body.get("model") or ""))
     return JSONResponse({"ok": True, "status": whisper_service.status()})
 
 
@@ -186,7 +188,7 @@ async def api_whisper_transcribe(request: Request):
     if "multipart/form-data" in ctype:
         form = await request.form()
         file = form.get("file") or form.get("audio")
-        if file is None:
+        if not hasattr(file, "read"):
             return JSONResponse({"error": "Missing audio file"}, status_code=400)
         audio_bytes = await file.read(MAX_AUDIO_BYTES + 1)
         lang = str(form.get("language") or lang)

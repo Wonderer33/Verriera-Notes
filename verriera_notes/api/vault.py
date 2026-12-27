@@ -14,11 +14,13 @@ import zipfile
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List
 
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 
+from . import json_object
 from ..config import (
     APP_ROOT,
     STORE_EDITION,
@@ -36,6 +38,7 @@ from ..ai import build_bundle, read_about, save_about
 from ..graph import build_graph, build_heatmap_and_stats, search_all
 from ..helpers import (
     patch_header,
+    read_json,
     memo_key,
     new_id,
     now_iso,
@@ -63,8 +66,10 @@ from ..vault import (
     delete_channel_memos,
     delete_memo,
     delete_note,
+    free_room_id,
     get_canvas,
     get_daily_note,
+    guides_once,
     is_memo_deleted,
     list_canvases,
     list_memos,
@@ -126,8 +131,7 @@ async def api_bootstrap(request: Request):
 async def api_settings(request: Request):
     if request.method == "GET":
         return JSONResponse(load_settings())
-    patch = await request.json()
-    return JSONResponse(save_settings(patch))
+    return JSONResponse(save_settings(await json_object(request)))
 
 
 def _reorder_rooms(body: dict) -> JSONResponse:
@@ -170,23 +174,9 @@ def _phone_room_id(body: Dict[str, Any]) -> str:
 async def api_channels(request: Request):
     if request.method == "GET":
         return JSONResponse(load_channels_doc())
-    body = await request.json()
-    if not isinstance(body, dict):
-        return JSONResponse({"error": "Invalid room data"}, status_code=400)
+    body = await json_object(request)
     if "order" in body:
         return _reorder_rooms(body)
-    if "categories" in body or "channels" in body:
-        for group in ("categories", "channels"):
-            rows = body.get(group)
-            if not isinstance(rows, list) or any(
-                not isinstance(row, dict) or not isinstance(row.get("name"), str)
-                or not isinstance(row.get("id"), str) or not re.fullmatch(r"[\w-]+", row["id"])
-                or Path(row["id"]).is_reserved() for row in rows
-            ) or len({row["id"].casefold() for row in rows}) != len(rows):
-                return JSONResponse({"error": f"Invalid {group}"}, status_code=400)
-        save_channels_doc(body)
-        write_agents_and_index()
-        return JSONResponse(body)
     doc = load_channels_doc()
     name = str(body.get("name") or "").strip()
     if not name:
@@ -195,13 +185,7 @@ async def api_channels(request: Request):
     known = next((c for c in doc["channels"] if given and c["id"].casefold() == given.casefold()), None)
     if known:
         return JSONResponse({"channel": known, "channelsDoc": doc}, status_code=201)
-    cid = given or slugify(name, short_id("ch"))
-    existing = {c["id"] for c in doc["channels"]}
-    base = cid
-    i = 2
-    while cid in existing:
-        cid = f"{base}-{i}"
-        i += 1
+    cid = free_room_id(given or slugify(name, short_id("ch")), doc)
     cat_id = str(body.get("category") or (doc["categories"][0]["id"] if doc["categories"] else "daily"))
     if given and doc["categories"] and all(c["id"] != cat_id for c in doc["categories"]):
         cat_id = doc["categories"][0]["id"]  # Deleted here while the phone was away.
@@ -228,7 +212,7 @@ async def api_channels(request: Request):
 
 
 async def api_category_create(request: Request):
-    body = await request.json()
+    body = await json_object(request)
     name = str(body.get("name") or "").strip()
     if not name:
         return JSONResponse({"error": "Category name required"}, status_code=400)
@@ -252,7 +236,8 @@ async def api_channel_detail(request: Request):
     cid = request.path_params["channel_id"]
     doc = load_channels_doc()
     if request.method == "PATCH":
-        patch = await request.json()
+        patch = await json_object(request)
+        doc = load_channels_doc()  # another change may have been saved while the request came in
         for ch in doc["channels"]:
             if ch["id"] == cid:
                 for k in ("name", "description", "category", "color", "icon", "pinned", "unread", "archived"):
@@ -292,18 +277,13 @@ async def api_channel_fork(request: Request):
     if not src:
         return JSONResponse({"error": "Channel not found"}, status_code=404)
     try:
-        body = await request.json()
-    except Exception:
+        body = await json_object(request)
+    except HTTPException:
         body = {}
+    doc = load_channels_doc()  # another change may have been saved while the request came in
     source_name = src["name"] if src.get("literalName") else src["name"].replace("-", " ")
     desired = str(body.get("name") or "").strip() or f"{source_name} fork"
-    base = slugify(desired, f"{cid}-fork")
-    existing = {c["id"] for c in doc["channels"]}
-    new_id = base
-    n = 2
-    while new_id in existing:
-        new_id = f"{base}-{n}"
-        n += 1
+    new_id = free_room_id(slugify(desired, f"{cid}-fork"), doc)
     new_ch = {
         "id": new_id,
         "category": body.get("category") or src.get("category") or "daily",
@@ -411,7 +391,7 @@ async def api_channel_export(request: Request):
             return channel_archive(ch, entries)
         except (OSError, ValueError, TypeError):
             return JSONResponse({"error": "Missing or inaccessible channel file."}, status_code=409)
-    ch_memos = list_memos(channel=cid)
+    ch_memos = [m for m in list_memos() if m["channel"] == cid]
     lines = [
         f"# #{ch['name']}",
         "",
@@ -437,7 +417,8 @@ async def api_category_detail(request: Request):
     cat_id = request.path_params["category_id"]
     doc = load_channels_doc()
     if request.method == "PATCH":
-        patch = await request.json()
+        patch = await json_object(request)
+        doc = load_channels_doc()
         for c in doc["categories"]:
             if c["id"] == cat_id:
                 if "name" in patch and str(patch["name"]).strip():
@@ -480,7 +461,7 @@ async def api_memos(request: Request):
         )
         return JSONResponse({"memos": items, "stats": build_heatmap_and_stats()})
     try:
-        payload = await request.json()
+        payload = await json_object(request)
         # Importing an emergency copy and retrying an offline send share the same ID.
         raw_id = str(payload.get("id") or "")
         payload["source"] = "desktop-memo" if _is_loopback(request) else "lan-memo"
@@ -636,10 +617,8 @@ async def api_memo_transcribe(request: Request):
         return JSONResponse({"error": "Recording file not found on PC."}, status_code=404)
 
     try:
-        payload = await request.json()
-        if not isinstance(payload, dict):
-            payload = {}
-    except Exception:
+        payload = await json_object(request)
+    except HTTPException:
         payload = {}
 
     st = load_settings()
@@ -679,8 +658,8 @@ async def api_memo_detail(request: Request):
     mid = request.path_params["memo_id"]
     if request.method == "PATCH":
         try:
-            patch = await request.json()
-            expected = patch.pop("expectedUpdated", None) if isinstance(patch, dict) else None
+            patch = await json_object(request)
+            expected = patch.pop("expectedUpdated", None)
             memo = update_memo(mid, patch, expected_updated=str(expected) if expected else None)
             return JSONResponse({"memo": memo, "stats": build_heatmap_and_stats()})
         except MemoConflictError as exc:
@@ -698,7 +677,7 @@ async def api_memo_detail(request: Request):
 async def api_notes(request: Request):
     if request.method == "GET":
         return JSONResponse({"notes": list_notes()})
-    payload = await request.json()
+    payload = await json_object(request)
     payload["source"] = "note" if _is_loopback(request) else "lan-note"
     note = save_note(new_id(NOTES_DIR, payload.get("id") or payload.get("title") or "untitled-note"), payload)
     return JSONResponse({"note": note, "stats": build_heatmap_and_stats()}, status_code=201)
@@ -712,7 +691,7 @@ async def api_note_detail(request: Request):
             return JSONResponse({"error": "Not found"}, status_code=404)
         return JSONResponse({"note": _parse_note_file(p)})
     if request.method in ("PUT", "PATCH"):
-        payload = await request.json()
+        payload = await json_object(request)
         if nid != slugify(nid) or not (NOTES_DIR / f"{nid}.md").is_file():
             return JSONResponse({"error": "note not found"}, status_code=404)
         try:
@@ -731,7 +710,7 @@ async def api_daily(request: Request):
     try:
         if request.method == "GET":
             return JSONResponse(get_daily_note(day))
-        payload = await request.json()
+        payload = await json_object(request)
         saved = save_daily_note(day, payload)
         saved["stats"] = build_heatmap_and_stats()
         return JSONResponse(saved)
@@ -742,7 +721,7 @@ async def api_daily(request: Request):
 async def api_canvases(request: Request):
     if request.method == "GET":
         return JSONResponse({"canvases": list_canvases()})
-    payload = await request.json()
+    payload = await json_object(request)
     doc = save_canvas(new_id(CANVASES_DIR, payload.get("id") or payload.get("title") or "untitled-canvas"), payload)
     return JSONResponse({"canvas": doc, "list": list_canvases(), "stats": build_heatmap_and_stats()}, status_code=201)
 
@@ -755,7 +734,7 @@ async def api_canvas_detail(request: Request):
         except FileNotFoundError:
             return JSONResponse({"error": "Canvas not found"}, status_code=404)
     if request.method in ("PUT", "PATCH"):
-        payload = await request.json()
+        payload = await json_object(request)
         if cid != slugify(cid) or not (CANVASES_DIR / f"{cid}.canvas.json").is_file():
             return JSONResponse({"error": "canvas not found"}, status_code=404)
         try:
@@ -780,7 +759,7 @@ async def api_search(request: Request):
 async def api_upload(request: Request):
     form = await request.form()
     file = form.get("file")
-    if file is None:
+    if not hasattr(file, "read"):
         return JSONResponse({"error": "No file uploaded"}, status_code=400)
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     if not data or len(data) > MAX_UPLOAD_BYTES:
@@ -829,7 +808,7 @@ async def api_llm_bundle(request: Request):
 
 async def api_about_me(request: Request):
     if request.method == "PUT":
-        body = await request.json()
+        body = await json_object(request)
         try:
             save_about(str(body.get("text") or ""))
         except ValueError as exc:
@@ -840,18 +819,14 @@ async def api_about_me(request: Request):
 async def api_screenpen_ink(request: Request):
     """Persist permanent Screen Pen overlay ink inside vault/screenpen.json."""
     if request.method == "GET":
-        if SCREENPEN_INK_FILE.is_file():
-            try:
-                data = json.loads(SCREENPEN_INK_FILE.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return JSONResponse({
-                        "permanent": bool(data.get("permanent", True)),
-                        "strokes": data.get("strokes") if isinstance(data.get("strokes"), list) else [],
-                    })
-            except (OSError, ValueError):
-                pass
-        return JSONResponse({"permanent": True, "strokes": []})
-    payload = await request.json()
+        # An unreadable file is an error, not an empty page: the pen would save its next line over the old ones.
+        data = read_json(SCREENPEN_INK_FILE)
+        data = data if isinstance(data, dict) else {}
+        return JSONResponse({
+            "permanent": bool(data.get("permanent", True)),
+            "strokes": data.get("strokes") if isinstance(data.get("strokes"), list) else [],
+        })
+    payload = await json_object(request)
     permanent = bool(payload.get("permanent", True))
     strokes = payload.get("strokes") if isinstance(payload.get("strokes"), list) else []
     SCREENPEN_INK_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -875,7 +850,7 @@ async def api_open_vault(request: Request):
         target = VAULT_DIR
         select_file = None
         try:
-            body = await request.json()
+            body = await json_object(request)
             ch_id = body.get("channel") if isinstance(body, dict) else None
             if ch_id:
                 hub = safe_child(CHANNELS_DIR, f"{Path(str(ch_id)).name}.md")
@@ -905,7 +880,7 @@ async def api_open_vault(request: Request):
 
 async def api_import_obsidian(request: Request):
     """Read-only import of Markdown notes from an external folder into vault/notes/."""
-    body = await request.json()
+    body = await json_object(request)
     src_str = str(body.get("path") or "").strip().strip('"')
     if not src_str:
         return JSONResponse({"error": "Provide a folder path"}, status_code=400)
@@ -914,26 +889,28 @@ async def api_import_obsidian(request: Request):
         return JSONResponse({"error": "Choose a local folder using its full path."}, status_code=400)
     if not src.is_dir():
         return JSONResponse({"error": f"Folder not found: {src}"}, status_code=404)
-    limit = min(int(body.get("limit") or 40), 100)
+    limit = body.get("limit")
+    limit = min(limit, 100) if type(limit) is int and limit > 0 else 40
     channel = str(body.get("channel") or "ideas")
     imported = []
-    for p in src.rglob("*.md"):
-        if ".obsidian" in p.parts or ".trash" in p.parts or p.is_symlink() or VAULT_DIR in p.resolve().parents:
-            continue
-        if len(imported) >= limit:
-            break
-        try:
-            text = p.read_text(encoding="utf-8", errors="ignore")
-            meta, clean_body = parse_frontmatter(text)
-            title = str(meta.get("title") or p.stem)
-            save_note(new_id(NOTES_DIR, f"imp-{slugify(p.stem, 'note')}"), {
-                "title": title,
-                "channel": channel,
-                "kind": "note",
-                "body": clean_body,
-                "source": "obsidian-import",
-            })
-            imported.append(title)
-        except Exception:
-            continue
+    with guides_once():
+        for p in src.rglob("*.md"):
+            if ".obsidian" in p.parts or ".trash" in p.parts or p.is_symlink() or VAULT_DIR in p.resolve().parents:
+                continue
+            if len(imported) >= limit:
+                break
+            try:
+                text = p.read_text(encoding="utf-8", errors="ignore")
+                meta, clean_body = parse_frontmatter(text)
+                title = str(meta.get("title") or p.stem)
+                save_note(new_id(NOTES_DIR, f"imp-{slugify(p.stem, 'note')}"), {
+                    "title": title,
+                    "channel": channel,
+                    "kind": "note",
+                    "body": clean_body,
+                    "source": "obsidian-import",
+                })
+                imported.append(title)
+            except Exception:
+                continue
     return JSONResponse({"imported": len(imported), "titles": imported, "stats": build_heatmap_and_stats()})

@@ -1,6 +1,7 @@
 """Small helpers: slugs, atomic writes, ids, safe paths, frontmatter, wikilinks, tags, tasks and URLs."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -48,7 +49,35 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
 
 
 def write_text_atomic(path: Path, text: str) -> None:
-    write_bytes_atomic(path, text.encode("utf-8"))
+    # Half an emoji, left where text was cut, has no UTF-8 form. It must not stop the rest from being saved.
+    write_bytes_atomic(path, text.encode("utf-8", "replace"))
+
+
+def read_json(path: Path, *, keep_damaged: bool = True) -> Any:
+    """The JSON in a file, or None when there is no file or it is damaged.
+
+    A file that another program has open (backup, antivirus, sync) raises after a few tries: taking it for an
+    empty one would make the next save replace everything in it. A damaged file is copied beside the original
+    first, for the same reason.
+    """
+    for attempt in range(10):
+        try:
+            raw = path.read_bytes()
+            break
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        if keep_damaged and raw.strip(b"\0 \r\n\t"):
+            copy = path.with_name(f"{path.stem}.damaged-{hashlib.sha256(raw).hexdigest()[:8]}{path.suffix}")
+            if not copy.exists():
+                write_bytes_atomic(copy, raw)
+        return None
 
 
 def memo_key(value: str) -> str:
@@ -72,6 +101,14 @@ def now_iso() -> str:
 
 def today_str() -> str:
     return date.today().isoformat()
+
+
+def is_day(value: Any) -> bool:
+    """Whether this is a real date written as YYYY-MM-DD."""
+    try:
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
 
 
 def short_id(prefix: str = "m") -> str:

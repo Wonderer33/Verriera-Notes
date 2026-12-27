@@ -8,6 +8,7 @@ import re
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from . import json_object
 from ..helpers import now_iso, write_text_atomic
 from ..settings import load_settings
 from ..web_fetch import (
@@ -22,7 +23,7 @@ from ..web_fetch import (
 
 async def api_youtube_transcript_save(request: Request):
     """Save a user-pasted transcript locally under vault/previews/tx_<videoId>.json."""
-    body = await request.json()
+    body = await json_object(request)
     url = str(body.get("url") or "").strip()
     vid = extract_youtube_id(url) or re.sub(r"[^A-Za-z0-9_-]", "", str(body.get("videoId") or ""))
     if not vid:

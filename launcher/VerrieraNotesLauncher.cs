@@ -225,6 +225,18 @@ namespace VerrieraNotesLauncher
             string logDir = Path.Combine(Program.DataDir, "logs");
             Directory.CreateDirectory(logDir);
             this.logFile = Path.Combine(logDir, "server.log");
+            try
+            {
+                // Keep the log from growing without end: a large one becomes server.old.log.
+                FileInfo log = new FileInfo(logFile);
+                string old = Path.Combine(logDir, "server.old.log");
+                if (log.Exists && log.Length > 5 * 1024 * 1024)
+                {
+                    File.Delete(old);
+                    log.MoveTo(old);
+                }
+            }
+            catch { }
 
             Icon icon = LoadIcon();
             tray = new NotifyIcon

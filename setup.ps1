@@ -67,7 +67,7 @@ if ($hasGpu) {
     $ans = Read-Host "Install local faster-whisper + CUDA libraries now? (y/N)"
     if ($ans -match '^[Yy]') {
         Write-Host "Installing faster-whisper + CUDA runtime..." -ForegroundColor Cyan
-        & $venvPy -m pip install faster-whisper==1.2.1 nvidia-cublas-cu12 nvidia-cudnn-cu12
+        & $venvPy -m pip install faster-whisper==1.2.1 'nvidia-cublas-cu12==12.9.2.10' 'nvidia-cudnn-cu12>=9,<10'
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Whisper install had warnings/errors - Verriera Notes will still work using Live Voice, Voice Clips, and Cloud API." -ForegroundColor Yellow
         }

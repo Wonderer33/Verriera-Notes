@@ -9,6 +9,7 @@ from urllib.parse import quote
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from . import json_object
 from ..config import ATTACHMENTS_DIR, MAX_UPLOAD_BYTES
 from ..helpers import safe_child
 from ..habits import doc_saved
@@ -37,16 +38,6 @@ def _bad(message: str, status: int = 400) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=status)
 
 
-async def _json_object(request: Request) -> Dict[str, Any]:
-    try:
-        payload = await request.json()
-    except ValueError:
-        raise ValueError("Invalid JSON")
-    if not isinstance(payload, dict):
-        raise ValueError("Invalid JSON")
-    return payload
-
-
 def _library() -> Dict[str, Any]:
     return {"docs": list_docs(), "folders": list_doc_folders(), "trash": list_trashed_docs()}
 
@@ -55,7 +46,7 @@ async def api_docs(request: Request):
     if request.method == "GET":
         return JSONResponse(_library())
     try:
-        payload = await _json_object(request)
+        payload = await json_object(request)
         doc = create_doc(payload)
     except ValueError as exc:
         return _bad(str(exc))
@@ -71,7 +62,7 @@ async def api_doc_detail(request: Request):
         return JSONResponse({"doc": doc}) if doc else _bad("Doc not found", 404)
     if request.method in ("PUT", "PATCH"):
         try:
-            payload = await _json_object(request)
+            payload = await json_object(request)
             before = get_doc(doc_id)
             doc = update_doc(doc_id, payload, expected_updated=str(payload.get("expectedUpdated") or "") or None)
         except DocConflictError as exc:
@@ -121,11 +112,11 @@ async def api_doc_folders(request: Request):
     """POST {path} creates a folder, PATCH {path, name} renames one, DELETE ?path= moves its docs to the Trash."""
     try:
         if request.method == "POST":
-            payload = await _json_object(request)
+            payload = await json_object(request)
             folder = create_doc_folder(payload.get("path"))
             return JSONResponse({"folder": folder, **_library()}, status_code=201)
         if request.method == "PATCH":
-            payload = await _json_object(request)
+            payload = await json_object(request)
             folder = rename_doc_folder(payload.get("path"), payload.get("name"))
         elif request.method == "DELETE":
             folder = ""

@@ -5,11 +5,12 @@ import json
 import mimetypes
 import re
 from pathlib import Path
-from typing import Dict
+from typing import Any, Dict
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from . import json_object
 from ..config import (
     ATTACHMENTS_DIR,
     CANVASES_DIR,
@@ -21,6 +22,7 @@ from ..config import (
 from ..graph import build_heatmap_and_stats
 from ..helpers import memo_key, new_id, now_iso, parse_frontmatter, safe_child, short_id, slugify
 from ..vault import (
+    guides_once,
     create_memo,
     get_canvas,
     list_canvases,
@@ -41,7 +43,7 @@ async def api_share_export(request: Request):
     """Export selected rooms, entries, notes, canvases, and daily notes into one portable .verriera-notes.json pack."""
     import base64
 
-    body = await request.json()
+    body = await json_object(request)
     title = str(body.get("title") or "Verriera Notes Share Pack").strip()
     channel_ids = set(body.get("channels") or [])
     memo_ids = set(body.get("memos") or [])
@@ -148,13 +150,22 @@ async def api_share_export(request: Request):
     return JSONResponse({"filename": fname, "pack": pack, "omitted": omitted})
 
 
+def _room_id(value: Any, fallback: str) -> str:
+    # As in free_room_id: "all" stands for every room, so an imported room never gets it.
+    cid = slugify(str(value or fallback), fallback)
+    return "all-2" if cid == "all" else cid
+
+
 async def api_share_import(request: Request):
     """Safely merge a .verriera-notes.json share pack into this vault without overwriting existing user data."""
+    body = await json_object(request)
+    with guides_once():
+        return _import_pack(body)
+
+
+def _import_pack(body: Dict[str, Any]) -> JSONResponse:
     import base64
 
-    body = await request.json()
-    if not isinstance(body, dict):
-        return JSONResponse({"error": "Invalid share pack"}, status_code=400)
     pack = body.get("pack") if isinstance(body.get("pack"), dict) else body
     if pack.get("format") not in ("verriera-notes-share", "atrium-share") or not isinstance(pack.get("includes"), dict):
         return JSONResponse({"error": "Invalid Verriera Notes share file (expected .verriera-notes.json)."}, status_code=400)
@@ -228,7 +239,7 @@ async def api_share_import(request: Request):
     for ch in inc.get("channels") or []:
         if not isinstance(ch, dict) or not ch.get("id"):
             continue
-        cid = slugify(str(ch["id"]), "shared-room")
+        cid = _room_id(ch["id"], "shared-room")
         if cid not in existing_chs:
             cat_id = slugify(str(ch.get("category") or fallback_cat), fallback_cat)
             if cat_id not in existing_cats:
@@ -260,7 +271,7 @@ async def api_share_import(request: Request):
         if mid and mid in existing_memo_ids:
             counts["skipped"] += 1
             continue
-        target_ch = slugify(str(m.get("channel") or fallback_ch), fallback_ch)
+        target_ch = _room_id(m.get("channel"), fallback_ch)
         if target_ch not in existing_chs:
             ch_doc["channels"].append({
                 "id": target_ch,
@@ -275,6 +286,8 @@ async def api_share_import(request: Request):
             save_channels_doc(ch_doc)
             counts["channels"] += 1
         try:
+            status = m.get("transcriptStatus")
+            waiting = status in ("queued", "transcribing")  # on the other PC; here a click starts it
             create_memo({
                 "id": mid or None,
                 "source": m.get("source") or "share-import",
@@ -288,8 +301,8 @@ async def api_share_import(request: Request):
                 "audioSha256": m.get("audioSha256"),
                 "transcript": m.get("transcript"),
                 "transcriptCorrection": m.get("transcriptCorrection"),
-                "transcriptStatus": m.get("transcriptStatus"),
-                "transcriptError": m.get("transcriptError"),
+                "transcriptStatus": "failed" if waiting else status,
+                "transcriptError": "Not transcribed yet." if waiting else m.get("transcriptError"),
                 "transcriptModel": m.get("transcriptModel"),
                 "transcriptLanguage": m.get("transcriptLanguage"),
                 "transcriptMixed": m.get("transcriptMixed"),
@@ -319,7 +332,7 @@ async def api_share_import(request: Request):
                 counts["skipped"] += 1
                 continue
             title = f"{title} (Shared)"
-        target_ch = str(n.get("channel") or fallback_ch)
+        target_ch = _room_id(n.get("channel"), fallback_ch)
         if target_ch not in existing_chs:
             target_ch = fallback_ch
         saved = save_note(new_id(NOTES_DIR, nid), {"title": title, "channel": target_ch, "body": body_txt, "kind": n.get("kind"),
@@ -343,7 +356,7 @@ async def api_share_import(request: Request):
             except Exception:
                 pass
             title = f"{title} (Shared)"
-        target_ch = str(cv.get("channel") or fallback_ch)
+        target_ch = _room_id(cv.get("channel"), fallback_ch)
         if target_ch not in existing_chs:
             target_ch = fallback_ch
         cid = new_id(CANVASES_DIR, cid)

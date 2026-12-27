@@ -1,10 +1,14 @@
 """Rich link previews and a lightweight YouTube caption fetcher (no extra dependencies)."""
 from __future__ import annotations
 
+import http.client
+import ipaddress
 import json
 import re
 import time
 import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -12,9 +16,12 @@ from .config import PREVIEWS_DIR
 from .helpers import external_language_code, now_iso, write_text_atomic
 
 
+def _is_public_ip(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
 
 def _is_public_url(url: str) -> bool:
-    import ipaddress
     import socket
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -25,16 +32,43 @@ def _is_public_url(url: str) -> bool:
     try:
         infos = socket.getaddrinfo(host, None)
         for info in infos:
-            ip = ipaddress.ip_address(info[4][0])
-            if not ip.is_global or ip.is_multicast or ip.is_reserved:
+            if not _is_public_ip(info[4][0]):
                 return False
     except Exception:
         return False
     return True
 
 
+def _refuse_private_peer(conn: http.client.HTTPConnection) -> None:
+    # A name can point to another address by the time the connection opens. A proxy is on this network by design.
+    if not urllib.request.getproxies() and not _is_public_ip(conn.sock.getpeername()[0]):
+        conn.close()
+        raise ValueError("Connection to a non-public address blocked.")
+
+
+class _PublicHTTP(http.client.HTTPConnection):
+    def connect(self):
+        super().connect()
+        _refuse_private_peer(self)
+
+
+class _PublicHTTPS(http.client.HTTPSConnection):
+    def connect(self):
+        super().connect()
+        _refuse_private_peer(self)
+
+
+class _PublicHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_PublicHTTP, req)
+
+
+class _PublicHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PublicHTTPS, req)
+
+
 def _http_get_text(url: str, timeout: float = 6.0, max_bytes: int = 1_500_000, accept: str = "*/*") -> str:
-    import urllib.request
     class PublicRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             if not _is_public_url(newurl):
@@ -51,7 +85,7 @@ def _http_get_text(url: str, timeout: float = 6.0, max_bytes: int = 1_500_000, a
             "Accept-Language": "en-US,en;q=0.9,bg;q=0.8",
         },
     )
-    with urllib.request.build_opener(PublicRedirect).open(req, timeout=timeout) as resp:
+    with urllib.request.build_opener(PublicRedirect, _PublicHTTPHandler, _PublicHTTPSHandler).open(req, timeout=timeout) as resp:
         final_url = resp.geturl()
         if not _is_public_url(final_url):
             raise ValueError("Redirect to non-public URL blocked.")
@@ -79,8 +113,54 @@ def extract_youtube_id(url: str) -> Optional[str]:
 def _strip_html(raw: str) -> str:
     import html as _html
     txt = re.sub(r"<br\s*/?>", "\n", raw or "", flags=re.I)
-    txt = re.sub(r"<[^>]+>", "", txt)
+    txt = re.sub(r"<[^<>]+>", "", txt)
     return re.sub(r"[ \t]+", " ", _html.unescape(txt)).strip()
+
+
+class _PageHead(HTMLParser):
+    """The <title> and <meta> texts of a page. One pass, so a page made to be slow to search cannot hold it up."""
+
+    class Done(Exception):
+        pass
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.meta: Dict[str, str] = {}
+        self.title: Optional[str] = None
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "title" and self.title is None:
+            self._in_title, self.title = True, ""
+        elif tag == "meta":
+            values = {k: v or "" for k, v in reversed(attrs)}
+            for name in (values.get("property"), values.get("name")):
+                if name and values.get("content"):
+                    self.meta.setdefault(name.strip().lower(), values["content"].strip())
+        elif tag == "body" and self.meta.get("og:title"):
+            raise self.Done
+
+    def handle_startendtag(self, tag, attrs):
+        if tag != "title":  # <title/> in a drawing has no text to wait for
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+
+    @classmethod
+    def of(cls, page: str) -> "_PageHead":
+        head = cls()
+        try:
+            head.feed(page)
+            head.close()
+        except cls.Done:
+            pass
+        return head
 
 
 def fetch_link_preview(url: str) -> Dict[str, Any]:
@@ -170,25 +250,14 @@ def fetch_link_preview(url: str) -> Dict[str, Any]:
                 out["partial"] = True
         else:
             page = _http_get_text(url, timeout=6.0, accept="text/html,application/xhtml+xml")
+            head = _PageHead.of(page)
 
             def meta(prop: str) -> str:
-                m = re.search(
-                    rf'<meta[^>]+(?:property|name)=["\']{re.escape(prop)}["\'][^>]+content=(["\'])(.+?)\1',
-                    page,
-                    flags=re.I | re.S,
-                )
-                if not m:
-                    m = re.search(
-                        rf'<meta[^>]+content=(["\'])((?:(?!\1).)+)\1[^>]+(?:property|name)=["\']{re.escape(prop)}["\']',
-                        page,
-                        flags=re.I | re.S,
-                    )
-                return _html.unescape(m.group(2)).strip() if m else ""
+                return head.meta.get(prop, "")
 
             out["title"] = meta("og:title") or meta("twitter:title")
             if not out["title"]:
-                tm = re.search(r"<title[^>]*>(.*?)</title>", page, flags=re.I | re.S)
-                out["title"] = _strip_html(tm.group(1))[:160] if tm else host
+                out["title"] = " ".join((head.title or "").split())[:160] or host
             out["description"] = (meta("og:description") or meta("description") or meta("twitter:description"))[:360]
             out["site"] = meta("og:site_name") or host
             img = meta("og:image") or meta("twitter:image")

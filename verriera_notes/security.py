@@ -6,7 +6,6 @@ import hashlib
 import json
 import secrets
 import re
-import time
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -17,7 +16,7 @@ from starlette.responses import JSONResponse
 from .config import (
     APP_ROOT, LAN_AUTH_FILE, MAX_IMPORT_BODY_BYTES, MAX_PAIR_BODY_BYTES, MAX_REQUEST_BODY_BYTES, STORE_EDITION, VAULT_DIR, VAULT_ID_FILE,
 )
-from .helpers import write_text_atomic
+from .helpers import read_json, write_text_atomic
 from .settings import load_settings
 
 
@@ -56,17 +55,8 @@ def bump_revision() -> str:
 def _read_identity(path: Path) -> Dict[str, Any]:
     """Read a pairing file. A file that exists but is locked (backup, antivirus, sync) raises:
     replacing it would unpair every phone and strand the entries waiting on them."""
-    for attempt in range(4):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (FileNotFoundError, ValueError):
-            return {}
-        except OSError:
-            if attempt == 3:
-                raise
-            time.sleep(0.05)
-    return {}
+    data = read_json(path, keep_damaged=False)  # a copy would leave its keys lying around
+    return data if isinstance(data, dict) else {}
 
 
 def get_vault_id() -> str:
@@ -209,6 +199,7 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
             bump_revision()
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Content-Type-Options"] = "nosniff"
         if path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         elif response.headers.get("content-type", "").startswith("text/html"):

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any, Dict
 
 from .config import APP_ROOT, SETTINGS_FILE
 from .hardware import detect_hardware
-from .helpers import write_text_atomic
+from .helpers import read_json, write_text_atomic
 
+_SAVING = threading.Lock()
 
 
 def default_settings() -> Dict[str, Any]:
@@ -55,24 +57,25 @@ def default_settings() -> Dict[str, Any]:
     }
 
 
+def _with_defaults(loaded: Any) -> Dict[str, Any]:
+    return {**default_settings(), **(loaded if isinstance(loaded, dict) else {})}
+
+
 def load_settings() -> Dict[str, Any]:
-    st = default_settings()
-    if SETTINGS_FILE.is_file():
-        try:
-            loaded = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                st.update(loaded)
-        except (OSError, ValueError):
-            pass
-    return st
+    try:
+        return _with_defaults(read_json(SETTINGS_FILE))
+    except OSError:
+        return default_settings()
 
 
 def save_settings(patch: Dict[str, Any]) -> Dict[str, Any]:
-    st = load_settings()
-    allowed = set(default_settings().keys()) | {"ttsVoice"}
-    for k, v in patch.items():
-        if k in allowed:
-            st[k] = v
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(SETTINGS_FILE, json.dumps(st, indent=2, ensure_ascii=False))
-    return st
+    with _SAVING:
+        # Not load_settings: when the file cannot be read, saving the defaults would lose every other choice.
+        st = _with_defaults(read_json(SETTINGS_FILE))
+        allowed = set(default_settings().keys()) | {"ttsVoice"}
+        for k, v in patch.items():
+            if k in allowed:
+                st[k] = v
+        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(SETTINGS_FILE, json.dumps(st, indent=2, ensure_ascii=False))
+        return st

@@ -57,6 +57,21 @@ class VoiceSettingsError(RuntimeError):
     """A language or model choice the user can correct (answered with HTTP 400, not 500)."""
 
 
+# A phone or an imported pack may only ask for one of these: WhisperModel also takes any Hugging Face
+# repository or folder, and would fetch and load it.
+WHISPER_MODELS = frozenset((
+    "tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en",
+    "large", "large-v1", "large-v2", "large-v3", "large-v3-turbo", "turbo",
+    "distil-small.en", "distil-medium.en", "distil-large-v2", "distil-large-v3", "distil-large-v3.5",
+))
+
+
+def chosen_model(requested: Any) -> str:
+    """The requested model if it is a known one, else the one in Settings (only this PC can change it)."""
+    name = str(requested or "").strip()
+    return name if name in WHISPER_MODELS else str(load_settings().get("whisperModel") or "")
+
+
 def is_english_only(model_name: str) -> bool:
     """Whisper's *.en models (base.en, small.en) only transcribe English."""
     return str(model_name or "").endswith(".en")
@@ -363,9 +378,8 @@ class WhisperService:
     def warm(self, model_name: Optional[str] = None) -> None:
         if not self.available():
             return
-        st = load_settings()
         installed = self.installed_models()
-        target = model_name or st.get("whisperModel") or (installed[0] if installed else detect_hardware()["recommendedModel"])
+        target = chosen_model(model_name) or (installed[0] if installed else detect_hardware()["recommendedModel"])
         if self._model is not None and self._model_name == target:
             return
 
@@ -402,7 +416,7 @@ class WhisperService:
         st = load_settings()
         candidates = auto_languages(str(st.get("uiLanguage") or "en"), st.get("spokenLanguages"))
         installed = self.installed_models()
-        target_model = model_name or st.get("whisperModel") or (installed[0] if installed else detect_hardware()["recommendedModel"])
+        target_model = chosen_model(model_name) or (installed[0] if installed else detect_hardware()["recommendedModel"])
         english_only = is_english_only(target_model)
         if english_only and lang_arg not in (None, "en"):
             raise VoiceSettingsError(

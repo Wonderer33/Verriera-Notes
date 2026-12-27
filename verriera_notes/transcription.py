@@ -12,7 +12,7 @@ from .helpers import now_iso, safe_child, write_text_atomic
 from . import security
 from .settings import load_settings
 from .vault import _find_memo_file, _parse_memo_file, list_memos, update_memo_transcript
-from .voice import VoiceSettingsError, is_english_only, whisper_service
+from .voice import VoiceSettingsError, chosen_model, is_english_only, whisper_service
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -38,10 +38,9 @@ def check_local_transcription_ready(language: str, model_name: Optional[str]) ->
     """Return an error string if local Whisper cannot start this job, or None if ready."""
     if not whisper_service.available():
         return "Local Whisper is not installed on this PC. Audio saved safely."
-    st = load_settings()
-    chosen_model = model_name or st.get("whisperModel") or ""
-    if chosen_model and is_english_only(chosen_model) and language not in ("", "auto", "en"):
-        return f"The {chosen_model} model only understands English. Pick a multilingual model or set language to Auto/English, then retry."
+    model = chosen_model(model_name)
+    if is_english_only(model) and language not in ("", "auto", "en"):
+        return f"The {model} model only understands English. Pick a multilingual model or set language to Auto/English, then retry."
     return None
 
 

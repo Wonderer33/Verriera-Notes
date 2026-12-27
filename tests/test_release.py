@@ -1212,18 +1212,150 @@ class ReleaseTests(unittest.TestCase):
     def test_locked_pairing_files_keep_devices_paired(self):
         from verriera_notes import security
         vault_id, token = security.get_vault_id(), security._load_lan_auth()["token"]
-        read = Path.read_text
+        read = Path.read_bytes
 
         def locked(path, *args, **kwargs):
             if path.name in ("vault-id.json", "lan_auth.json"):
                 raise PermissionError("in use")
             return read(path, *args, **kwargs)
 
-        with patch.object(Path, "read_text", locked), patch.object(security.time, "sleep"):
+        with patch.object(Path, "read_bytes", locked), patch("verriera_notes.helpers.time.sleep"):
             self.assertRaises(OSError, security.get_vault_id)
             self.assertRaises(OSError, security._load_lan_auth)
         self.assertEqual(security.get_vault_id(), vault_id)
         self.assertEqual(security._load_lan_auth()["token"], token)
+
+    def test_locked_or_damaged_files_are_not_replaced_by_empty_ones(self):
+        from verriera_notes import config
+        files = {config.CHANNELS_FILE: lambda: self.api("channels", {"name": "New"}, 201),
+                 config.SETTINGS_FILE: lambda: self.app["save_settings"]({"theme": "dark"})}
+        self.app["save_settings"]({"theme": "light"})
+        read = Path.read_bytes
+        for path, save in files.items():
+            before = path.read_bytes()
+
+            def locked(p, target=path):
+                if p == target:
+                    raise PermissionError("in use")
+                return read(p)
+
+            with patch.object(Path, "read_bytes", locked), patch("verriera_notes.helpers.time.sleep"):
+                self.assertRaises(OSError, save)
+            self.assertEqual(path.read_bytes(), before)
+            path.write_bytes(before[:-20])
+            save()
+            copies = list(path.parent.glob(f"{path.stem}.damaged-*{path.suffix}"))
+            self.assertEqual([c.read_bytes() for c in copies], [before[:-20]])
+
+    def test_a_room_named_all_is_an_ordinary_room(self):
+        other = self.api("channels", {"name": "Other"}, 201)["channel"]["id"]
+        kept = self.app["create_memo"]({"channel": other, "body": "Keep me"})["id"]
+        room = self.api("channels", {"name": "All"}, 201)["channel"]["id"]
+        self.assertEqual(room, "all-2")
+        # A vault from an older version can still hold a room with the id "all".
+        doc = self.app["load_channels_doc"]()
+        doc["channels"].append({**doc["channels"][-1], "id": "all"})
+        self.app["save_channels_doc"](doc)
+        mine = self.app["create_memo"]({"channel": "all", "body": "Clear me"})["id"]
+        self.assertEqual(self.app["delete_channel_memos"]("all"), [mine])
+        left = {m["id"] for m in self.app["list_memos"]()}
+        self.assertIn(kept, left)
+        self.assertNotIn(mine, left)
+
+    def test_requests_that_are_not_an_object_are_refused(self):
+        from starlette.exceptions import HTTPException
+        for bad in ([], "x", None, {"n": float("nan")}):
+            with self.assertRaises(HTTPException) as caught:
+                self.api("settings", bad, method="PATCH")
+            self.assertEqual(caught.exception.status_code, 400)
+
+    def test_only_known_whisper_models_are_loaded(self):
+        from verriera_notes import voice
+        self.assertEqual(voice.chosen_model("small"), "small")
+        set_here = self.app["load_settings"]()["whisperModel"]
+        for name in ("someone/any-repo", "\\\\pc\\share\\model", "C:/models/x", "", None):
+            self.assertEqual(voice.chosen_model(name), set_here)
+        loaded = []
+        service = voice.WhisperService()
+        service.available = lambda: True
+        service._ensure = lambda name: loaded.append(name) or (_ for _ in ()).throw(RuntimeError("stop"))
+        with patch.object(voice, "decode_audio", lambda data: [0.0] * 16000), \
+                patch.object(voice, "_probe_audio_duration", lambda data: 1.0):
+            self.assertRaises(Exception, service.transcribe, b"x", "auto", "someone/any-repo")
+        self.assertNotIn("someone/any-repo", loaded)
+
+    def test_imported_waiting_transcript_does_not_start_by_itself(self):
+        pack = {"format": "verriera-notes-share", "includes": {"memos": [
+            {"id": "m_waits", "channel": "all", "body": "Voice", "audio": "/api/attachments/a.webm",
+             "transcriptStatus": "queued", "transcriptModel": "someone/any-repo"}]}}
+        self.api("share_import", pack)
+        memo = next(m for m in self.app["list_memos"]() if m["body"].strip() == "Voice")
+        self.assertEqual(memo["transcriptStatus"], "failed")
+        self.assertEqual(memo["channel"], "all-2")
+
+    def test_page_made_to_be_slow_to_read(self):
+        from verriera_notes import web_fetch
+        page = "<meta content='" * 60_000 + "<title " * 60_000
+        started = time.monotonic()
+        with patch.object(web_fetch, "_is_public_url", lambda url: True), \
+                patch.object(web_fetch, "_http_get_text", lambda *a, **k: page):
+            web_fetch.fetch_link_preview("https://example.org/slow")
+        self.assertLess(time.monotonic() - started, 15)
+        head = web_fetch._PageHead.of("<title>A &amp; B</title><meta content='x > y' property='og:title'>")
+        self.assertEqual((head.title, head.meta["og:title"]), ("A & B", "x > y"))
+
+    def test_link_preview_checks_the_address_it_really_reached(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+        from verriera_notes import web_fetch
+        asked = []
+
+        class Page(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+
+        server = HTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with patch.object(web_fetch, "_is_public_url", lambda url: True), \
+                patch("urllib.request.getproxies", lambda: {}):
+            with self.assertRaises(ValueError):
+                web_fetch._http_get_text(f"http://127.0.0.1:{server.server_port}/router")
+        self.assertEqual(asked, [])
+
+    def test_word_file_from_text_word_cannot_hold(self):
+        convert = self.app["markdown_to_docx"]
+        body = "Bell\x07 and \x0b half \ud83d emoji\n\n" + ">" * 3000 + " deep"
+        with zipfile.ZipFile(io.BytesIO(convert("Title\x00", body, lambda name: None))) as z:
+            text = "".join(ElementTree.fromstring(z.read("word/document.xml")).itertext())
+            ElementTree.fromstring(z.read("docProps/core.xml"))
+        self.assertIn("Bell and  half  emoji", text)
+        self.assertIn("deep", text)
+
+    def test_cloud_files_are_not_taken_for_links(self):
+        from types import SimpleNamespace
+        from verriera_notes.api import storage
+
+        def entry(tag):
+            return SimpleNamespace(lstat=lambda: SimpleNamespace(st_mode=0o100644, st_reparse_tag=tag))
+
+        self.assertFalse(storage._linked(entry(0)))
+        self.assertFalse(storage._linked(entry(0x9000001A)))  # OneDrive
+        self.assertTrue(storage._linked(entry(0xA0000003)))  # junction
+
+    def test_deleted_doc_does_not_replace_one_in_the_trash(self):
+        doc = self.api("docs", {"title": "Plan", "body": "First"}, 201)["doc"]
+        path = self.app["VAULT_DIR"] / doc["path"]
+        first = path.read_bytes()
+        self.app["trash_doc"](doc["id"])
+        path.write_bytes(first.replace(b"First", b"Second"))
+        self.app["trash_doc"](doc["id"])
+        trash = self.app["list_trashed_docs"]()
+        self.assertEqual({t["excerpt"] for t in trash}, {"First", "Second"})
+        self.assertEqual(self.app["restore_doc"](doc["id"])["body"].strip(), "Second")
 
     def test_phone_https_file(self):
         from verriera_notes import security

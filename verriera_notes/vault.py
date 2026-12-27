@@ -4,19 +4,22 @@ from __future__ import annotations
 import json
 import re
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from .docs import list_docs
 from .config import CANVASES_DIR, CHANNELS_DIR, CHANNELS_FILE, DAILY_DIR, DELETED_MEMOS_FILE, MEMOS_DIR, NOTES_DIR, VAULT_DIR
 from .helpers import (
     dump_frontmatter,
     patch_header,
+    read_json,
     extract_tags,
     extract_tasks,
     extract_urls,
     extract_wikilinks,
+    is_day,
     memo_key,
     now_iso,
     parse_frontmatter,
@@ -48,15 +51,10 @@ class SaveConflictError(RuntimeError):
 
 
 def _load_tombstones() -> List[Dict[str, str]]:
-    if not DELETED_MEMOS_FILE.is_file():
+    data = read_json(DELETED_MEMOS_FILE)
+    if not isinstance(data, list):
         return []
-    try:
-        data = json.loads(DELETED_MEMOS_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            return [x for x in data if isinstance(x, dict) and isinstance(x.get("id"), str)]
-    except (OSError, ValueError):
-        pass
-    return []
+    return [x for x in data if isinstance(x, dict) and isinstance(x.get("id"), str)]
 
 
 def is_memo_deleted(memo_id: str) -> bool:
@@ -87,14 +85,25 @@ def clear_deleted_memo(memo_id: str) -> None:
             write_text_atomic(DELETED_MEMOS_FILE, json.dumps(kept, ensure_ascii=False))
 
 
-
 def load_channels_doc() -> Dict[str, Any]:
-    if CHANNELS_FILE.is_file():
-        try:
-            return json.loads(CHANNELS_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-    return {"categories": [], "channels": []}
+    """The categories and rooms. Raises when the file cannot be read just now, so no change is saved over it."""
+    data = read_json(CHANNELS_FILE)
+    doc = data if isinstance(data, dict) else {}
+    for group in ("categories", "channels"):
+        if not isinstance(doc.get(group), list):
+            doc[group] = []
+    return doc
+
+
+def free_room_id(wanted: str, doc: Dict[str, Any]) -> str:
+    # "all" stands for every room, here in list_memos and in the app, so no room gets it as its id.
+    taken = {c["id"] for c in doc["channels"]} | {"all"}
+    cid = wanted
+    n = 2
+    while cid in taken:
+        cid = f"{wanted}-{n}"
+        n += 1
+    return cid
 
 
 def save_channels_doc(doc: Dict[str, Any]) -> None:
@@ -103,8 +112,30 @@ def save_channels_doc(doc: Dict[str, Any]) -> None:
     sync_channel_hubs(doc)
 
 
+_guides_paused = 0
+
+
+@contextmanager
+def guides_once() -> Iterator[None]:
+    """For many changes in a row: the generated files (room pages, INDEX.md, Home.md) are written once, at the end."""
+    global _guides_paused
+    with VAULT_LOCK:
+        _guides_paused += 1
+        try:
+            yield
+        finally:
+            _guides_paused -= 1
+            sync_channel_hubs()
+            write_agents_and_index()
+
+
 def sync_channel_hubs(doc: Optional[Dict[str, Any]] = None) -> None:
-    doc = doc or load_channels_doc()
+    if _guides_paused:
+        return
+    try:
+        doc = doc or load_channels_doc()
+    except OSError:
+        return  # The entry itself is saved. The next save writes these pages again.
     CHANNELS_DIR.mkdir(parents=True, exist_ok=True)
     memos = list_memos()
     by_ch: Dict[str, List[Dict[str, Any]]] = {}
@@ -142,7 +173,7 @@ def canvas_to_markdown(canvas: Dict[str, Any]) -> str:
     nodes = canvas.get("nodes", [])
     edges = [n for n in nodes if n.get("type") in ("arrow", "line")]
     boxes = [n for n in nodes if n.get("type") in ("rect", "diamond", "ellipse", "text", "memo", "frame")]
-    box_map = {b["id"]: b for b in boxes}
+    box_map = {str(b["id"]): b for b in boxes if b.get("id")}
     lines = [
         f"# Canvas: {canvas.get('title', canvas.get('id'))}",
         "",
@@ -153,18 +184,18 @@ def canvas_to_markdown(canvas: Dict[str, Any]) -> str:
         lines.append("## Concepts & Nodes")
         lines.append("")
         for b in boxes:
-            label = (b.get("text") or "").replace("\n", " / ").strip()
+            label = str(b.get("text") or "").replace("\n", " / ").strip()
             if label:
                 tag = b.get("type", "node").capitalize()
                 lines.append(f"- **[{tag}]** {label}")
         lines.append("")
     links = []
     for e in edges:
-        src = box_map.get(e.get("fromId") or "")
-        dst = box_map.get(e.get("toId") or "")
+        src = box_map.get(str(e.get("fromId") or ""))
+        dst = box_map.get(str(e.get("toId") or ""))
         if src and dst:
-            sl = (src.get("text") or src["id"]).replace("\n", " ").strip()
-            dl = (dst.get("text") or dst["id"]).replace("\n", " ").strip()
+            sl = str(src.get("text") or src.get("id")).replace("\n", " ").strip()
+            dl = str(dst.get("text") or dst.get("id")).replace("\n", " ").strip()
             lbl = f" *({e['label']})*" if e.get("label") else ""
             links.append(f"- `{sl}` -> `{dl}`{lbl}")
     if links:
@@ -186,6 +217,12 @@ def canvas_to_markdown(canvas: Dict[str, Any]) -> str:
 
 def write_agents_and_index() -> None:
     """Keep AGENTS.md, Home.md, and INDEX.md fresh so any LLM can navigate the vault cleanly."""
+    if _guides_paused:
+        return
+    try:
+        doc = load_channels_doc()
+    except OSError:
+        return  # As in sync_channel_hubs.
     agents_md = """# Verriera Notes Knowledge Vault — LLM Navigation Guide
 
 This folder is a plain-text, local-first personal knowledge vault maintained by **Verriera Notes**.
@@ -215,7 +252,6 @@ and visual concept diagram is stored here as clean flat files.
 """
     write_text_atomic((VAULT_DIR / "AGENTS.md"), agents_md)
 
-    doc = load_channels_doc()
     memos = list_memos()
     notes = list_notes()
     canvases = list_canvases()
@@ -441,8 +477,10 @@ def create_memo(payload: Dict[str, Any]) -> Dict[str, Any]:
         mid = memo_key(str(mid))
         if _find_memo_file(mid):
             raise ValueError("This memo already exists.")
-        created = payload.get("created") or now_iso()
-        if len(created) == 10 and re.match(r"^\d{4}-\d{2}-\d{2}$", created):
+        created = str(payload.get("created") or "")
+        if not is_day(created[:10]):
+            created = now_iso()
+        if len(created) == 10:
             created = f"{created}T{datetime.now().strftime('%H:%M:%S')}{datetime.now().astimezone().strftime('%z')[:3]}:{datetime.now().astimezone().strftime('%z')[3:]}"
         ts_now = now_iso()
         content_ts = _new_content_updated()
@@ -579,7 +617,10 @@ def delete_channel_memos(channel_id: str) -> List[str]:
     deleted = []
     with VAULT_LOCK:
         try:
-            for m in list_memos(channel=channel_id):
+            for m in list_memos():
+                # Not list_memos(channel=...): for a room with the id "all" that is every entry there is.
+                if m["channel"] != channel_id:
+                    continue
                 p = _find_memo_file(m["id"])
                 if p and p.is_file():
                     p.unlink()
@@ -669,15 +710,16 @@ def save_note(note_id: Optional[str], payload: Dict[str, Any], *, expected_updat
 
 def delete_note(note_id: str) -> bool:
     p = safe_child(NOTES_DIR, f"{Path(note_id).name}.md")
-    if not p.is_file():
-        return False
-    p.unlink()
-    write_agents_and_index()
+    with VAULT_LOCK:
+        if not p.is_file():
+            return False
+        p.unlink()
+        write_agents_and_index()
     return True
 
 
 def get_daily_note(day: str) -> Dict[str, Any]:
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+    if not is_day(day):
         raise ValueError("Invalid date")
     DAILY_DIR.mkdir(parents=True, exist_ok=True)
     p = DAILY_DIR / f"{day}.md"
@@ -700,7 +742,7 @@ def get_daily_note(day: str) -> Dict[str, Any]:
 
 
 def save_daily_note(day: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+    if not is_day(day):
         raise ValueError("Invalid date")
     DAILY_DIR.mkdir(parents=True, exist_ok=True)
     p = DAILY_DIR / f"{day}.md"
@@ -808,11 +850,12 @@ def delete_canvas(canvas_id: str) -> bool:
     p = safe_child(CANVASES_DIR, f"{cid}.canvas.json")
     md = safe_child(CANVASES_DIR, f"{cid}.md")
     removed = False
-    if p.is_file():
-        p.unlink()
-        removed = True
-    if md.is_file():
-        md.unlink()
-    if removed:
-        write_agents_and_index()
+    with VAULT_LOCK:
+        if p.is_file():
+            p.unlink()
+            removed = True
+        if md.is_file():
+            md.unlink()
+        if removed:
+            write_agents_and_index()
     return removed

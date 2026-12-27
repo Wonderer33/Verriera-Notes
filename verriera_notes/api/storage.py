@@ -39,10 +39,10 @@ _MARKER = b"Verriera Notes automatic backup v1"
 
 
 def _linked(path):
+    # Only what stands for another place (links, junctions). Files that OneDrive keeps online are marked
+    # as reparse points too, but they are ordinary files.
     info = path.lstat()
-    return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    )
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0) & 0x20000000)
 
 
 def _raise(error):
