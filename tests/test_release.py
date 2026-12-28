@@ -968,6 +968,33 @@ class ReleaseTests(unittest.TestCase):
         notes = self.app["list_notes"]()
         self.assertEqual({n["body"].strip() for n in notes if n["id"].startswith("imp-entry")}, {"a", "b"})
 
+    def test_other_names_for_this_pc_are_refused(self):
+        from starlette.requests import Request as HTTPRequest
+        from starlette.responses import Response
+        middleware = self.app["_LanAuthMiddleware"](self.app["app"])
+
+        async def ok(_):
+            return Response(status_code=204)
+
+        def status(*hosts, method="GET", server="127.0.0.1"):
+            headers = [(b"host", h.encode()) for h in hosts]
+            if method == "POST":  # as a browser sends it from a page on that name
+                headers += [(b"origin", b"http://" + hosts[0].encode()), (b"sec-fetch-site", b"same-origin")]
+            return asyncio.run(middleware.dispatch(HTTPRequest({
+                "type": "http", "method": method, "scheme": "http", "path": "/api/memos", "server": (server, 4177),
+                "client": ("127.0.0.1", 8000), "query_string": b"", "headers": headers}), ok)).status_code
+
+        for host in ("localhost:4177", "127.0.0.1:4177", "LOCALHOST", "[::1]:4177"):
+            self.assertEqual((status(host), status(host, method="POST")), (204, 204), host)
+        self.assertEqual(status("192.168.1.20:4177", server="192.168.1.20"), 204)
+        # The first two are ordinary. The others are names that the web framework does not recognise as names.
+        for host in ("evil.example", "127.0.0.1.evil.example:4177", "a_b.evil.example", "a_b.evil.example:4177", "a_b.localhost:4177",
+                     "a!b.example", "a,b.example", "~x.example", "localhost/x?", "localhost#", "localhost@evil.example",
+                     "evil@localhost", "[::1", "*", "", "localhost:4177:80", "localhost:"):
+            self.assertEqual((status(host), status(host, method="POST")), (403, 403), host)
+        self.assertEqual(status(), 403)
+        self.assertEqual(status("localhost:4177", "a_b.evil.example"), 403)
+
     def test_request_boundaries(self):
         from starlette.requests import Request as HTTPRequest
         from starlette.responses import Response

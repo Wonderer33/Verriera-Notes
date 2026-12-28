@@ -136,6 +136,17 @@ def _is_loopback(request: Request) -> bool:
     return host in ("127.0.0.1", "::1", "localhost") or host == "::ffff:127.0.0.1"
 
 
+def _host_name(request: Request) -> str:
+    """The name in the Host header, or "" when it is missing, repeated or malformed.
+
+    Not request.url.hostname: for a header it finds malformed, Starlette answers with this PC's own address. Browsers
+    allow names such as a_b.example, so a website could point one at this PC and then read the notes.
+    """
+    values = request.headers.getlist("host")
+    found = re.fullmatch(r"([a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?", values[0], re.I) if len(values) == 1 else None
+    return found[1].strip("[]").lower() if found else ""
+
+
 def _lan_cookie_valid(request: Request) -> bool:
     import hmac
     cookie = request.cookies.get("verriera_notes_lan") or ""
@@ -170,11 +181,8 @@ class _LanAuthMiddleware(BaseHTTPMiddleware):
             hosts.add(server[0])
         elif lan_on:
             hosts.add(_detect_lan_ip())
-        try:
-            if request.url.hostname not in hosts:
-                return JSONResponse({"error": "Invalid host"}, status_code=403)
-        except ValueError:
-            return JSONResponse({"error": "Invalid host"}, status_code=400)
+        if _host_name(request) not in hosts:
+            return JSONResponse({"error": "Invalid host"}, status_code=403)
         if path.startswith("/api/"):
             origin = request.headers.get("origin")
             expected = f"{request.url.scheme}://{request.headers.get('host')}"
