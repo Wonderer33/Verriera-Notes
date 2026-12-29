@@ -68,8 +68,10 @@ _MEMO_TEXTS = ("id", "source", "channel", "timezone", "kind", "language", "audio
                "transcriptCorrection", "transcriptStatus", "transcriptError", "transcriptModel", "transcriptLanguage",
                "transcriptDevice", "transcriptUpdated", "canvasRef", "replyTo")
 _MEMO_NUMBERS = ("transcriptDuration", "transcriptOriginalDuration", "transcriptElapsed")
-_NODE_TEXTS = ("id", "type", "text", "label", "stroke", "fill", "fromId", "toId", "memoId", "imageUrl")
-_NODE_NUMBERS = ("x", "y", "w", "h", "x2", "y2", "strokeWidth", "fontSize", "opacity")
+_NODE_TEXTS = ("id", "type", "text", "label", "stroke", "fill", "fromId", "toId", "memoId", "imageUrl",
+               "textColor", "font", "align")
+_NODE_NUMBERS = ("x", "y", "w", "h", "x2", "y2", "strokeWidth", "fontSize", "opacity",
+                 "letterSpacing", "wordSpacing", "lineHeight")
 
 
 class RoomZipError(ValueError):

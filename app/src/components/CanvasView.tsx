@@ -48,6 +48,8 @@ import { plainText } from '../lib/tasks';
 import { localeOf, t } from '../lib/i18n';
 import { downloadSharePack } from './SharePackModal';
 import { createCanvasSaves } from '../lib/canvasSaves';
+import { canvasTextStyle, isBold, textAlignOf } from '../lib/canvasText';
+import { CanvasTextBar } from './CanvasTextBar';
 import { shapesFromText, shapesToText } from '../lib/canvasClipboard';
 import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 import { SaveConflict } from './SaveConflict';
@@ -131,6 +133,12 @@ function isLightBehind(fill: string, lightCanvas: boolean): boolean {
 function withStrength(fill: string, strength: number): string {
   const [r, g, b, a] = colourParts(fill);
   return a ? `rgba(${r},${g},${b},${strength})` : fill;
+}
+
+/** The colour of the text in a shape: the chosen one, or one that can be read. */
+function textColorOf(n: CanvasNode, lightCanvas: boolean): string {
+  if (n.type === 'text') return n.stroke || (lightCanvas ? '#1e293b' : '#e5e7eb');
+  return n.textColor || (isLightBehind(n.fill || '', lightCanvas) ? '#0f172a' : '#f1f5f9');
 }
 
 function isBox(n: CanvasNode): boolean {
@@ -642,6 +650,17 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
   // Pointer interactions
   const textClickRef = React.useRef(false);
+  const editFieldRef = React.useRef<HTMLTextAreaElement>(null);
+  // The field grows with its text, and formatting shown below it moves down.
+  React.useLayoutEffect(() => {
+    const field = editFieldRef.current;
+    if (!field) return;
+    const base = Number(field.dataset.height);
+    field.style.height = `${base}px`;
+    const more = Math.max(0, field.scrollHeight - field.clientHeight);
+    field.style.height = `${base + more}px`;
+    field.parentElement?.style.setProperty('--grown', `${more}px`);
+  });
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     textClickRef.current = false;
     if (!doc || editingId || e.button === 2) return; // the right button opens the menu
@@ -1213,7 +1232,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const fl = n.fill || 'transparent';
     const sw = n.strokeWidth || 1.8;
     const dash = n.dashed ? '6 5' : undefined;
-    const textColor = isLightBehind(fl, isLightBg) ? '#0f172a' : '#f1f5f9';
+    const textColor = textColorOf(n, isLightBg);
 
     if (n.type === 'arrow' || n.type === 'line') {
       const [x1, y1, x2, y2] = getEdgeEndpoints(n, nodeMap);
@@ -1272,10 +1291,6 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       <g
         key={n.id}
         transform={`translate(${x},${y})`}
-        onDoubleClick={(e) => {
-          e.stopPropagation();
-          editNode(n);
-        }}
         style={{ cursor: tool === 'select' ? 'move' : 'inherit' }}
       >
         {n.type === 'text' && fl !== 'transparent' && <rect width={w} height={h} rx={9} fill={fl} />}
@@ -1324,15 +1339,12 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 height: '100%',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'center',
-                textAlign: 'center',
-                color: n.type === 'text' ? sc : textColor,
+                justifyContent: textAlignOf(n),
+                color: textColor,
                 fontSize: fs,
-                fontWeight: n.type === 'text' ? 650 : 500,
-                lineHeight: 1.3,
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
-                fontFamily: 'Inter, "Segoe UI", sans-serif',
+                ...canvasTextStyle(n),
               }}
             >
               {display(n.text || '')}
@@ -1470,15 +1482,22 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const editingNode = editingId ? nodeMap.get(editingId) : null;
     const finishTextEdit = (keep = true) => {
       const text = keep ? editingText : editingNode?.text || '';
+      // A box too small for its text would cut it off, so it grows. In the field the text has 6 px around it, in the box 4.
+      const field = editFieldRef.current;
+      const grown = keep && editingNode && field && field.offsetHeight > Number(field.dataset.height) + 1
+        ? Math.ceil((field.scrollHeight - 12) * (editingNode.fontSize || 13.5) / parseFloat(getComputedStyle(field).fontSize)) + 8 : 0;
+      const h = Math.max(grown, editingNode?.h || 56);
       if (editingNode?.type === 'text' && !text.trim()) {
         // A text without words cannot be seen or clicked, so it does not stay on the board.
         commitNodes(doc.nodes.filter((n) => n.id !== editingNode.id), Boolean(editingNode.text));
         setSelectedIds([]);
-      } else if (editingNode && keep && text !== starterShape(lang, doc.id, editingNode.id, editingNode.text || '')) {
-        commitNodes(doc.nodes.map(n => n.id === editingNode.id ? { ...n, text } : n));
+      } else if (editingNode && keep && (h > (editingNode.h || 56) || text !== starterShape(lang, doc.id, editingNode.id, editingNode.text || ''))) {
+        commitNodes(doc.nodes.map(n => n.id === editingNode.id ? { ...n, text, h } : n));
       }
       setEditingId(null);
     };
+    const patchEditing = (patch: Partial<CanvasNode>) =>
+      commitNodes((nodes) => nodes.map((n) => (n.id === editingId ? { ...n, ...patch } : n)));
 
     const shownStroke = sampleSelected?.stroke || stroke;
     const shownFill = sampleSelected?.fill || fill;
@@ -1773,6 +1792,13 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                 textClickRef.current = false;
                 addTextAt(toWorld(e.clientX, e.clientY));
               }}
+              // Here and not on the shapes: a press holds the pointer to the whole canvas, so they never get a double-click.
+              onDoubleClick={(e) => {
+                if (tool !== 'select' || editingId) return;
+                const [wx, wy] = toWorld(e.clientX, e.clientY);
+                const hit = [...doc.nodes].reverse().find((n) => isBox(n) && hitTestNode(n, wx, wy, nodeMap));
+                if (hit) editNode(hit);
+              }}
               onPointerEnter={(e) => { pointerRef.current = [e.clientX, e.clientY]; }}
               onPointerLeave={() => { pointerRef.current = null; }}
               width="100%"
@@ -1809,39 +1835,68 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
             </svg>
 
             {/* Inline text editor overlay for double-clicked shapes */}
-            {editingNode && (
-              <textarea
-                autoFocus
-                value={editingText}
-                onChange={(e) => setEditingText(e.target.value)}
-                onBlur={() => finishTextEdit()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    finishTextEdit(false);
-                  }
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                    finishTextEdit();
-                  }
-                }}
-                style={{
-                  position: 'absolute',
-                  left: vp.x + editingNode.x * vp.zoom,
-                  top: vp.y + editingNode.y * vp.zoom,
-                  width: Math.max(110, (editingNode.w || 140) * vp.zoom),
-                  height: Math.max(44, (editingNode.h || 56) * vp.zoom),
-                  background: 'rgba(13,16,23,0.95)',
-                  color: '#fff',
-                  border: '1.5px solid #e5a94c',
-                  borderRadius: 8,
-                  padding: 6,
-                  textAlign: 'center',
-                  fontSize: Math.max(12, (editingNode.fontSize || 13.5) * vp.zoom),
-                  outline: 'none',
-                  resize: 'none',
-                  zIndex: 40,
-                }}
-              />
-            )}
+            {editingNode && (() => {
+              const left = vp.x + editingNode.x * vp.zoom;
+              const top = vp.y + editingNode.y * vp.zoom;
+              const height = Math.max(44, (editingNode.h || 56) * vp.zoom);
+              const stageHeight = svgRef.current?.clientHeight || 600;
+              // Above the text; below it when the tools at the top are in the way; else at the top of the canvas.
+              const barPlace: React.CSSProperties = top > 170 ? { bottom: stageHeight - Math.min(top, stageHeight - 60) + 10 }
+                : top + height + 110 < stageHeight ? { top: `calc(${Math.max(66, top + height + 10)}px + var(--grown, 0px))` } : { top: 66 };
+              const color = textColorOf(editingNode, doc.background === 'white');
+              const [r, g, b, a] = colourParts(color);
+              const hex = a ? '#' + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('') : '#e5e7eb';
+              const darkText = !isLightBehind(hex, false);
+              return (
+                <div
+                  onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finishTextEdit(); }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') finishTextEdit(false);
+                    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+                    if (e.key === 'Enter') finishTextEdit();
+                    const letter = keyLetter(e);
+                    if (editingNode.type === 'frame' || !['b', 'i', 'u'].includes(letter)) return;
+                    e.preventDefault();
+                    patchEditing(letter === 'b' ? { bold: !isBold(editingNode) } : letter === 'i' ? { italic: !editingNode.italic } : { underline: !editingNode.underline });
+                  }}
+                >
+                  {editingNode.type !== 'frame' && (
+                    <CanvasTextBar
+                      node={editingNode}
+                      color={hex}
+                      lang={lang}
+                      style={{ left: `clamp(8px, ${left}px, max(8px, 100% - 470px))`, ...barPlace }}
+                      onChange={patchEditing}
+                      onDone={() => editFieldRef.current?.focus()}
+                    />
+                  )}
+                  <textarea
+                    ref={editFieldRef}
+                    data-height={height}
+                    autoFocus
+                    value={editingText}
+                    onChange={(e) => setEditingText(e.target.value)}
+                    style={{
+                      ...canvasTextStyle(editingNode),
+                      position: 'absolute',
+                      left,
+                      top,
+                      width: Math.max(110, (editingNode.w || 140) * vp.zoom),
+                      overflow: 'hidden',
+                      background: darkText ? '#f8fafc' : 'rgba(13,16,23,0.95)',
+                      color: hex,
+                      border: '1.5px solid #e5a94c',
+                      borderRadius: 8,
+                      padding: 6,
+                      fontSize: Math.max(12, (editingNode.fontSize || 13.5) * vp.zoom),
+                      outline: 'none',
+                      resize: 'none',
+                      zIndex: 40,
+                    }}
+                  />
+                </div>
+              );
+            })()}
 
             {/* Bottom Zoom Bar */}
             <div className="canvas-bottom-bar">

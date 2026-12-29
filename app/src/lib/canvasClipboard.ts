@@ -61,6 +61,15 @@ export function shapesFromText(text: string, prefix: string): CanvasNode[] | nul
       fontSize: number(raw.fontSize, 4, 400),
       opacity: number(raw.opacity, 0, 1),
       dashed: raw.dashed === true || undefined,
+      textColor: colour(raw.textColor),
+      font: string(raw.font),
+      bold: typeof raw.bold === 'boolean' ? raw.bold : undefined,
+      italic: raw.italic === true || undefined,
+      underline: raw.underline === true || undefined,
+      align: string(raw.align),
+      letterSpacing: number(raw.letterSpacing, -0.1, 1),
+      wordSpacing: number(raw.wordSpacing, -0.2, 3),
+      lineHeight: number(raw.lineHeight, 0.8, 4),
     });
     shapes.push({ raw, node });
   }

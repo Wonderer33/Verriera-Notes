@@ -2776,6 +2776,25 @@ select.lang-chip:focus {
   gap: 10px;
   font-size: 12px;
 }
+/* Formatting while typing on a canvas */
+.canvas-text-bar {
+  position: absolute;
+  z-index: 41;
+  max-width: calc(100% - 16px);
+  padding: 5px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--theme-elevated, rgba(19, 23, 31, 0.96));
+  box-shadow: var(--shadow-lg);
+  font-size: 12px;
+}
+.cv-text-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.cv-text-row + .cv-text-row { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border); gap: 4px 14px; }
+.cv-text-row .cv-tool-btn { width: 28px; height: 28px; }
+.cv-text-row .field-select { width: 104px; height: 28px; padding: 2px 6px; font-size: 12px; }
+.cv-text-row .swatch { width: 24px; height: 24px; margin: 0 4px; padding: 1px; }
+.cv-steps, .cv-space-row { display: inline-flex; align-items: center; gap: 2px; color: var(--text-secondary); }
+.cv-steps-value { min-width: 28px; text-align: center; color: var(--text-primary); font-variant-numeric: tabular-nums; }
 .canvas-flyout-title { font-weight: 600; color: var(--text-secondary); }
 .canvas-flyout .swatch { width: 24px; height: 24px; border-width: 1px; }
 .canvas-flyout input.swatch { padding: 1px; background: conic-gradient(#f87171, #fef200, #34c98b, #38bdf8, #a78bfa, #f87171); }

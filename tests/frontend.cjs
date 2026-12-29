@@ -916,7 +916,19 @@ async function test() {
     { type: 'rect', x: 'left', y: 1e99, w: -5, text: {}, fill: 'url(https://a.example/x)', imageUrl: 'https://a.example/x', onclick: 'x' }] }), 'n')),
   [{ id: 'n_0', type: 'rect', x: 0, y: 1e6, w: 10 }]);
   for (const text of ['', 'hello', '{broken}', '{}', '{"nodes":[]}', '{"nodes":5}', 'null']) assert.equal(shapes.shapesFromText(text, 'n'), null);
-  console.log('Copied canvas shapes passed.');
+  const styled = { id: 'n_0', type: 'text', x: 0, y: 0, w: 90, h: 30, text: 'Hi', font: 'Arial', bold: false, italic: true, underline: true,
+    align: 'left', letterSpacing: 0.1, wordSpacing: 0.5, lineHeight: 2, textColor: '#112233' };
+  assert.deepEqual(plain(shapes.shapesFromText(shapes.shapesToText([styled]), 'n')), [styled]);
+  const canvasText = load('lib/canvasText.ts', { './docPages': load('lib/docPages.ts') });
+  const looks = (n) => { const s = canvasText.canvasTextStyle(n); return [s.fontWeight, s.fontStyle, s.textAlign, s.letterSpacing, s.lineHeight]; };
+  // Text from before there was formatting looks as it did.
+  assert.deepEqual(looks({ type: 'text' }), [650, 'normal', 'center', 'normal', 1.3]);
+  assert.deepEqual(looks({ type: 'rect' }), [500, 'normal', 'center', 'normal', 1.3]);
+  assert.deepEqual(looks(styled), [400, 'italic', 'left', '0.1em', 2]);
+  assert.equal(canvasText.textFontOf({ font: 'constructor' }), 'sans');
+  assert.equal(canvasText.stepped(0.1, 0.2, 0, 1), 0.3);
+  assert.equal(canvasText.stepped(199, 4, 8, 200), 200);
+  console.log('Copied canvas shapes and text formatting passed.');
 
   // Canvases save by themselves, so one device's own saves must never conflict with each other.
   const canvasSaves = load('lib/canvasSaves.ts');

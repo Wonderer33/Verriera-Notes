@@ -187,6 +187,17 @@ export interface CanvasNode {
   toId?: string;
   memoId?: string;
   imageUrl?: string;
+  /** How the text looks. Without a value it looks as it did before these could be set. */
+  textColor?: string;
+  font?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  align?: string;
+  /** In em. */
+  letterSpacing?: number;
+  wordSpacing?: number;
+  lineHeight?: number;
 }
 
 export interface CanvasSummary {
