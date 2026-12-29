@@ -641,7 +641,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   });
 
   // Pointer interactions
+  const textClickRef = React.useRef(false);
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    textClickRef.current = false;
     if (!doc || editingId || e.button === 2) return; // the right button opens the menu
     setPanel((open) => (open?.id === 'entries' ? open : null)); // several entries can be placed in a row
     const [wx, wy] = toWorld(e.clientX, e.clientY);
@@ -718,23 +720,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     }
 
     if (tool === 'text') {
-      const id = `t_${Date.now()}`;
-      const newText: CanvasNode = {
-        id,
-        type: 'text',
-        x: wx,
-        y: wy,
-        w: 160,
-        h: 36,
-        text: '',
-        stroke,
-        fontSize: Math.max(15, fontSize),
-      };
-      commitNodes([...doc.nodes, newText]);
-      setSelectedIds([id]);
-      setEditingId(id);
-      setEditingText('');
-      setTool('select');
+      // The box opens on the click that follows. Opened now, the rest of this press would take the focus from it.
+      textClickRef.current = true;
       return;
     }
 
@@ -1781,6 +1768,11 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
             <svg
               ref={svgRef}
+              onClick={(e) => {
+                if (!textClickRef.current) return;
+                textClickRef.current = false;
+                addTextAt(toWorld(e.clientX, e.clientY));
+              }}
               onPointerEnter={(e) => { pointerRef.current = [e.clientX, e.clientY]; }}
               onPointerLeave={() => { pointerRef.current = null; }}
               width="100%"
