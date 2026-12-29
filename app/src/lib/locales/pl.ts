@@ -687,6 +687,7 @@ export const PL: Record<MessageKey, string> = {
   invalidUrl: "Wpisz pełny adres strony, zaczynający się od https://",
   cvPlaced: "Wpis jest na tablicy",
   cvRemoved: "Usunięte elementy: {n}",
+  cvNoShapes: "Brak kształtów do wklejenia. Najpierw skopiuj je z tablicy.",
   cvVoiceAdded: "Twoje słowa są na tablicy ({label})",
   voiceNoEngine: "Zamiana mowy na tekst nie jest jeszcze ustawiona. Wybierz silnik głosowy w Ustawieniach.",
   liveSpeakStop: "Mów teraz, a potem kliknij Zatrzymaj",

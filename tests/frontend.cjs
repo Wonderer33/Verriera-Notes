@@ -895,6 +895,29 @@ async function test() {
   base = noteSaves.noteBase(note0, { title: 'План', body: 'Начало' });
   assert.equal((await noteSaves.saveNoteEdit(base, text('Ново', 'План'), saveNote)).note.title, 'Plan');
 
+  // Copied canvas shapes: new ids, arrows that follow them, and nothing unknown from text written elsewhere.
+  const shapes = load('lib/canvasClipboard.ts');
+  const boardShapes = [
+    { id: 'a', type: 'rect', x: 0, y: 0, w: 100, h: 50, text: 'One', fill: 'rgba(24,28,38,0.95)', dashed: true },
+    { id: 'b', type: 'ellipse', x: 200, y: 0, w: 100, h: 50, text: 'Two', stroke: '#e5a94c' },
+    { id: 'e', type: 'arrow', x: 100, y: 25, x2: 200, y2: 25, fromId: 'a', toId: 'b' },
+    { id: 'lost', type: 'line', x: 1, y: 2, x2: 3, y2: 4, fromId: 'a', toId: 'not-copied' },
+    { id: 'p', type: 'pen', x: 5, y: 5, pts: [[5, 5], [9, 9]], strokeWidth: 3 },
+  ];
+  const plain = (nodes) => JSON.parse(JSON.stringify(nodes));
+  const pastedShapes = plain(shapes.shapesFromText(shapes.shapesToText(boardShapes), 'n'));
+  assert.deepEqual(pastedShapes, [
+    { ...boardShapes[0], id: 'n_0' }, { ...boardShapes[1], id: 'n_1' },
+    { ...boardShapes[2], id: 'n_2', fromId: 'n_0', toId: 'n_1' },
+    { id: 'n_3', type: 'line', x: 1, y: 2, x2: 3, y2: 4, fromId: 'n_0' }, { ...boardShapes[4], id: 'n_4' }]);
+  const fromAi = 'Here it is:\n```json\n{"nodes":[{"type":"text","x":1,"y":2,"text":"Hi"}]}\n```\nEnjoy';
+  assert.deepEqual(plain(shapes.shapesFromText(fromAi, 'n')), [{ id: 'n_0', type: 'text', x: 1, y: 2, text: 'Hi' }]);
+  assert.deepEqual(plain(shapes.shapesFromText(JSON.stringify({ nodes: [null, 7, { type: 'script' }, { type: 'pen', pts: 'x' },
+    { type: 'rect', x: 'left', y: 1e99, w: -5, text: {}, fill: 'url(https://a.example/x)', imageUrl: 'https://a.example/x', onclick: 'x' }] }), 'n')),
+  [{ id: 'n_0', type: 'rect', x: 0, y: 1e6, w: 10 }]);
+  for (const text of ['', 'hello', '{broken}', '{}', '{"nodes":[]}', '{"nodes":5}', 'null']) assert.equal(shapes.shapesFromText(text, 'n'), null);
+  console.log('Copied canvas shapes passed.');
+
   // Canvases save by themselves, so one device's own saves must never conflict with each other.
   const canvasSaves = load('lib/canvasSaves.ts');
   const board = { id: 'b1', title: 'Board', channel: 'projects', description: '', background: 'dots', viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], updated: 'v0' };

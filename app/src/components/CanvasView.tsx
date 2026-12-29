@@ -5,7 +5,9 @@ import {
   ArrowUpRight,
   Check,
   Circle,
+  ClipboardPaste,
   Copy,
+  CopyPlus,
   ExternalLink,
   Diamond,
   Download,
@@ -24,6 +26,7 @@ import {
   Pencil,
   Plus,
   Redo2,
+  Scissors,
   Search,
   Share2,
   Square,
@@ -45,11 +48,12 @@ import { plainText } from '../lib/tasks';
 import { localeOf, t } from '../lib/i18n';
 import { downloadSharePack } from './SharePackModal';
 import { createCanvasSaves } from '../lib/canvasSaves';
-import { EntryContextMenu, type MenuEntry } from './EntryContextMenu';
+import { shapesFromText, shapesToText } from '../lib/canvasClipboard';
+import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 import { SaveConflict } from './SaveConflict';
 import { entryText } from './SendToDialogs';
 import { keyLetter } from '../lib/keys';
-import { fieldMenuItems, menuPoint, textField } from './textMenu';
+import { fieldMenuItems, menuPoint, readClipboard, textField } from './textMenu';
 import { relativeDate } from './DocsView';
 import { useColumnResize } from '../lib/useColumnResize';
 
@@ -98,6 +102,17 @@ const isPhone = () => window.matchMedia('(max-width: 780px)').matches;
 
 /** What the side bar has open next to it. */
 type Panel = 'stroke' | 'fill' | 'width' | 'font' | 'background' | 'entries';
+
+/** Whether the text in a box needs a dark colour: its fill, as far as it is not see-through, over the canvas. */
+function isLightBehind(fill: string, lightCanvas: boolean): boolean {
+  const canvas = lightCanvas ? 250 : 11;
+  const hex = /^#([0-9a-f]{3,8})$/i.exec(fill)?.[1];
+  const full = hex && hex.length < 6 ? hex.replace(/./g, '$&$&') : hex;
+  const [r, g, b, a = 1] = full
+    ? (full.match(/../g) || []).map((v, i) => parseInt(v, 16) / (i === 3 ? 255 : 1))
+    : /^rgba?\(/i.test(fill) ? (fill.match(/[\d.]+/g) || []).map(Number) : [0, 0, 0, 0];
+  return (0.299 * r + 0.587 * g + 0.114 * b) * a + canvas * (1 - a) > 140;
+}
 
 function isBox(n: CanvasNode): boolean {
   return n.type === 'rect' || n.type === 'diamond' || n.type === 'ellipse' || n.type === 'text' || n.type === 'frame' || n.type === 'memo';
@@ -487,6 +502,69 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setSelectedIds(copies.map((c) => c.id));
   };
 
+  /** The selected shapes as text for the clipboard. An arrow keeps its place when its box is not copied. */
+  const selectedAsText = () => shapesToText((doc?.nodes || []).filter((n) => selectedSet.has(n.id)).map((n) => {
+    if (n.type !== 'arrow' && n.type !== 'line') return n;
+    const [x, y, x2, y2] = getEdgeEndpoints(n, nodeMap);
+    return { ...n, x, y, x2, y2 };
+  }));
+
+  /** Puts the shapes from the clipboard with their middle at a point of the canvas. */
+  const pasteShapes = (text: string, [wx, wy]: [number, number]) => {
+    if (!doc) return;
+    const shapes = shapesFromText(text, `n_${Date.now()}`);
+    if (!shapes) {
+      onToast(t(lang, 'cvNoShapes'));
+      return;
+    }
+    const map = new Map(shapes.map((n) => [n.id, n]));
+    const bounds = shapes.map((n) => getNodeAABB(n, map));
+    let dx = Math.round(wx - (Math.min(...bounds.map((b) => b.x1)) + Math.max(...bounds.map((b) => b.x2))) / 2);
+    let dy = Math.round(wy - (Math.min(...bounds.map((b) => b.y1)) + Math.max(...bounds.map((b) => b.y2))) / 2);
+    // Pasting again at the same point must not hide the shapes pasted before.
+    const taken = new Set(doc.nodes.map((n) => `${n.type} ${n.x} ${n.y}`));
+    const covers = () => {
+      const first = translateNode(shapes[0], dx, dy);
+      return taken.has(`${first.type} ${first.x} ${first.y}`);
+    };
+    while (covers()) {
+      dx += 28;
+      dy += 28;
+    }
+    commitNodes((nodes) => [...nodes, ...shapes.map((n) => translateNode(n, dx, dy))]);
+    setSelectedIds(shapes.map((n) => n.id));
+    setTool('select');
+  };
+
+  // Ctrl+C, Ctrl+X and Ctrl+V. The browser's own events need no permission, unlike reading the clipboard.
+  const pointerRef = React.useRef<[number, number] | null>(null);
+  React.useEffect(() => {
+    const elsewhere = (e: Event) => !doc || !!editingId || e.defaultPrevented
+      || (e.target instanceof Element && !!e.target.closest('input, textarea, select, [contenteditable], [role="dialog"]'));
+    const onCopy = (e: ClipboardEvent) => {
+      if (elsewhere(e) || !selectedIds.length || !e.clipboardData) return;
+      e.preventDefault();
+      e.clipboardData.setData('text/plain', selectedAsText());
+      if (e.type === 'cut') deleteSelected();
+      else onToast(t(lang, 'copied'));
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (elsewhere(e) || !rect || !e.clipboardData) return;
+      e.preventDefault();
+      const [x, y] = pointerRef.current || [rect.left + rect.width / 2, rect.top + rect.height / 2];
+      pasteShapes(e.clipboardData.getData('text/plain'), toWorld(x, y));
+    };
+    document.addEventListener('copy', onCopy);
+    document.addEventListener('cut', onCopy);
+    document.addEventListener('paste', onPaste);
+    return () => {
+      document.removeEventListener('copy', onCopy);
+      document.removeEventListener('cut', onCopy);
+      document.removeEventListener('paste', onPaste);
+    };
+  });
+
   // Keyboard shortcuts
   React.useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
@@ -694,6 +772,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    pointerRef.current = [e.clientX, e.clientY];
     const d = dragRef.current;
     if (!d || !doc) return;
     const [wx, wy] = toWorld(e.clientX, e.clientY);
@@ -1019,6 +1098,16 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     setPanel(null);
     setMenu({ ...at, field: field || undefined, nodeId, canvas });
   };
+  const copySelected = async (cut = false) => {
+    if (!await copyToClipboard(selectedAsText())) onToast(t(lang, 'aiCopyFailed'));
+    else if (cut) deleteSelected();
+    else onToast(t(lang, 'copied'));
+  };
+  const pasteFromMenu = async (at: [number, number]) => {
+    const clip = await readClipboard();
+    if (clip) pasteShapes(clip.text, at);
+    else onToast(t(lang, 'pasteBlocked'));
+  };
   const menuItems = (): MenuEntry[] => {
     if (!menu) return [];
     if (menu.field) return fieldMenuItems(menu.field, lang, onToast);
@@ -1039,22 +1128,26 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       { key: 'undo', label: t(lang, 'cv_undo'), icon: <Undo2 size={14} />, disabled: !undoStack.length, run: undo },
       { key: 'redo', label: t(lang, 'cv_redo'), icon: <Redo2 size={14} />, disabled: !redoStack.length, run: redo },
     ];
+    const point = toWorld(menu.x, menu.y);
     if (node) {
       const entry = node.type === 'memo';
       return [
         ...(isBox(node) && selectedIds.length === 1 && (!entry || memos.some((m) => m.id === node.memoId)) ? [{
           key: 'edit', label: t(lang, entry ? 'cvOpenEntry' : 'cvEditText'), icon: entry ? <ExternalLink size={14} /> : <Pencil size={14} />, run: () => editNode(node),
         }] : []),
-        { key: 'duplicate', label: t(lang, 'cvDuplicate'), icon: <Copy size={14} />, run: duplicateSelected },
+        { key: 'cut', label: t(lang, 'cutText'), icon: <Scissors size={14} />, run: () => void copySelected(true) },
+        { key: 'copy', label: t(lang, 'copySelection'), icon: <Copy size={14} />, run: () => void copySelected() },
+        { key: 'paste', label: t(lang, 'pasteText'), icon: <ClipboardPaste size={14} />, run: () => void pasteFromMenu(point) },
+        { key: 'duplicate', label: t(lang, 'cvDuplicate'), icon: <CopyPlus size={14} />, run: duplicateSelected },
         'sep',
         ...history,
         'sep',
         { key: 'delete', label: t(lang, 'delete'), icon: <Trash2 size={14} />, danger: true, run: deleteSelected },
       ];
     }
-    const point = toWorld(menu.x, menu.y);
     return [
       { key: 'text', label: t(lang, 'cvAddText'), icon: <Type size={14} />, run: () => addTextAt(point) },
+      { key: 'paste', label: t(lang, 'pasteText'), icon: <ClipboardPaste size={14} />, run: () => void pasteFromMenu(point) },
       { key: 'entries', label: t(lang, 'cvAddEntry'), icon: <StickyNote size={14} />, run: () => setPanel({ id: 'entries', top: 66 }) },
       'sep',
       ...history,
@@ -1093,7 +1186,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const fl = n.fill || 'transparent';
     const sw = n.strokeWidth || 1.8;
     const dash = n.dashed ? '6 5' : undefined;
-    const textColor = isLightBg && (!n.stroke || n.stroke === '#e5e7eb') ? '#0f172a' : '#f1f5f9';
+    const textColor = isLightBehind(fl, isLightBg) ? '#0f172a' : '#f1f5f9';
 
     if (n.type === 'arrow' || n.type === 'line') {
       const [x1, y1, x2, y2] = getEdgeEndpoints(n, nodeMap);
@@ -1623,6 +1716,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
             <svg
               ref={svgRef}
+              onPointerEnter={(e) => { pointerRef.current = [e.clientX, e.clientY]; }}
+              onPointerLeave={() => { pointerRef.current = null; }}
               width="100%"
               height="100%"
               style={{

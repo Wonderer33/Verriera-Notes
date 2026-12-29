@@ -45,6 +45,10 @@ Tasks are ordinary Markdown checkboxes, such as `- [ ] Do backtest #hot`, so che
 - **Footnotes:** press **Ctrl+Alt+F**, use the toolbar button, or right-click and choose **Insert**. The note opens at the foot of the page and the numbers follow the text by themselves. **Esc** goes back to where you were.
 - Footnotes and page numbers are kept in Word files. When you print or save as PDF, the footnotes are listed at the end of the document. In the Markdown file they use the common `[^1]` form.
 
+## Canvas
+
+Select shapes and press **Ctrl+C**, then **Ctrl+V** on the same canvas or another one. They stay shapes you can move and edit, and the arrows between them stay connected. The copied text is JSON, so an AI assistant can also write shapes for you to paste: `{"nodes": [{"id": "a", "type": "ellipse", "x": 0, "y": 0, "w": 200, "h": 120, "text": "Idea"}]}`.
+
 ## Second Brain
 
 **Brain** puts everything you write on one map. Each colour is a section, each dot is something you wrote, and a bright line joins two ideas you connected.

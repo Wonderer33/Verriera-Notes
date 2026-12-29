@@ -684,6 +684,7 @@ export const IT: Record<MessageKey, string> = {
   invalidUrl: "Inserisci un indirizzo web completo, che inizi con https://",
   cvPlaced: "Appunto aggiunto alla lavagna",
   cvRemoved: "Elementi rimossi: {n}",
+  cvNoShapes: "Nessuna forma da incollare. Copiane prima alcune da una lavagna.",
   cvVoiceAdded: "Le tue parole sono sulla lavagna ({label})",
   voiceNoEngine: "La trascrizione vocale non è ancora configurata. Scegli un motore vocale nelle Impostazioni.",
   liveSpeakStop: "Parla ora, poi fai clic su Ferma",

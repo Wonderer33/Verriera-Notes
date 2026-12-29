@@ -684,6 +684,7 @@ export const FR: Record<MessageKey, string> = {
   invalidUrl: "Saisissez une adresse web complète, commençant par https://",
   cvPlaced: "Entrée placée sur le canevas",
   cvRemoved: "Éléments supprimés : {n}",
+  cvNoShapes: "Aucune forme à coller. Copiez-en d’abord depuis un canevas.",
   cvVoiceAdded: "Vos paroles sont sur le canevas ({label})",
   voiceNoEngine: "La transcription n’est pas encore configurée. Choisissez un moteur vocal dans les Paramètres.",
   liveSpeakStop: "Parlez maintenant, puis cliquez sur Arrêter",
