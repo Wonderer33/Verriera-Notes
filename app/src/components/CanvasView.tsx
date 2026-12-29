@@ -83,7 +83,7 @@ type CanvasTool =
   | 'frame'
   | 'eraser';
 
-const STROKE_SWATCHES = ['#e5e7eb', '#3b82f6', '#34c98b', '#e5a94c', '#f87171', '#a78bfa', '#38bdf8', '#ff0b88', '#fef200'];
+const STROKE_SWATCHES = ['#000000', '#ffffff', '#e5e7eb', '#3b82f6', '#34c98b', '#e5a94c', '#f87171', '#a78bfa', '#38bdf8', '#ff0b88', '#fef200'];
 const FILL_SWATCHES = [
   'transparent',
   'rgba(255,255,255,0.05)',
@@ -92,10 +92,18 @@ const FILL_SWATCHES = [
   'rgba(229,169,76,0.16)',
   'rgba(248,113,113,0.16)',
   'rgba(167,139,250,0.16)',
+  '#000000',
+  '#ffffff',
+  '#3b82f6',
+  '#34c98b',
+  '#e5a94c',
+  '#f87171',
+  '#a78bfa',
 ];
 
 const BACKGROUNDS: CanvasDoc['background'][] = ['dots', 'grid', 'blank', 'white'];
-const NO_FILL = 'repeating-linear-gradient(45deg,#222 0 4px,#111 4px 8px)';
+// White with a red line, as in other drawing apps.
+const NO_FILL = 'linear-gradient(to top right,#fff 45%,#ef4444 45% 55%,#fff 55%)';
 
 const LIST_COLLAPSED_KEY = 'atrium.canvasListCollapsed';
 const isPhone = () => window.matchMedia('(max-width: 780px)').matches;
@@ -103,15 +111,26 @@ const isPhone = () => window.matchMedia('(max-width: 780px)').matches;
 /** What the side bar has open next to it. */
 type Panel = 'stroke' | 'fill' | 'width' | 'font' | 'background' | 'entries';
 
-/** Whether the text in a box needs a dark colour: its fill, as far as it is not see-through, over the canvas. */
-function isLightBehind(fill: string, lightCanvas: boolean): boolean {
-  const canvas = lightCanvas ? 250 : 11;
+/** Red, green, blue and opacity (0 to 1) of a fill. "transparent" and unknown values are see-through. */
+function colourParts(fill: string): [number, number, number, number] {
   const hex = /^#([0-9a-f]{3,8})$/i.exec(fill)?.[1];
   const full = hex && hex.length < 6 ? hex.replace(/./g, '$&$&') : hex;
   const [r, g, b, a = 1] = full
     ? (full.match(/../g) || []).map((v, i) => parseInt(v, 16) / (i === 3 ? 255 : 1))
     : /^rgba?\(/i.test(fill) ? (fill.match(/[\d.]+/g) || []).map(Number) : [0, 0, 0, 0];
-  return (0.299 * r + 0.587 * g + 0.114 * b) * a + canvas * (1 - a) > 140;
+  return [r, g, b, a];
+}
+
+/** Whether the text in a box needs a dark colour: its fill, as far as it is not see-through, over the canvas. */
+function isLightBehind(fill: string, lightCanvas: boolean): boolean {
+  const [r, g, b, a] = colourParts(fill);
+  return (0.299 * r + 0.587 * g + 0.114 * b) * a + (lightCanvas ? 250 : 11) * (1 - a) > 140;
+}
+
+/** The same colour, more or less see-through. No fill stays no fill. */
+function withStrength(fill: string, strength: number): string {
+  const [r, g, b, a] = colourParts(fill);
+  return a ? `rgba(${r},${g},${b},${strength})` : fill;
 }
 
 function isBox(n: CanvasNode): boolean {
@@ -201,6 +220,8 @@ function findBoxAt(nodes: CanvasNode[], wx: number, wy: number, pad = 6): Canvas
 function hitTestNode(n: CanvasNode, wx: number, wy: number, nodeMap: Map<string, CanvasNode>): boolean {
   if (isBox(n)) {
     const { x, y, w, h } = getBoxBounds(n);
+    // In overlapping circles, the corners around one must not catch clicks meant for another.
+    if (n.type === 'ellipse') return Math.hypot((wx - x - w / 2) / (w / 2 + 4), (wy - y - h / 2) / (h / 2 + 4)) <= 1;
     return wx >= x - 4 && wx <= x + w + 4 && wy >= y - 4 && wy <= y + h + 4;
   }
   if (n.type === 'arrow' || n.type === 'line') {
@@ -1172,10 +1193,29 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     scheduleSave(updated);
   };
 
-  const patchSelected = (patch: Partial<CanvasNode>) => {
+  const patchSelected = (patch: Partial<CanvasNode> | ((n: CanvasNode) => Partial<CanvasNode>), pushHistory = true) => {
     if (!doc || !selectedIds.length) return;
-    commitNodes(doc.nodes.map((n) => (selectedSet.has(n.id) ? { ...n, ...patch } : n)));
+    commitNodes(doc.nodes.map((n) => (selectedSet.has(n.id) ? { ...n, ...(typeof patch === 'function' ? patch(n) : patch) } : n)), pushHistory);
   };
+
+  // Dragging in the colour picker or the strength slider sends many values. Undo takes them back in one step.
+  const pickingRef = React.useRef(false);
+  const colourPicker = (shown: string, key: 'stroke' | 'fill', remember: (c: string) => void) => (
+    <input
+      type="color"
+      className="swatch"
+      title={t(lang, 'color')}
+      aria-label={t(lang, 'color')}
+      value={/^#[0-9a-f]{6}/i.test(shown) ? shown.slice(0, 7) : '#ffffff'}
+      onFocus={() => { pickingRef.current = false; }}
+      onClick={() => { pickingRef.current = false; }}
+      onChange={(e) => {
+        remember(e.target.value);
+        if (anySelected) patchSelected({ [key]: e.target.value }, !pickingRef.current);
+        pickingRef.current = true;
+      }}
+    />
+  );
 
   const renderNode = (n: CanvasNode, isPreview = false) => {
     const display = (text: string) => starterShape(lang, doc?.id || '', n.id, text);
@@ -1251,6 +1291,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         }}
         style={{ cursor: tool === 'select' ? 'move' : 'inherit' }}
       >
+        {n.type === 'text' && fl !== 'transparent' && <rect width={w} height={h} rx={9} fill={fl} />}
         {n.type === 'rect' && (
           <rect width={w} height={h} rx={9} fill={fl} stroke={sc} strokeWidth={sw} strokeDasharray={dash} />
         )}
@@ -1454,6 +1495,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
     const shownStroke = sampleSelected?.stroke || stroke;
     const shownFill = sampleSelected?.fill || fill;
+    // Labels are often selected together with the shapes, so take the first one that has a fill.
+    const strengthOf = anySelected ? doc.nodes.find((n) => selectedSet.has(n.id) && colourParts(n.fill || '')[3])?.fill || '' : fill;
     const isDashed = sampleSelected?.dashed ?? dashed;
     const panelButton = (id: Panel, label: string, icon: React.ReactNode) => (
       <button
@@ -1594,6 +1637,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           }}
                         />
                       ))}
+                      {colourPicker(shownStroke, 'stroke', setStroke)}
                     </div>
                   </>
                 )}
@@ -1605,7 +1649,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                         <button
                           key={c}
                           type="button"
-                          aria-label={c}
+                          title={c === 'transparent' ? t(lang, 'cvNoFill') : undefined}
+                          aria-label={c === 'transparent' ? t(lang, 'cvNoFill') : c}
                           aria-pressed={shownFill === c}
                           className={`swatch ${shownFill === c ? 'active' : ''}`}
                           style={{ background: c === 'transparent' ? NO_FILL : c }}
@@ -1615,7 +1660,27 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
                           }}
                         />
                       ))}
+                      {colourPicker(shownFill, 'fill', setFill)}
                     </div>
+                    <label className="canvas-flyout-title" htmlFor="cv-strength">{t(lang, 'cvStrength')}: {Math.round(colourParts(strengthOf)[3] * 100)}%</label>
+                    <input
+                      id="cv-strength"
+                      type="range"
+                      min={5}
+                      max={100}
+                      step={5}
+                      disabled={!colourParts(strengthOf)[3]}
+                      value={Math.round(colourParts(strengthOf)[3] * 100)}
+                      onPointerDown={() => { pickingRef.current = false; }}
+                      onKeyDown={() => { pickingRef.current = false; }}
+                      onChange={(e) => {
+                        const strength = Number(e.target.value) / 100;
+                        // Several shapes keep their own colours.
+                        if (anySelected) patchSelected((n) => (n.fill ? { fill: withStrength(n.fill, strength) } : {}), !pickingRef.current);
+                        else setFill(withStrength(fill, strength));
+                        pickingRef.current = true;
+                      }}
+                    />
                   </>
                 )}
                 {panel.id === 'width' && (

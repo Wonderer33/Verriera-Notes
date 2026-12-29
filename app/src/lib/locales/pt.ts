@@ -685,6 +685,8 @@ export const PT: Record<MessageKey, string> = {
   cvPlaced: "Registro colocado no quadro",
   cvRemoved: "Itens removidos: {n}",
   cvNoShapes: "Não há formas para colar. Copie algumas de um quadro primeiro.",
+  cvNoFill: "Sem preenchimento",
+  cvStrength: "Intensidade da cor",
   cvVoiceAdded: "Suas palavras estão no quadro ({label})",
   voiceNoEngine: "A transcrição de voz ainda não está configurada. Escolha um mecanismo de voz nas Configurações.",
   liveSpeakStop: "Fale agora e depois clique em Parar",

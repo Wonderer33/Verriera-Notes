@@ -2778,6 +2778,8 @@ select.lang-chip:focus {
 }
 .canvas-flyout-title { font-weight: 600; color: var(--text-secondary); }
 .canvas-flyout .swatch { width: 24px; height: 24px; border-width: 1px; }
+.canvas-flyout input.swatch { padding: 1px; background: conic-gradient(#f87171, #fef200, #34c98b, #38bdf8, #a78bfa, #f87171); }
+.canvas-flyout input.swatch::-webkit-color-swatch-wrapper { padding: 4px; }
 .canvas-flyout input[type="range"] { width: 100%; accent-color: var(--accent); }
 .canvas-flyout .pill-tab { justify-content: center; }
 .canvas-bg-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
