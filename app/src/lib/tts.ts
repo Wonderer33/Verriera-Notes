@@ -29,8 +29,8 @@ export function useTTS() {
       // Strip markdown noise so speech sounds natural
       const clean = rawText
         .replace(/```[\s\S]*?```/g, ' code block ')
-        .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
-        .replace(/\[\[([^\]]+)\]\]/g, '$1')
+        .replace(/\[\[([^\]|]{1,500})\|([^\]]{1,500})\]\]/g, '$2')
+        .replace(/\[\[([^\]]{1,500})\]\]/g, '$1')
         .replace(/<\/?u>/g, ' ')
         .replace(/[#*_`>~|]/g, ' ')
         .replace(/https?:\/\/\S+/g, ' link ')

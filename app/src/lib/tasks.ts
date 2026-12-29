@@ -63,8 +63,8 @@ export function parseTasks(body: string, today = isoToday()): TaskLine[] {
 /** Text without Markdown marks, for small places such as the boxes on Home. */
 export function plainText(text: string) {
   return text
-    .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, label) => label || target)
-    .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, '$1')
+    .replace(/!?\[\[([^\]|]{1,500})(?:\|([^\]]{1,500}))?\]\]/g, (_, target, label) => label || target)
+    .replace(/!?\[([^\]]{0,500})\]\([^)\s]{0,4000}\)/g, '$1')
     .replace(/\*\*|__|~~|\|\||`/g, '')
     .trim();
 }

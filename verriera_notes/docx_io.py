@@ -64,8 +64,11 @@ def _protect_line(line: str) -> str:
 
 
 def _wrap(text: str, mark: str, close: Optional[str] = None) -> str:
-    m = re.match(r"^(\s*)(.*?)(\s*)$", text, re.S)
-    return f"{m.group(1)}{mark}{m.group(2)}{close or mark}{m.group(3)}" if m and m.group(2) else text
+    inner = text.strip()
+    if not inner:
+        return text
+    before, after = text[:len(text) - len(text.lstrip())], text[len(text.rstrip()):]
+    return f"{before}{mark}{inner}{close or mark}{after}"
 
 
 def _on(rpr: Optional[ET.Element], tag: str) -> bool:
@@ -449,7 +452,7 @@ def _image_size(blob: bytes, ext: str) -> Optional[Tuple[int, int]]:
 
 
 _NOTE_DEF = re.compile(r"^\[\^([^\]\s]+)\]:[ \t]*(.*)$")
-_NOTE_REF = re.compile(r"\[\^([^\]\s]+)\]")
+_NOTE_REF = re.compile(r"\[\^([^\]\s]{1,200})\]")
 _BLOCK_START = re.compile(r"^(\s{0,3}(#{1,6}\s|>|```|~~~)|\s*([-*+]|\d{1,9}[.)])\s|\s*\|)")
 
 
@@ -499,9 +502,21 @@ def split_footnotes(body: str) -> Tuple[str, Dict[str, str]]:
     return "\n".join(ln for n, ln in enumerate(lines) if n not in drop), notes
 
 
+# For each [ or ` the rest of the line may be searched. Past this much, the text is exported without its marks read:
+# only a text made to hold up the app gets there.
+MAX_INLINE_WORK = 30_000_000
+
+
+def _heading(line: str) -> Optional[Tuple[int, str]]:
+    """The level and text of a # heading. The # marks that may close it are cut off by hand, as in docMarkdown.ts."""
+    m = re.match(r"^\s{0,3}(#{1,6})(\s.*)$", line)
+    return (len(m.group(1)), m.group(2).rstrip().rstrip("#").strip()) if m else None
+
+
 _INLINE_TOKEN = re.compile(
     r"(?P<esc>\\[\\`*_{}\[\]()#+\-.!~<>|])"
-    r"|(?P<code>(`+)(?P<codetext>.+?)\3(?!`))"
+    # A row of ` counts only as a whole. Trying its parts too takes minutes for a long row.
+    r"|(?P<code>(?<!(?<!\\)`)(`+)(?!`)(?P<codetext>.+?)\3(?!`))"
     r"|(?P<img>!\[(?P<alt>[^\]]*)\]\((?P<src>(?:\([^()\s]*\)|[^)\s])+)(?:\s+\"[^\"]*\")?\))"
     r"|(?P<wiki>\[\[(?P<wtarget>[^\]|]+?)(?:\|(?P<walias>[^\]]+))?\]\])"
     r"|(?P<note>\[\^(?P<label>[^\]\s]+)\])"
@@ -542,6 +557,7 @@ class _DocxWriter:
         self.paras: List[str] = []
         self.ordered_lists = 0
         self.drawing_id = 0
+        self.inline_work = 0
 
     def _rel(self, kind: str, target: str, external: bool = False) -> str:
         rid = f"rId{len(self.rels) + 10}"
@@ -640,6 +656,9 @@ class _DocxWriter:
         fmt = dict(base or {})
         out: List[str] = []
         pos = 0
+        self.inline_work += (text.count("[") + text.count("`")) * len(text)
+        if self.inline_work > MAX_INLINE_WORK:
+            return self._run(text, fmt)
         # Older docs keep a number from starting a list with "\1." instead of "1\.".
         text = re.sub(r"^(\s*)\\(?=\d{1,9}[.)]\s)", r"\1", text, flags=re.M)
         for m in _INLINE_TOKEN.finditer(text):
@@ -738,9 +757,9 @@ class _DocxWriter:
                 i += 1
                 self._para(self._run("\n".join(code), {"code": True}), "Code")
                 continue
-            heading = re.match(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$", line)
+            heading = _heading(line)
             if heading:
-                self._para(self._inline(heading.group(2)), f"Heading{len(heading.group(1))}")
+                self._para(self._inline(heading[1]), f"Heading{heading[0]}")
                 i += 1
                 continue
             if re.fullmatch(r"\s{0,3}([-*_])(\s*\1){2,}\s*", line):

@@ -2787,3 +2787,29 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("\\", text)
         back = self.app["docx_to_markdown"](data, Path(self.app["ATTACHMENTS_DIR"]))[1]
         self.assertIn("1\\. not a list", back)
+
+    def test_text_made_to_be_slow_cannot_hold_up_the_app(self):
+        # An imported entry of 8 KB took 8 seconds, and every later load read it again.
+        links = self.app["extract_wikilinks"]
+        self.assertEqual(links("[[a]] [[b|x]] [[c#d]] [[|no]] [[]] [[e] [[f]] [[[g]] [[A]] [[h"), ["a", "b", "c", "f", "[g"])
+        self.assertEqual(self.app["_excerpt"]("[[a|Shown]] ![pic](/x.png) [text](https://e.org) note[^1]"), "Shown pic text note")
+        export, build = self.app["markdown_to_docx"], self.app["build_bundle"]
+        self.app["save_daily_note"]("2026-12-01", {"body": "<!-- gone -->\nkept " + "<!--" * 20000})
+        started = time.monotonic()
+        for piece in ("[[", "![", "[x", "[^", "[^a", "[a](", "[[a|", "[[|", "`", " ", "a ", "# "):
+            text = "# a" + piece * (60_000 // len(piece)) + "x"
+            links(text)
+            self.app["_excerpt"](text)
+            export("T", text, lambda url: None)
+        self.app["create_memo"]({"body": "[" * 60_000})
+        self.app["build_graph"]()
+        self.assertIn("kept", build()["markdown"])
+        self.assertNotIn("gone", build()["markdown"])
+        self.assertLess(time.monotonic() - started, 30)
+
+    def test_word_export_reads_headings_and_code_marks(self):
+        body = "## Title ##\n\n# C#\n\nA `` b`c `` and \\``x` end\n"
+        with zipfile.ZipFile(io.BytesIO(self.app["markdown_to_docx"]("T", body, lambda url: None))) as z:
+            paras = ["".join(p.itertext()) for p in ElementTree.fromstring(z.read("word/document.xml"))[0]]
+        for part in ("Title", "C", "A  b`c  and `x end"):
+            self.assertIn(part, paras)

@@ -117,7 +117,9 @@ def build_bundle(sections: Optional[Set[str]] = None, *, docs: bool = True, cale
                 continue
             meta, body = parse_frontmatter(p.read_text(encoding="utf-8"))
             # The calendar keeps its item settings in HTML comments.
-            body = re.sub(r"<!--.*?-->\n?", "", body, flags=re.S).strip()
+            # Searched only up to the last end mark: many start marks without an end would take very long.
+            ended = body.rfind("-->") + 4
+            body = (re.sub(r"<!--.*?-->\n?", "", body[:ended], flags=re.S) + body[ended:]).strip() if ended > 3 else body.strip()
             focus = str(meta.get("focus") or "").strip()
             if focus or body:
                 diary += ["", f"### {p.stem}" + (f": {focus}" if focus else ""), *([body] if body else [])]

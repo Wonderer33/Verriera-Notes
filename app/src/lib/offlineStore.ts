@@ -195,17 +195,27 @@ export function extractTagsLocal(text: string): string[] {
 }
 
 export function extractWikilinksLocal(text: string): string[] {
-  const re = /\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g;
+  // One pass without a pattern, as in helpers.py: text made of "[[[[" would keep a pattern busy for very long.
+  const src = text || '';
   const seen = new Set<string>();
   const out: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text || '')) !== null) {
-    const clean = m[1].trim();
-    const low = clean.toLowerCase();
-    if (clean && !seen.has(low)) {
-      seen.add(low);
-      out.push(clean);
+  let start = src.indexOf('[[');
+  let end = -1;
+  while (start >= 0) {
+    if (end < start + 2) end = src.indexOf(']', start + 2);
+    if (end < 0) break;
+    let after = start + 1;
+    if (src[end + 1] !== ']') after = end + 1;
+    else if (end > start + 2 && !'|#'.includes(src[start + 2])) {
+      const clean = src.slice(start + 2, end).split(/[|#]/, 1)[0].trim();
+      const low = clean.toLowerCase();
+      if (clean && !seen.has(low)) {
+        seen.add(low);
+        out.push(clean);
+      }
+      after = end + 2;
     }
+    start = src.indexOf('[[', after);
   }
   return out;
 }

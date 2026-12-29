@@ -438,6 +438,21 @@ async function test() {
   assert.match(md.markdownToHtml('[a](https://x/a\\_b) ![c\\_d](https://x/e\\_f)'), /href="https:\/\/x\/a_b".*src="https:\/\/x\/e_f" alt="c_d"/);
   assert.match(md.markdownToHtml('>'.repeat(50000) + ' deep'), /<p>deep<\/p>/);
 
+  // Text made to be slow (an imported doc can hold it) must not freeze the page. Real text reads as before.
+  for (const [text, html] of [['## Title ##', '<h2>Title</h2>'], ['# C#', '<h1>C</h1>'], ['# #', '<h1></h1>'], ['#no', '<p>#no</p>'],
+    ['`` a`b ``', '<p><code>a`b</code></p>'], ['```a``', '<p>```a``</p>']]) assert.equal(md.markdownToHtml(text), html);
+  const slowStart = performance.now();
+  for (const piece of ['[[', '![', '[x', '[^', '[a](', '[[a|', '`', ' ', 'a ', '**a ', '__a ', '<u>', '||a ']) {
+    const text = '# a' + piece.repeat(60000 / piece.length) + 'x';
+    md.markdownToHtml(text);
+    md.splitFootnotes(text + '\n\n[^a]: note');
+    load('lib/tasks.ts').plainText(text);
+    load('lib/offlineStore.ts', { './tasks': load('lib/tasks.ts') }).extractWikilinksLocal(text);
+  }
+  assert.ok(performance.now() - slowStart < 20000, 'slow text took ' + (performance.now() - slowStart) + ' ms');
+  assert.deepEqual(load('lib/offlineStore.ts', { './tasks': load('lib/tasks.ts') })
+    .extractWikilinksLocal('[[a]] [[b|x]] [[c#d]] [[|no]] [[]] [[e] [[f]] [[[g]] [[A]] [[h'), ['a', 'b', 'c', 'f', '[g']);
+
   // The browser puts a list made from headings inside a heading. The list must be saved, with each item apart.
   const realDom = { Node: global.Node, HTMLElement: global.HTMLElement, HTMLSpanElement: global.HTMLSpanElement, Text: global.Text };
   try {

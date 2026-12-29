@@ -16,6 +16,16 @@ import { APP_NAME_RE } from './spelling';
 const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unescHtml = (s: string) => s.replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
 
+/** Whether reading the marks in this text would hold up the page. For each mark, the rest of its line may be
+ *  searched, so a long line of only "[[[[" takes minutes. Such text is shown as it is. */
+export function tooTangled(text: string): boolean {
+  let work = 0;
+  for (const line of text.split('\n')) {
+    if (line.length > 500) work += (line.match(/[[*_~|`<]/g)?.length || 0) * line.length;
+  }
+  return work > 200_000_000;
+}
+
 export function safeHref(url: string): string | null {
   const u = url.trim();
   if (/^(https?:|mailto:)/i.test(u) || u.startsWith('/api/attachments/') || u.startsWith('#')) return u;
@@ -45,7 +55,7 @@ const AFTER_MARK = '\ufeff'; // No line break here, so punctuation stays with th
 export function splitFootnotes(md: string): { body: string; notes: Map<string, string> } {
   const lines = (md || '').replace(/\r\n?/g, '\n').split('\n');
   const notes = new Map<string, string>();
-  if (!lines.some((l) => NOTE_DEF_RE.test(l))) return { body: md || '', notes };
+  if (tooTangled(md || '') || !lines.some((l) => NOTE_DEF_RE.test(l))) return { body: md || '', notes };
   const found: { label: string; text: string; from: number; to: number }[] = [];
   let fence = '';
   for (let i = 0; i < lines.length; i++) {
@@ -121,7 +131,7 @@ export function footnoteMarkBefore(text: Node | null | undefined): HTMLElement |
   return before instanceof HTMLElement && before.classList.contains('doc-fnref') && afterFootnoteMark(before) === text ? before : null;
 }
 
-export const footnoteToHtml = (text: string) => text.split('\n').map((l) => inlineToHtml(l)).join('<br>');
+export const footnoteToHtml = (text: string) => tooTangled(text) ? escHtml(text).replace(/\n/g, '<br>') : text.split('\n').map((l) => inlineToHtml(l)).join('<br>');
 
 export const footnoteToMarkdown = (el: Node) => inlineMd(el).split('\n').map((l) => l.trimEnd()).join('\n').trim();
 
@@ -139,8 +149,8 @@ function inlineToHtml(src: string): string {
 
   // A number at the start of a line was once kept from becoming a list with "\1." instead of "1\.".
   let s = src.replace(/\u0000/g, '').replace(/^(\s*)\\(?=\d{1,9}[.)]\s)/gm, '$1');
-  // Code spans keep their content literally.
-  s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (m, _t, code) => hold(`<code>${escHtml(code.replace(/^ (.*) $/s, '$1'))}</code>`, m));
+  // Code spans keep their content literally. A row of ` counts only as a whole: trying its parts too takes minutes.
+  s = s.replace(/(?<!(?<!\\)`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (m, _t, code) => hold(`<code>${escHtml(code.replace(/^ (.*) $/s, '$1'))}</code>`, m));
   // Backslash escapes.
   s = s.replace(/\\([\\`*_{}\[\]()#+\-.!~<>|])/g, (_m, ch) => hold(escHtml(ch), ch));
   // Images, links and wikilinks become single tokens; their text is formatted on its own.
@@ -175,9 +185,17 @@ function formatEmphasis(s: string): string {
 
 const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const FENCE_RE = /^\s{0,3}(```+|~~~+)\s*([\w+-]*)\s*$/;
-const HEADING_RE = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HEADING_RE = /^\s{0,3}(#{1,6})(\s.*)$/;
 const HR_RE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const indentOf = (s: string) => s.replace(/\t/g, '    ').length;
+
+/** Heading text without the # marks that may close it. By hand: a pattern for it takes minutes on a row of spaces. */
+function headingText(rest: string): string {
+  const text = rest.trimEnd();
+  let end = text.length;
+  while (end && text[end - 1] === '#') end--;
+  return text.slice(0, end).trim();
+}
 
 function startsBlock(line: string): boolean {
   return FENCE_RE.test(line) || HEADING_RE.test(line) || HR_RE.test(line) || /^\s{0,3}>/.test(line) || LIST_RE.test(line) || /^\s*\|/.test(line);
@@ -205,7 +223,7 @@ function parseBlocks(lines: string[], quote = 0): string {
     const heading = HEADING_RE.exec(line);
     if (heading) {
       const level = heading[1].length;
-      out.push(`<h${level}>${inlineToHtml(heading[2])}</h${level}>`);
+      out.push(`<h${level}>${inlineToHtml(headingText(heading[2]))}</h${level}>`);
       i++;
       continue;
     }
@@ -297,6 +315,7 @@ function parseList(lines: string[], start: number, base: number): { html: string
 
 /** For a doc with footnotes, pass the parts from splitFootnotes. */
 export function markdownToHtml(md: string, notes?: DocNotes): string {
+  if (tooTangled(md || '')) return plainTextToHtml(md);
   knownNotes = notes;
   try {
     return parseBlocks((md || '').replace(/\r\n?/g, '\n').split('\n')) || '<p><br></p>';

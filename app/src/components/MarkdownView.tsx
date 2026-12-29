@@ -1,6 +1,6 @@
 import React from 'react';
 import { FileText } from 'lucide-react';
-import { safeHref } from '../lib/docMarkdown';
+import { safeHref, tooTangled } from '../lib/docMarkdown';
 import { DAY_MARK, parseTasks } from '../lib/tasks';
 
 const TASK_RE = /^(\s*)[-*]\s+\[([ xX])\](?:\s+(.*))?$/;
@@ -45,6 +45,7 @@ export function renderInline(
   opts: Omit<MarkdownProps, 'text' | 'onToggleTask'>,
   keyPrefix: string
 ): React.ReactNode[] {
+  if (tooTangled(line)) return [line];
   // Match wikilinks, footnote marks, [links](…) and ![pictures](…), inline code, spoilers, bold italic, bold, italic, underline (__x__ or <u>x</u>),
   // strikethrough, URLs, #tags (any alphabet, as in offlineStore)
   const tokenRe =
@@ -160,6 +161,7 @@ export const MarkdownView: React.FC<MarkdownProps> = ({
   onChannel,
   onToggleTask,
 }) => {
+  if (tooTangled(text || '')) return <div className="md-body" style={{ whiteSpace: 'pre-wrap' }}>{text}</div>;
   const lines = (text || '').split('\n');
   const elements: React.ReactNode[] = [];
   const tasks = new Map(/\[[ xX]\]/.test(text || '') ? parseTasks(text).map((x) => [x.line, x]) : []);

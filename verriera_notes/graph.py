@@ -96,7 +96,7 @@ def build_graph() -> Dict[str, Any]:
         nid = f"memo:{m['id']}"
         text = (m["body"] or m.get("transcriptCorrection") or m.get("transcript") or "").strip()
         # A linked title reads as its title, not as the address behind it.
-        first = re.sub(r"\[\[[^\]|]*\|([^\]]*)\]\]", r"\1", text.split("\n")[0])
+        first = re.sub(r"\[\[[^\]|]*\|([^\]]*)\]\]", r"\1", text.split("\n")[0][:1000])
         short_label = re.sub(r"^[-*] \[[ xX]\] |[#*_`\[\]]+", "", first).strip()[:60] or m["date"]
         col = ch_colors.get(m["channel"], "#94a3b8")
         add_node(nid, short_label, "memo", m["channel"], col, {"refId": m["id"], "channel": m["channel"], "date": m["date"], "kind": m["kind"]})

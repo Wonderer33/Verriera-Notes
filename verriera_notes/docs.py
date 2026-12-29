@@ -188,12 +188,13 @@ def _trash_path(doc_id: str) -> Optional[Path]:
 
 
 def _excerpt(body: str) -> str:
+    # The patterns for [ ] stop at the next "[": without that, a text of only "[[[[" takes hours.
     text = re.sub(r"```.*?```", " ", body, flags=re.S)
-    text = re.sub(r"^\[\^[^\]\s]+\]:.*$|\[\^[^\]\s]+\]", "", text, flags=re.M)
+    text = re.sub(r"^\[\^[^\]\s]+\]:.*$|\[\^[^\[\]\s]+\]", "", text, flags=re.M)
     text = re.sub(r"^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)", "", text, flags=re.M)
-    text = re.sub(r"\[\[([^\]|]+)(\|([^\]]+))?\]\]", lambda m: m.group(3) or m.group(1), text)
-    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[\[([^\[\]|]+)(\|([^\[\]]+))?\]\]", lambda m: m.group(3) or m.group(1), text)
+    text = re.sub(r"!\[([^\[\]]*)\]\([^)\[]*\)", r"\1", text)
+    text = re.sub(r"\[([^\[\]]+)\]\([^)\[]*\)", r"\1", text)
     text = re.sub(r"</?u>", "", text)
     text = re.sub(r"(?<!\\)[*_~`]+", "", text)
     text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!~<>|]|(?=\d{1,9}[.)]\s))", r"\1", text)

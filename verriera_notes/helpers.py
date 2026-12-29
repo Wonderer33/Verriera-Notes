@@ -10,7 +10,7 @@ import tempfile
 import time
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterator, List, Tuple
 
 
 
@@ -222,11 +222,32 @@ def patch_header(raw: str, changes: Dict[str, Any], body: str | None = None) -> 
     return lines[0] + "".join(kept) + "".join(f + nl for f in fields) + tail
 
 
+def _wikilink_targets(text: str) -> Iterator[str]:
+    """What stands before | or # in every [[link]].
+
+    One pass without a pattern: entries are read again at every load, and text made of "[[[[" (an imported one can
+    hold it) would keep a pattern busy for hours.
+    """
+    start = text.find("[[")
+    end = -1
+    while start >= 0:
+        if end < start + 2:
+            end = text.find("]", start + 2)
+            if end < 0:
+                return
+        after = start + 1
+        if not text.startswith("]]", end):
+            after = end + 1
+        elif end > start + 2 and text[start + 2] not in "|#":
+            yield re.split(r"[|#]", text[start + 2:end], maxsplit=1)[0]
+            after = end + 2
+        start = text.find("[[", after)
+
+
 def extract_wikilinks(text: str) -> List[str]:
-    found = re.findall(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]", text or "")
     seen = set()
     out = []
-    for item in found:
+    for item in _wikilink_targets(text or ""):
         clean = item.strip()
         if clean and clean.lower() not in seen:
             seen.add(clean.lower())
