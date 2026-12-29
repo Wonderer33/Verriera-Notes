@@ -11,7 +11,8 @@ interface CanvasTextBarProps {
   color: string;
   lang: UILanguage;
   style: React.CSSProperties;
-  onChange: (patch: Partial<CanvasNode>) => void;
+  /** `pushHistory` is false when the change belongs to the same step for Undo as the one before. */
+  onChange: (patch: Partial<CanvasNode>, pushHistory?: boolean) => void;
   /** After a list closes, typing goes on in the text. */
   onDone: () => void;
 }
@@ -20,6 +21,8 @@ interface CanvasTextBarProps {
 export const CanvasTextBar: React.FC<CanvasTextBarProps> = ({ node, color, lang, style, onChange, onDone }) => {
   const [spacing, setSpacing] = React.useState(false);
   const size = node.fontSize || 13.5;
+  // Dragging in the colour picker sends many values. Undo takes them back in one step.
+  const pickingRef = React.useRef(false);
 
   const toggle = (on: boolean, label: string, icon: React.ReactNode, run: () => void) => (
     <button type="button" className={`cv-tool-btn ${on ? 'active' : ''}`} title={label} aria-label={label} aria-pressed={on} onClick={run}>{icon}</button>
@@ -75,7 +78,12 @@ export const CanvasTextBar: React.FC<CanvasTextBarProps> = ({ node, color, lang,
           title={t(lang, 'color')}
           aria-label={t(lang, 'color')}
           value={color}
-          onChange={(e) => onChange(node.type === 'text' ? { stroke: e.target.value } : { textColor: e.target.value })}
+          onFocus={() => { pickingRef.current = false; }}
+          onClick={() => { pickingRef.current = false; }}
+          onChange={(e) => {
+            onChange(node.type === 'text' ? { stroke: e.target.value } : { textColor: e.target.value }, !pickingRef.current);
+            pickingRef.current = true;
+          }}
         />
         {align('left', t(lang, 'cvAlignLeft'), <AlignLeft size={15} />)}
         {align('center', t(lang, 'cvAlignCenter'), <AlignCenter size={15} />)}

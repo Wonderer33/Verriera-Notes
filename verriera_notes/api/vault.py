@@ -51,7 +51,7 @@ from ..helpers import (
     write_text_atomic,
 )
 from .. import security, writers
-from ..room_zip import attachment_names
+from ..room_zip import NOT_INCLUDED, attachment_names
 from ..security import _is_loopback, get_scope_info
 from ..settings import load_settings, save_settings
 from ..transcription import audio_filename_from_url, check_local_transcription_ready, transcription_queue
@@ -347,7 +347,10 @@ async def api_channel_clear(request: Request):
 
 
 def channel_archive(ch, memos):
-    """Preserve native paths and bytes without including unrelated rooms or secrets."""
+    """Preserve native paths and bytes without including unrelated rooms or secrets.
+
+    What is lost or damaged is listed in a text file in the ZIP, so it does not keep the rest from being exported.
+    """
     archive = tempfile.SpooledTemporaryFile(max_size=4 * 1024 * 1024)
     try:
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
@@ -355,21 +358,35 @@ def channel_archive(ch, memos):
             notes = [n for n in list_notes(strict=True) if n["channel"] == ch["id"]]
             paths = {item["path"] for item in [*memos, *notes]}
             linked = set().union(*(attachment_names(item["body"]) for item in [*memos, *notes]))
+            damaged = 0
             for p in CANVASES_DIR.glob("*.canvas.json"):
-                text = p.read_text(encoding="utf-8")
-                if (json.loads(text).get("channel") or "projects") != ch["id"]:
+                try:
+                    text = p.read_text(encoding="utf-8")
+                    room = json.loads(text).get("channel") or "projects"
+                except (ValueError, AttributeError, RecursionError):
+                    damaged += 1
+                    continue
+                if room != ch["id"]:
                     continue
                 linked |= attachment_names(text)
                 paths.add(f"canvases/{p.name}")
                 outline = p.name.replace(".canvas.json", ".md")
                 if (CANVASES_DIR / outline).is_file():
                     paths.add(f"canvases/{outline}")
-            # A text can mention a file that is long gone. Only an entry's own files must be there.
+            # A text can mention a file that is long gone. Only an entry's own files are missed.
             paths.update(f"attachments/{name}" for name in linked if (ATTACHMENTS_DIR / name).is_file())
+            lost = set()
             for memo in memos:
                 for url in [memo.get("audio"), *(a.get("url") for a in memo["attachments"] if isinstance(a, dict))]:
                     if url and re.fullmatch(r"/api/attachments/[\w.-]+", str(url)):
-                        paths.add(url[5:])
+                        path = VAULT_DIR / url[5:]
+                        (paths if path.exists() or path.is_symlink() else lost).add(url[5:])
+            # No name of a damaged canvas: it can be from another room, and this ZIP may go to someone else.
+            missing = [f"{name} (the file is no longer in the vault)" for name in sorted(lost)]
+            if damaged:
+                missing.append(f"Damaged canvases in the vault, which may or may not be from this room: {damaged}")
+            if missing:
+                z.writestr(NOT_INCLUDED, "\r\n".join(["Not included in this ZIP:", "", *missing, ""]))
             for name in sorted(paths):
                 path = VAULT_DIR / name
                 if path.is_symlink() or path.resolve() != VAULT_DIR.resolve() / name:

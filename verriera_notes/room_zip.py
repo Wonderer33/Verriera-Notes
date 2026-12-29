@@ -62,7 +62,9 @@ _PLACES = (
     ("files", re.compile(r"attachments/([^/]+)")),
 )
 # The outline of a canvas is made again from the canvas. The others are left behind by Windows and macOS.
-_IGNORED = re.compile(r"canvases/[^/]+\.md|(.*/)?(desktop\.ini|thumbs\.db|\.DS_Store)|__MACOSX/.*", re.I)
+# NOT_INCLUDED is the app's own list of what an export had to leave out.
+NOT_INCLUDED = "NOT-INCLUDED.txt"
+_IGNORED = re.compile(r"NOT-INCLUDED\.txt|canvases/[^/]+\.md|(.*/)?(desktop\.ini|thumbs\.db|\.DS_Store)|__MACOSX/.*", re.I)
 
 _MEMO_TEXTS = ("id", "source", "channel", "timezone", "kind", "language", "audio", "audioSha256", "transcript",
                "transcriptCorrection", "transcriptStatus", "transcriptError", "transcriptModel", "transcriptLanguage",
@@ -72,6 +74,9 @@ _NODE_TEXTS = ("id", "type", "text", "label", "stroke", "fill", "fromId", "toId"
                "textColor", "font", "align")
 _NODE_NUMBERS = ("x", "y", "w", "h", "x2", "y2", "strokeWidth", "fontSize", "opacity",
                  "letterSpacing", "wordSpacing", "lineHeight")
+_NODE_COLOURS = ("stroke", "fill", "textColor")
+# As in canvasShapes.ts. A colour such as url(https://...) would make the app contact that address.
+_COLOUR = re.compile(r"#[0-9a-f]{3,8}|[a-z]{3,20}|(rgb|hsl)a?\([\d\s.,%/]+\)", re.I | re.A)
 
 
 class RoomZipError(ValueError):
@@ -108,6 +113,18 @@ class _Plan:
     same: int = 0
     files: Set[str] = field(default_factory=set)  # attachments to save for `add` and for files lost here
     copy_files: Set[str] = field(default_factory=set)  # and for copies of `different`
+
+
+def is_colour(value: Any) -> bool:
+    return isinstance(value, str) and bool(_COLOUR.fullmatch(value.strip()))
+
+
+def drop_bad_colours(nodes: List[Dict[str, Any]]) -> bool:
+    """Take out what is not a colour, so the shape gets the usual one. Tells whether there was any."""
+    bad = [(node, key) for node in nodes for key in _NODE_COLOURS if node.get(key) and not is_colour(node[key])]
+    for node, key in bad:
+        del node[key]
+    return bool(bad)
 
 
 def attachment_names(text: str) -> Set[str]:
@@ -173,7 +190,7 @@ def _check_memo(meta: Dict[str, Any]) -> None:
             raise ValueError("Not a file of this vault")
 
 
-def _read_canvas(text: str) -> Dict[str, Any]:
+def _read_canvas(text: str) -> str:
     data = json.loads(text)
     if not isinstance(data, dict) or not isinstance(data.get("nodes"), list):
         raise ValueError("Not a canvas")
@@ -189,7 +206,7 @@ def _read_canvas(text: str) -> Dict[str, Any]:
         if points is not None and not (isinstance(points, list) and all(
                 isinstance(p, list) and len(p) >= 2 and all(_finite(n) for n in p) for p in points)):
             raise ValueError("Unexpected line")
-    return data
+    return json.dumps(data, indent=2, ensure_ascii=False) if drop_bad_colours(data["nodes"]) else text
 
 
 def _read(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
@@ -255,7 +272,7 @@ def read_room_zip(file: IO[bytes]) -> RoomZip:
                 raise RoomZipError("This ZIP is too large to import.")
             text = _read(archive, info, MAX_UPLOAD_BYTES).decode("utf-8-sig")
             if kind == "canvases":
-                _read_canvas(text)
+                text = _read_canvas(text)
                 key = stem
             else:
                 meta, _ = parse_frontmatter(text)

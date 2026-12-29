@@ -26,7 +26,7 @@ from ..config import (
 )
 from ..graph import build_heatmap_and_stats
 from ..helpers import memo_key, new_id, now_iso, parse_frontmatter, safe_child, short_id, slugify
-from ..room_zip import RoomZip, RoomZipError, preview, read_room_zip, store
+from ..room_zip import RoomZip, RoomZipError, drop_bad_colours, is_colour, preview, read_room_zip, store
 from ..vault import (
     guides_once,
     create_memo,
@@ -170,7 +170,7 @@ def _new_room(ch: Dict[str, Any], cid: str, category: str) -> Dict[str, Any]:
         "literalName": ch.get("literalName") is True,
         "icon": str(ch.get("icon") or "hash"),
         "description": str(ch.get("description") or ""),
-        "color": str(ch.get("color") or "#e5a94c"),
+        "color": ch["color"] if is_colour(ch.get("color")) else "#e5a94c",
         "pinned": False,
         "archived": False,
         "unread": True,
@@ -222,6 +222,7 @@ def _import_pack(body: Dict[str, Any]) -> JSONResponse:
         nodes = cv.get("nodes", [])
         if not isinstance(nodes, list) or not all(isinstance(n, dict) for n in nodes):
             return JSONResponse({"error": "Invalid canvas in share pack"}, status_code=400)
+        drop_bad_colours(nodes)
     assets = pack.get("attachments") if isinstance(pack.get("attachments"), dict) else {}
 
     counts = {"channels": 0, "memos": 0, "notes": 0, "canvases": 0, "dailies": 0, "attachments": 0, "skipped": 0}
@@ -264,7 +265,7 @@ def _import_pack(body: Dict[str, Any]) -> JSONResponse:
                 "id": cid,
                 "name": str(cat.get("name") or cid),
                 "icon": str(cat.get("icon") or "none")[:128],
-                "color": str(cat.get("color") or "#e5a94c"),
+                "color": cat["color"] if is_colour(cat.get("color")) else "#e5a94c",
             })
             existing_cats.add(cid)
 
@@ -475,7 +476,8 @@ async def api_room_import(request: Request):
             categories = [c["id"] for c in doc["categories"]]
             room["category"] = wanted if wanted in categories else categories[0] if categories else "daily"
             doc["channels"].append(room)
-            save_channels_doc(doc)
+            with guides_once():
+                save_channels_doc(doc)
         try:
             counts = await asyncio.to_thread(store, room_zip, cid, request.query_params.get("copies") == "1")
         except Exception:
@@ -483,6 +485,7 @@ async def api_room_import(request: Request):
             doc = load_channels_doc()
             if not here and not any(m["channel"] == cid for m in list_memos()):
                 doc["channels"] = [c for c in doc["channels"] if c["id"] != cid]
-                save_channels_doc(doc)
+                with guides_once():
+                    save_channels_doc(doc)
             return JSONResponse({"error": "The import did not finish, so nothing was added."}, status_code=500)
     return _import_result({**counts, "channels": 0 if here else 1, "dailies": 0})

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import traceback
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -117,7 +118,11 @@ _guides_paused = 0
 
 @contextmanager
 def guides_once() -> Iterator[None]:
-    """For many changes in a row: the generated files (room pages, INDEX.md, Home.md) are written once, at the end."""
+    """For many changes in a row: the generated files (room pages, INDEX.md, Home.md) are written once, at the end.
+
+    By then the changes themselves are saved, so a page that cannot be written must not make them look failed.
+    The next save writes these pages again.
+    """
     global _guides_paused
     with VAULT_LOCK:
         _guides_paused += 1
@@ -125,8 +130,11 @@ def guides_once() -> Iterator[None]:
             yield
         finally:
             _guides_paused -= 1
-            sync_channel_hubs()
-            write_agents_and_index()
+            for write_pages in (sync_channel_hubs, write_agents_and_index):
+                try:
+                    write_pages()
+                except OSError:
+                    traceback.print_exc()
 
 
 def sync_channel_hubs(doc: Optional[Dict[str, Any]] = None) -> None:

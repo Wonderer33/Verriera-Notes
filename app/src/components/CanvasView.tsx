@@ -50,6 +50,7 @@ import { downloadSharePack } from './SharePackModal';
 import { createCanvasSaves } from '../lib/canvasSaves';
 import { canvasTextStyle, isBold, textAlignOf } from '../lib/canvasText';
 import { CanvasTextBar } from './CanvasTextBar';
+import { frontFirst, safeColour } from '../lib/canvasShapes';
 import { shapesFromText, shapesToText } from '../lib/canvasClipboard';
 import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 import { SaveConflict } from './SaveConflict';
@@ -137,8 +138,8 @@ function withStrength(fill: string, strength: number): string {
 
 /** The colour of the text in a shape: the chosen one, or one that can be read. */
 function textColorOf(n: CanvasNode, lightCanvas: boolean): string {
-  if (n.type === 'text') return n.stroke || (lightCanvas ? '#1e293b' : '#e5e7eb');
-  return n.textColor || (isLightBehind(n.fill || '', lightCanvas) ? '#0f172a' : '#f1f5f9');
+  if (n.type === 'text') return safeColour(n.stroke) || (lightCanvas ? '#1e293b' : '#e5e7eb');
+  return safeColour(n.textColor) || (isLightBehind(n.fill || '', lightCanvas) ? '#0f172a' : '#f1f5f9');
 }
 
 function isBox(n: CanvasNode): boolean {
@@ -651,6 +652,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   // Pointer interactions
   const textClickRef = React.useRef(false);
   const editFieldRef = React.useRef<HTMLTextAreaElement>(null);
+  // Whether the text got another font, size or spacing since its field was opened.
+  const formattedRef = React.useRef(false);
   // The field grows with its text, and formatting shown below it moves down.
   React.useLayoutEffect(() => {
     const field = editFieldRef.current;
@@ -675,7 +678,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
 
     if (tool === 'eraser') {
       dragRef.current = { mode: 'erase', startClient: [e.clientX, e.clientY], startWorld: [wx, wy] };
-      const hit = [...doc.nodes].reverse().find((n) => hitTestNode(n, wx, wy, nodeMap));
+      const hit = frontFirst(doc.nodes).find((n) => hitTestNode(n, wx, wy, nodeMap));
       if (hit) removeNodes(new Set([hit.id]));
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
@@ -698,7 +701,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
         }
       }
 
-      const hit = [...doc.nodes].reverse().find((n) => hitTestNode(n, wx, wy, nodeMap));
+      const hit = frontFirst(doc.nodes).find((n) => hitTestNode(n, wx, wy, nodeMap));
       if (hit) {
         let nextSel: string[];
         if (e.shiftKey) {
@@ -854,7 +857,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       return;
     }
     if (d.mode === 'erase') {
-      const hit = [...doc.nodes].reverse().find((n) => hitTestNode(n, wx, wy, nodeMap));
+      const hit = frontFirst(doc.nodes).find((n) => hitTestNode(n, wx, wy, nodeMap));
       if (hit) removeNodes(new Set([hit.id]));
       return;
     }
@@ -1091,6 +1094,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       if (m) onOpenMemoChannel(m.channel);
       return;
     }
+    formattedRef.current = false;
     setEditingId(n.id);
     setEditingText(starterShape(lang, doc?.id || '', n.id, n.text || ''));
   };
@@ -1099,6 +1103,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const id = `t_${Date.now()}`;
     commitNodes((nodes) => [...nodes, { id, type: 'text', x, y, w: 160, h: 36, text: '', stroke, fontSize: Math.max(15, fontSize) }]);
     setSelectedIds([id]);
+    formattedRef.current = false;
     setEditingId(id);
     setEditingText('');
     setTool('select');
@@ -1118,7 +1123,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     let nodeId: string | undefined;
     if (!field && !canvas && doc && svgRef.current?.contains(target)) {
       const [wx, wy] = toWorld(at.x, at.y);
-      nodeId = [...doc.nodes].reverse().find((n) => hitTestNode(n, wx, wy, nodeMap))?.id;
+      nodeId = frontFirst(doc.nodes).find((n) => hitTestNode(n, wx, wy, nodeMap))?.id;
       if (!nodeId) setSelectedIds([]);
       else if (!selectedSet.has(nodeId)) setSelectedIds([nodeId]);
     }
@@ -1228,8 +1233,8 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const isSel = selectedSet.has(n.id) && !isPreview;
     const isSingleSel = isSel && selectedIds.length === 1;
     const isLightBg = doc?.background === 'white';
-    const sc = n.stroke || (isLightBg ? '#1e293b' : '#e5e7eb');
-    const fl = n.fill || 'transparent';
+    const sc = safeColour(n.stroke) || (isLightBg ? '#1e293b' : '#e5e7eb');
+    const fl = safeColour(n.fill) || 'transparent';
     const sw = n.strokeWidth || 1.8;
     const dash = n.dashed ? '6 5' : undefined;
     const textColor = textColorOf(n, isLightBg);
@@ -1482,25 +1487,38 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     const editingNode = editingId ? nodeMap.get(editingId) : null;
     const finishTextEdit = (keep = true) => {
       const text = keep ? editingText : editingNode?.text || '';
-      // A box too small for its text would cut it off, so it grows. In the field the text has 6 px around it, in the box 4.
       const field = editFieldRef.current;
-      const grown = keep && editingNode && field && field.offsetHeight > Number(field.dataset.height) + 1
-        ? Math.ceil((field.scrollHeight - 12) * (editingNode.fontSize || 13.5) / parseFloat(getComputedStyle(field).fontSize)) + 8 : 0;
-      const h = Math.max(grown, editingNode?.h || 56);
+      const changed = !!editingNode && keep && text !== starterShape(lang, doc.id, editingNode.id, editingNode.text || '');
+      let h = editingNode?.h || 56;
+      if (editingNode && editingNode.type !== 'frame' && field && keep && (changed || formattedRef.current)) {
+        // A box too small for its text would cut it off, so it grows. Zoomed out, the field has larger letters than
+        // the box, so the text is measured in a copy that is as wide as the box and has its letter size.
+        const copy = field.cloneNode() as HTMLTextAreaElement;
+        copy.value = text;
+        Object.assign(copy.style, {
+          visibility: 'hidden', width: `${Math.max(22, editingNode.w || 140)}px`, height: '0', minHeight: '0',
+          border: '0', padding: '0 6px', fontSize: `${editingNode.fontSize || 13.5}px`,
+        });
+        field.after(copy);
+        h = Math.max(h, copy.scrollHeight + 8);
+        copy.remove();
+      }
       if (editingNode?.type === 'text' && !text.trim()) {
         // A text without words cannot be seen or clicked, so it does not stay on the board.
         commitNodes(doc.nodes.filter((n) => n.id !== editingNode.id), Boolean(editingNode.text));
         setSelectedIds([]);
-      } else if (editingNode && keep && (h > (editingNode.h || 56) || text !== starterShape(lang, doc.id, editingNode.id, editingNode.text || ''))) {
+      } else if (editingNode && (changed || h > (editingNode.h || 56))) {
         commitNodes(doc.nodes.map(n => n.id === editingNode.id ? { ...n, text, h } : n));
       }
       setEditingId(null);
     };
-    const patchEditing = (patch: Partial<CanvasNode>) =>
-      commitNodes((nodes) => nodes.map((n) => (n.id === editingId ? { ...n, ...patch } : n)));
+    const patchEditing = (patch: Partial<CanvasNode>, pushHistory = true) => {
+      if (!('stroke' in patch || 'textColor' in patch)) formattedRef.current = true; // a colour takes no room
+      commitNodes((nodes) => nodes.map((n) => (n.id === editingId ? { ...n, ...patch } : n)), pushHistory);
+    };
 
-    const shownStroke = sampleSelected?.stroke || stroke;
-    const shownFill = sampleSelected?.fill || fill;
+    const shownStroke = safeColour(sampleSelected?.stroke) || stroke;
+    const shownFill = safeColour(sampleSelected?.fill) || fill;
     // Labels are often selected together with the shapes, so take the first one that has a fill.
     const strengthOf = anySelected ? doc.nodes.find((n) => selectedSet.has(n.id) && colourParts(n.fill || '')[3])?.fill || '' : fill;
     const isDashed = sampleSelected?.dashed ?? dashed;
@@ -1796,7 +1814,7 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               onDoubleClick={(e) => {
                 if (tool !== 'select' || editingId) return;
                 const [wx, wy] = toWorld(e.clientX, e.clientY);
-                const hit = [...doc.nodes].reverse().find((n) => isBox(n) && hitTestNode(n, wx, wy, nodeMap));
+                const hit = frontFirst(doc.nodes).find((n) => isBox(n) && hitTestNode(n, wx, wy, nodeMap));
                 if (hit) editNode(hit);
               }}
               onPointerEnter={(e) => { pointerRef.current = [e.clientX, e.clientY]; }}

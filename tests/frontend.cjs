@@ -896,7 +896,13 @@ async function test() {
   assert.equal((await noteSaves.saveNoteEdit(base, text('Ново', 'План'), saveNote)).note.title, 'Plan');
 
   // Copied canvas shapes: new ids, arrows that follow them, and nothing unknown from text written elsewhere.
-  const shapes = load('lib/canvasClipboard.ts');
+  const canvasShapes = load('lib/canvasShapes.ts');
+  for (const c of ['#fff', '#e5a94c80', 'transparent', 'rgba(24,28,38,0.95)', 'hsl(10 20% 30% / 0.5)']) assert.equal(canvasShapes.safeColour(c), c);
+  for (const c of ['url(https://a.example/x)', 'red, url(//a.example)', "image-set('x' 1x)", 'var(--x)', '', 5, null]) assert.equal(canvasShapes.safeColour(c), undefined);
+  // A frame is drawn behind the rest, so a click finds it last, whenever it was made.
+  assert.deepEqual(canvasShapes.frontFirst([{ id: 'f1', type: 'frame' }, { id: 'r1', type: 'rect' }, { id: 'r2', type: 'rect' }, { id: 'f2', type: 'frame' }])
+    .map((n) => n.id), ['r2', 'r1', 'f2', 'f1']);
+  const shapes = load('lib/canvasClipboard.ts', { './canvasShapes': canvasShapes });
   const boardShapes = [
     { id: 'a', type: 'rect', x: 0, y: 0, w: 100, h: 50, text: 'One', fill: 'rgba(24,28,38,0.95)', dashed: true },
     { id: 'b', type: 'ellipse', x: 200, y: 0, w: 100, h: 50, text: 'Two', stroke: '#e5a94c' },

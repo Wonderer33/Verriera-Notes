@@ -35,6 +35,7 @@ interface SharePackModalProps {
   lang: UILanguage;
   open: boolean;
   initialTab?: 'export' | 'import';
+  /** The contents of a dropped pack, or a dropped ZIP. */
   droppedPack?: any | null;
   channels: Channel[];
   notes: Note[];
@@ -87,6 +88,22 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
     setZipCopies(false);
   };
 
+  const zipError = (err: any) => setImportError(
+    err instanceof ApiError && [400, 413].includes(err.status) ? t(lang, 'zipInvalid') : err.message || t(lang, 'importUnreadable'));
+
+  const readZip = async (file: File) => {
+    setImportPack(null);
+    pickZip(file);
+    try {
+      const info = await api.roomZipPreview(file);
+      if (latestZip.current === file) setZip({ file, info });
+    } catch (err: any) {
+      if (latestZip.current !== file) return; // Another file was picked meanwhile.
+      pickZip(null);
+      zipError(err);
+    }
+  };
+
   React.useEffect(() => {
     if (!open) return;
     setExportAll(false);
@@ -95,9 +112,13 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
     setSelChannels(new Set());
     setSelNotes(new Set());
     setSelCanvases(new Set());
-    setImportPack(droppedPack || null);
     setImportError(null);
-    pickZip(null);
+    if (droppedPack instanceof File) {
+      void readZip(droppedPack);
+    } else {
+      setImportPack(droppedPack || null);
+      pickZip(null);
+    }
     if (droppedPack) {
       setTab('import');
     } else {
@@ -140,22 +161,6 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
       onToast(err.message || t(lang, 'exportFailed'));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const zipError = (err: any) => setImportError(
-    err instanceof ApiError && [400, 413].includes(err.status) ? t(lang, 'zipInvalid') : err.message || t(lang, 'importUnreadable'));
-
-  const readZip = async (file: File) => {
-    setImportPack(null);
-    pickZip(file);
-    try {
-      const info = await api.roomZipPreview(file);
-      if (latestZip.current === file) setZip({ file, info });
-    } catch (err: any) {
-      if (latestZip.current !== file) return; // Another file was picked meanwhile.
-      pickZip(null);
-      zipError(err);
     }
   };
 

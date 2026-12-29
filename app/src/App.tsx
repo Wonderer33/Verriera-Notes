@@ -1989,6 +1989,7 @@ export function App() {
       }}
       onDrop={(e) => {
         const file = e.dataTransfer.files?.[0];
+        const handled = e.defaultPrevented; // Docs and the import window take dropped files themselves.
         if (file) e.preventDefault(); // Or the browser leaves the app to show the file.
         if (file && /\.(verriera-notes|atrium)\.json$/i.test(file.name)) {
           file.text().then((txt) => {
@@ -2002,6 +2003,9 @@ export function App() {
               showToast(t(lang, 'importUnreadable'));
             }
           });
+        } else if (file && !handled && /\.zip$/i.test(file.name)) {
+          setDroppedPack(file); // The import window checks it.
+          setShareOpen(true);
         }
       }}
     >

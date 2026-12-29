@@ -126,7 +126,14 @@ class ReleaseTests(unittest.TestCase):
         (root / "attachments/clip.webm").unlink()
         req = Request({}, params=params)
         req.query_params["format"] = "zip"
-        self.assertEqual(asyncio.run(self.app["api_channel_export"](req)).status_code, 409)
+        # The rest can still be exported, with a list of what is lost.
+        with zipfile.ZipFile(io.BytesIO(asyncio.run(download()))) as z:
+            self.assertIn("attachments/clip.webm", z.read("NOT-INCLUDED.txt").decode())
+            self.assertEqual(z.read(m["path"]), raw)
+        # A file that is there and cannot be read may work in a moment, so it is an error.
+        (root / "attachments/clip.webm").write_bytes(b"sample")
+        with patch.object(zipfile.ZipFile, "write", side_effect=PermissionError("In use")):
+            self.assertEqual(asyncio.run(self.app["api_channel_export"](req)).status_code, 409)
         self.app["update_memo"](copy["id"], {"body": "edited [[Project]]"})
         self.assertIn("  list: [1, 2] # keep", (root / copy["path"]).read_text(encoding="utf-8"))
 
@@ -376,6 +383,69 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self._own_files(), before)
         self.assertEqual(a["load_channels_doc"](), rooms)
         self.assertTrue(a["is_memo_deleted"](first["id"]))
+
+    def test_room_zip_import_when_only_the_room_pages_fail(self):
+        a = self.app
+        data = self._zip({"channel.json": {"id": "guest", "name": "Guest"}, "notes/kept.md": "Kept",
+                          "canvases/board.canvas.json": {"title": "Board", "nodes": []}})
+        vault = sys.modules["verriera_notes.vault"]
+        write = vault.write_text_atomic
+
+        def locked_pages(path, text):
+            if path.parent == a["CHANNELS_DIR"] or path.name in ("AGENTS.md", "INDEX.md", "Home.md"):
+                raise PermissionError("In use")
+            write(path, text)
+        with patch.object(vault, "write_text_atomic", locked_pages), patch("traceback.print_exc") as reported:
+            result = self._room_post("import", data)
+        self.assertTrue(reported.called)
+        self.assertEqual((result["imported"]["notes"], result["imported"]["canvases"]), (1, 1))
+        self.assertIn("guest", [c["id"] for c in a["load_channels_doc"]()["channels"]])
+        self.assertIn("kept", [n["id"] for n in a["list_notes"]()])
+        a["save_note"](None, {"channel": "guest", "title": "Next"})
+        self.assertIn("kept", (a["VAULT_DIR"] / "INDEX.md").read_text(encoding="utf-8").lower())
+
+    def test_imported_colours_cannot_reach_a_website(self):
+        a = self.app
+        bad = "url(https://example.org/pixel)"
+        nodes = [{"id": "a", "type": "rect", "x": 0, "y": 0, "fill": bad, "stroke": "#e5a94c", "textColor": f"red, {bad}"},
+                 {"id": "b", "type": "text", "x": 0, "y": 0, "stroke": "image-set('https://example.org/pixel' 1x)", "fill": "rgba(1, 2, 3, 0.5)"}]
+        clean = [{"id": "a", "type": "rect", "x": 0, "y": 0, "stroke": "#e5a94c"},
+                 {"id": "b", "type": "text", "x": 0, "y": 0, "fill": "rgba(1, 2, 3, 0.5)"}]
+        data = self._zip({"channel.json": {"id": "guest"}, "canvases/board.canvas.json": {"title": "Board", "nodes": nodes}})
+        self._room_post("import", data)
+        self.assertEqual(a["get_canvas"]("board")["nodes"], clean)
+        shown = self._room_post("preview", data)
+        self.assertEqual((shown["same"], shown["different"], shown["leftOut"]), (1, [], []))
+
+        pack = {"format": "verriera-notes-share", "includes": {
+            "categories": [{"id": "far", "color": bad}, {"id": "near", "color": "#112233"}],
+            "channels": [{"id": "far-room", "color": bad}, {"id": "near-room", "color": "#445566"}],
+            "canvases": [{"id": "packed", "title": "Packed", "nodes": nodes}]}}
+        doc = self.api("share_import", json.loads(json.dumps(pack)))["channelsDoc"]
+        self.assertEqual(a["get_canvas"]("packed")["nodes"], clean)
+        colours = {x["id"]: x["color"] for x in [*doc["categories"], *doc["channels"]]}
+        self.assertEqual([colours[k] for k in ("far", "near", "far-room", "near-room")], ["#e5a94c", "#112233", "#e5a94c", "#445566"])
+        self.assertEqual(self.api("share_import", pack)["imported"]["canvases"], 0)
+
+    def test_damaged_canvas_does_not_block_room_export(self):
+        cid, *_, board = self._sample_room()
+        folder = self.app["CANVASES_DIR"]
+        for name, content in (("secret-plan", b'{"nodes": ['), ("list", b"[]"), ("bytes", b"\xff\xfe\x00")):
+            (folder / f"{name}.canvas.json").write_bytes(content)
+        data = self._room_zip(cid)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            self.assertIn(f"canvases/{board['id']}.canvas.json", z.namelist())
+            listed = z.read("NOT-INCLUDED.txt").decode()
+        self.assertIn(": 3", listed)
+        self.assertNotIn("secret-plan", listed, "it can be from another room")
+        self.assertEqual(self._room_post("preview", data)["leftOut"], [])
+
+    def test_room_with_a_left_out_recording_can_be_exported(self):
+        entry = "---\nid: voice\ncreated: 2026-02-03T10:00:00Z\naudio: /api/attachments/lost.webm\n---\n\nText\n"
+        self._room_post("import", self._zip({"channel.json": {"id": "guest"}, "memos/2026-02/voice.md": entry}))
+        with zipfile.ZipFile(io.BytesIO(self._room_zip("guest"))) as z:
+            self.assertIn("memos/2026-02/voice.md", z.namelist())
+            self.assertIn("attachments/lost.webm", z.read("NOT-INCLUDED.txt").decode())
 
     def test_room_zip_request_is_not_held_in_memory(self):
         calls = []

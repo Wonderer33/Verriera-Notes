@@ -1,9 +1,9 @@
 import type { CanvasNode, CanvasNodeType } from '../types';
+import { safeColour } from './canvasShapes';
 
 /** Shapes travel as plain text, so they also go between windows, and an AI assistant can write them. */
 const FORMAT = 'verriera-notes-shapes';
 const TYPES: CanvasNodeType[] = ['rect', 'diamond', 'ellipse', 'text', 'frame', 'memo', 'arrow', 'line', 'pen', 'highlighter'];
-const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|(rgb|hsl)a?\([\d\s.,%/]+\))$/i;
 
 export function shapesToText(nodes: CanvasNode[]): string {
   return JSON.stringify({ format: FORMAT, nodes });
@@ -14,7 +14,6 @@ function number(value: unknown, min: number, max: number): number | undefined {
 }
 const place = (value: unknown) => number(value, -1e6, 1e6);
 const string = (value: unknown) => (typeof value === 'string' ? value : undefined);
-const colour = (value: unknown) => (typeof value === 'string' && COLOUR.test(value.trim()) ? value.trim() : undefined);
 
 /**
  * The shapes in copied text, or null when it holds none. The text can come from anywhere, so only known
@@ -55,13 +54,13 @@ export function shapesFromText(text: string, prefix: string): CanvasNode[] | nul
       text: string(raw.text),
       label: string(raw.label),
       memoId: string(raw.memoId),
-      stroke: colour(raw.stroke),
-      fill: colour(raw.fill),
+      stroke: safeColour(raw.stroke),
+      fill: safeColour(raw.fill),
       strokeWidth: number(raw.strokeWidth, 0, 100),
       fontSize: number(raw.fontSize, 4, 400),
       opacity: number(raw.opacity, 0, 1),
       dashed: raw.dashed === true || undefined,
-      textColor: colour(raw.textColor),
+      textColor: safeColour(raw.textColor),
       font: string(raw.font),
       bold: typeof raw.bold === 'boolean' ? raw.bold : undefined,
       italic: raw.italic === true || undefined,
