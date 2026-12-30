@@ -52,8 +52,12 @@ def build():
             if len(assets) != 2:
                 raise ValueError("Expected two frontend bundles")
             for name in ["index.html", "manifest.json", "favicon.svg", "icon-192.png",
-                         "icon-512.png", "sw.js", *assets]:
+                         "icon-512.png", "sw.js", "pcm-worklet.js", *assets]:
                 out.write(dist / name, "Files/app/dist/" + name)
+            packed = {name.removeprefix("Files/app/dist/") for name in out.namelist()}
+            missing = [path.name for path in dist.rglob("*") if path.is_file() and path.relative_to(dist).as_posix() not in packed]
+            if missing:
+                raise ValueError(f"Frontend files left out of the ZIP: {missing}")
             with zipfile.ZipFile(runtime) as embedded:
                 for name in embedded.namelist():
                     if not name.endswith(("._pth", ".cat")):

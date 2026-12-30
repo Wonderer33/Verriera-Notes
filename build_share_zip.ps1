@@ -34,7 +34,7 @@ try {
     }
     $stageDist = Join-Path $stage 'app\dist'
     New-Item -ItemType Directory -Force -Path $stageDist | Out-Null
-    foreach ($name in 'index.html', 'manifest.json', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'sw.js') {
+    foreach ($name in 'index.html', 'manifest.json', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'sw.js', 'pcm-worklet.js') {
         Copy-Item -LiteralPath (Join-Path $root "app\dist\$name") -Destination $stageDist
     }
     $assets = Join-Path $stageDist 'assets'
