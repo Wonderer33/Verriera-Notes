@@ -106,6 +106,7 @@ import { StreamView, type VoiceMemoDraftMeta } from './components/StreamView';
 import { AiContextModal } from './components/AiContextModal';
 import { BrainView } from './components/BrainView';
 import { CanvasView } from './components/CanvasView';
+import { byFirstTitle } from './lib/canvasShapes';
 import { CalendarView } from './components/CalendarView';
 import { HeatmapCalendar } from './components/HeatmapCalendar';
 import { ScreenPenOverlay } from './components/ScreenPenOverlay';
@@ -1747,6 +1748,11 @@ export function App() {
     const dc = docs.find((d) => d.id.toLowerCase() === low || d.title.toLowerCase() === low);
     if (dc) {
       handleOpenDoc(dc.id);
+      return;
+    }
+    const renamed = byFirstTitle(rawCanvases, target);
+    if (renamed) {
+      handleOpenCanvas(renamed.id);
       return;
     }
     // Create concept note on demand if it doesn't exist yet!

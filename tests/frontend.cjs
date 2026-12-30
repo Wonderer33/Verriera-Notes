@@ -917,6 +917,12 @@ async function test() {
   // A frame is drawn behind the rest, so a click finds it last, whenever it was made.
   assert.deepEqual(canvasShapes.frontFirst([{ id: 'f1', type: 'frame' }, { id: 'r1', type: 'rect' }, { id: 'r2', type: 'rect' }, { id: 'f2', type: 'frame' }])
     .map((n) => n.id), ['r2', 'r1', 'f2', 'f1']);
+  // The title of a copied canvas, and a link that still has the title from before a rename.
+  assert.equal(canvasShapes.nextTitle('Plan', ['Plan']), 'Plan (2)');
+  assert.equal(canvasShapes.nextTitle('Plan (2)', ['Plan', 'plan (2)']), 'Plan (3)');
+  assert.equal(canvasShapes.nextTitle('Report (2026)', []), 'Report (2026) (2)');
+  assert.equal(canvasShapes.byFirstTitle([{ id: 'my-plan' }], 'My Plan!').id, 'my-plan');
+  assert.equal(canvasShapes.byFirstTitle([{ id: 'my-plan' }], '!'), undefined);
   const shapes = load('lib/canvasClipboard.ts', { './canvasShapes': canvasShapes });
   const boardShapes = [
     { id: 'a', type: 'rect', x: 0, y: 0, w: 100, h: 50, text: 'One', fill: 'rgba(24,28,38,0.95)', dashed: true },
@@ -1024,6 +1030,16 @@ async function test() {
   assert.equal(c.shown[0].viewport.x, 9);
   assert.equal(c.queue.conflict('b1'), null);
   assert.equal(c.names(), 'other');
+
+  // A new title is saved without a new drawing, and drawing goes on from the version it was opened with.
+  c = await start();
+  c.queue.schedule({ ...c.opened, title: 'Renamed' });
+  await c.queue.flush();
+  assert.equal(pc.stored.title, 'Renamed');
+  c.queue.schedule({ ...c.opened, title: 'Renamed', nodes: [node('a')] });
+  await c.queue.flush();
+  assert.equal(c.queue.conflict('b1'), null);
+  assert.deepEqual([pc.stored.title, c.names()], ['Renamed', 'a']);
 
   // Changes are saved together on a clock, or at once with flush. Moving the view is never shown as unsaved.
   pc = makePc(board);

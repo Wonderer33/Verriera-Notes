@@ -50,7 +50,7 @@ import { downloadSharePack } from './SharePackModal';
 import { createCanvasSaves } from '../lib/canvasSaves';
 import { canvasTextStyle, isBold, textAlignOf } from '../lib/canvasText';
 import { CanvasTextBar } from './CanvasTextBar';
-import { frontFirst, safeColour } from '../lib/canvasShapes';
+import { frontFirst, nextTitle, safeColour } from '../lib/canvasShapes';
 import { shapesFromText, shapesToText } from '../lib/canvasClipboard';
 import { EntryContextMenu, copyToClipboard, type MenuEntry } from './EntryContextMenu';
 import { SaveConflict } from './SaveConflict';
@@ -296,6 +296,9 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
   onToast,
 }) => {
   const [doc, setDoc] = React.useState<CanvasDoc | null>(null);
+  // The newest drawing, for work that goes on after a dialog or a reply from the PC.
+  const docRef = React.useRef(doc);
+  docRef.current = doc;
   const [tool, setTool] = React.useState<CanvasTool>('select');
   const [stroke, setStroke] = React.useState('#e5e7eb');
   const [fill, setFill] = React.useState('rgba(255,255,255,0.04)');
@@ -1076,11 +1079,55 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
     }
   };
 
-  const shareCanvas = async () => {
-    if (!doc) return;
+  // The drawing with its unsaved changes. The open one keeps its version, so it is not loaded again.
+  const latestDoc = async (id: string) =>
+    (docRef.current?.id === id ? docRef.current : saves.open(id, async (cid) => (await api.getCanvas(cid)).canvas));
+
+  // Only the title changes. The file name stays, so entries that point to the canvas still find it.
+  const handleRenameCanvas = async (canvas: CanvasSummary) => {
+    const answer = await appPrompt({
+      title: t(lang, 'rename'),
+      label: t(lang, 'docTitle'),
+      defaultValue: canvas.title,
+      confirmText: t(lang, 'save'),
+      cancelText: t(lang, 'cancel'),
+    });
+    const title = answer?.trim();
+    if (!title || title === canvas.title) return;
+    try {
+      const renamed = { ...(await latestDoc(canvas.id)), title };
+      if (docRef.current?.id === canvas.id) setDoc(renamed);
+      scheduleSave(renamed);
+      await saves.flush();
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  const handleDuplicateCanvas = async (canvas: CanvasSummary) => {
+    try {
+      const source = await latestDoc(canvas.id);
+      const res = await api.saveCanvas(null, {
+        title: nextTitle(canvas.title, canvases.map((c) => c.title)),
+        channel: source.channel,
+        description: source.description,
+        background: source.background,
+        viewport: source.viewport,
+        // The texts of a starter canvas are translated by its id, which the copy does not have.
+        nodes: source.nodes.map((n) => (n.text ? { ...n, text: starterShape(lang, source.id, n.id, n.text) } : n)),
+      });
+      onCanvasesChanged(res.list);
+      selectCanvas(res.canvas.id);
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  const shareCanvas = async (canvas: { id: string; title: string } | null = doc) => {
+    if (!canvas) return;
     try {
       await saves.flush(true); // the pack is made from the saved file
-      const res = await api.shareExport({ title: doc.title, canvases: [doc.id] });
+      const res = await api.shareExport({ title: canvas.title, canvases: [canvas.id] });
       if (!await downloadSharePack(res, lang)) return;
       onToast(t(lang, 'toastDownloaded').replace('{name}', () => res.filename));
     } catch (err: any) {
@@ -1148,6 +1195,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
       const c = menu.canvas;
       return [
         { key: 'open', label: t(lang, 'brainOpen'), icon: <ExternalLink size={14} />, run: () => selectCanvas(c.id) },
+        { key: 'rename', label: t(lang, 'rename'), icon: <Pencil size={14} />, run: () => void handleRenameCanvas(c) },
+        { key: 'duplicate', label: t(lang, 'cvDuplicate'), icon: <CopyPlus size={14} />, run: () => void handleDuplicateCanvas(c) },
+        { key: 'share', label: t(lang, 'shareBtn'), icon: <Share2 size={14} />, run: () => void shareCanvas(c) },
+        'sep',
         create,
         'sep',
         { key: 'delete', label: t(lang, 'delete'), icon: <Trash2 size={14} />, danger: true, run: () => void handleDeleteCanvas(c) },
@@ -1430,9 +1481,10 @@ export const CanvasView: React.FC<CanvasViewProps> = ({
               className={`docs-item ${c.id === currentId ? 'active' : ''}`}
               onClick={() => selectCanvas(c.id)}
               onKeyDown={(e) => {
-                if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+                if (e.target !== e.currentTarget || !['Enter', ' ', 'F2'].includes(e.key)) return;
                 e.preventDefault();
-                selectCanvas(c.id);
+                if (e.key === 'F2') void handleRenameCanvas(c);
+                else selectCanvas(c.id);
               }}
             >
               <div className="docs-item-title" title={c.title}>{c.title}</div>
