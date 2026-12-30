@@ -86,7 +86,7 @@ interface SettingsModalProps {
   onCheckUpdates: () => Promise<void>;
   onInstallPwa?: () => void;
   onClose: () => void;
-  onSave: (patch: Partial<Settings>) => void;
+  onSave: (patch: Partial<Settings>) => void | Promise<unknown>;
   onWhisperStatusChange: (status: WhisperStatus) => void;
   onCopyLlmBundle: () => void;
   onToast: (msg: string) => void;
@@ -261,6 +261,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const hasBrowser = browserSpeechSupported();
   const caps = getBrowserCapabilities();
   const spoken = settings.spokenLanguages || [];
+  const cards = Object.entries(whisper.cards || {}) as ['cuda' | 'amd', string][];
+  const activeCard = whisper.gpu ? whisper.cards?.[whisper.gpu] : '';
+  const tier = activeCard ? 'gpu' : hw?.tier === 'gpu' && whisper.available ? 'balanced' : hw?.tier || 'light';
+  const cardMemory = whisper.gpu === 'amd' ? hw?.amdVramMb || 0 : hw?.gpuVramMb || 0;
+  const handleVoiceDevice = async (voiceDevice: Settings['voiceDevice']) => {
+    await onSave({ voiceDevice });
+    try {
+      const fresh = await api.whisperStatus();
+      onWhisperStatusChange(fresh);
+      // Each device has its own models. Keep the choice when the new one has it too.
+      if (!fresh.models.includes(settings.whisperModel)) await onSave({ whisperModel: fresh.models[0] });
+    } catch (err: any) {
+      onToast(err.message || t(lang, 'actionFailed'));
+    }
+  };
   const handleInstallVoice = async () => {
     try {
       await api.voiceInstall();
@@ -270,7 +285,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const isCpuLarge = !whisper.cuda && (settings.whisperModel || '').includes('large');
+  const isCpuLarge = !whisper.gpu && (settings.whisperModel || '').includes('large');
 
   const handleSaveCloud = async () => {
     if (!cloudKeyInput.trim() && (!whisper.cloud?.configured || cloudProvider !== whisper.cloud.provider)) {
@@ -479,7 +494,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Mic size={14} style={{ color: 'var(--sky)' }} />
               <span className="settings-sec-title">{t(lang, 'voiceAndStt')}</span>
               <span className="memo-badge voice">
-                {whisper.cuda ? 'Whisper GPU' : whisper.available ? 'Whisper CPU' : t(lang, 'voiceRecordLabel')}
+                {whisper.gpu ? 'Whisper GPU' : whisper.available ? 'Whisper CPU' : t(lang, 'voiceRecordLabel')}
               </span>
             </button>
             {openSec.voice && (
@@ -495,7 +510,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <option value="auto">{t(lang, 'autoEngine')} — {autoBadge})</option>
                   <option value="local" disabled={!whisper.available}>
-                    {t(lang, 'optLocal')} ({whisper.cuda ? 'GPU' : 'CPU int8'})
+                    {t(lang, 'optLocal')} ({whisper.gpu ? 'GPU' : 'CPU int8'})
                   </option>
                   <option value="cloud">{t(lang, 'optCloud')}</option>
                   <option value="browser" disabled={!hasBrowser}>
@@ -525,9 +540,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {whisper.install?.offer && (
               <div className="field-label">
-                {t(lang, whisper.install.offer === 'gpu' ? 'voiceInstallGpuTitle' : 'voiceInstallTitle')}
+                {t(lang, whisper.install.offer === 'speech' ? 'voiceInstallTitle' : 'voiceInstallGpuTitle')}
                 <span style={{ fontSize: 11.2, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                  {t(lang, whisper.install.offer === 'gpu' ? 'voiceInstallGpuDesc' : 'voiceInstallDesc')}
+                  {t(lang, { speech: 'voiceInstallDesc', gpu: 'voiceInstallGpuDesc', amd: 'voiceInstallAmdDesc' }[whisper.install.offer] as Parameters<typeof t>[1])}
                 </span>
                 <button type="button" className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={installing} onClick={handleInstallVoice}>
                   {t(lang, installing ? 'voiceInstalling' : 'voiceInstallButton')}
@@ -563,6 +578,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {whisper.available && (
               <>
+                {cards.length > 0 && (
+                  <label className="field-label">
+                    {t(lang, 'voiceDevice')}
+                    <select className="field-select" value={settings.voiceDevice || 'auto'}
+                      onChange={(e) => void handleVoiceDevice(e.target.value as Settings['voiceDevice'])}>
+                      <option value="auto">{t(lang, 'voiceDeviceAuto')}</option>
+                      {cards.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                      <option value="cpu">{t(lang, 'voiceDeviceCpu')}</option>
+                    </select>
+                  </label>
+                )}
                 <label className="field-label">
                   {t(lang, 'localModel')}
                   <select
@@ -591,7 +617,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                   {t(lang, 'mixedLanguages')}
                 </label>
-                {whisper.cuda && (
+                {!!whisper.gpu && (
                   <button
                     type="button"
                     className="btn"
@@ -628,8 +654,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 style={{
                   padding: 12,
                   borderRadius: 10,
-                  background: hw.tier === 'gpu' ? 'rgba(52,201,139,0.08)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.08)' : 'rgba(56,189,248,0.08)',
-                  border: `1px solid ${hw.tier === 'gpu' ? 'rgba(52,201,139,0.28)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.28)' : 'rgba(56,189,248,0.28)'}`,
+                  background: tier === 'gpu' ? 'rgba(52,201,139,0.08)' : tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.08)' : 'rgba(56,189,248,0.08)',
+                  border: `1px solid ${tier === 'gpu' ? 'rgba(52,201,139,0.28)' : tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.28)' : 'rgba(56,189,248,0.28)'}`,
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 4,
@@ -637,20 +663,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
-                    <Cpu size={14} /> {t(lang, 'hardwareProfile')}: {t(lang, HARDWARE[hw.tier][0])}
+                    <Cpu size={14} /> {t(lang, 'hardwareProfile')}: {t(lang, HARDWARE[tier][0])}
                   </span>
                   <span className="memo-badge" style={{ color: 'var(--text-primary)' }}>
                     {t(lang, 'activeVoice')}: {badge}
                   </span>
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  {t(lang, HARDWARE[hw.tier][1])
-                    .replace('{gpu}', () => hw.gpuName || 'CUDA GPU')
+                  {t(lang, HARDWARE[tier][1])
+                    .replace('{gpu}', () => activeCard || hw.gpuName || hw.amdName || 'GPU')
                     .replace('{cores}', String(hw.cpuCores))
                     .replace('{ram}', hw.ramGb ? hw.ramGb.toLocaleString(localeOf(lang)) : '?')}
-                  {hw.tier === 'gpu' && hw.gpuVramMb > 0 &&
-                    ` (${(hw.gpuVramMb / 1024).toLocaleString(localeOf(lang), { maximumFractionDigits: 1 })} GB VRAM)`}
+                  {tier === 'gpu' && cardMemory > 0 &&
+                    ` (${(cardMemory / 1024).toLocaleString(localeOf(lang), { maximumFractionDigits: 1 })} GB VRAM)`}
                 </div>
+                {!!hw.amdName && !whisper.cards?.amd && !whisper.install?.offer && !whisper.gpu && (
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{t(lang, 'amdAddon').replace('{gpu}', () => hw.amdName || '')}</div>
+                )}
               </div>
             )}
               </div>

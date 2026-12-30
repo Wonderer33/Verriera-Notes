@@ -56,7 +56,7 @@ export function resolveVoiceEngine(settings: Settings, whisper: WhisperStatus): 
 }
 
 export function voiceEngineBadge(engine: ResolvedVoiceEngine, whisper: WhisperStatus, lang: UILanguage): string {
-  if (engine === 'local') return whisper.cuda ? 'Whisper GPU' : 'Whisper CPU';
+  if (engine === 'local') return whisper.gpu ? 'Whisper GPU' : 'Whisper CPU';
   if (engine === 'cloud') return `${t(lang, 'voiceCloudLabel')} (${whisper.cloud?.provider || 'API'})`;
   if (engine === 'browser') return t(lang, 'voiceLiveLabel');
   return t(lang, 'voiceRecordLabel');

@@ -26,7 +26,7 @@ Only when you use one of these features:
 - **New version notice** (off until you turn it on): once a day, or when you press **Check now**, the app asks GitHub for the newest version number. GitHub sees your internet address, but no notes or settings are sent. The Microsoft Store edition does not have this check.
 - **Links you open** go to that website in your browser.
 - **Phone access** (off until you turn it on): your notes travel between your PC and the phones you pair with a PIN. On ordinary Wi-Fi this connection is not encrypted, so use it only on a network you trust.
-- **Local speech recognition** (an optional add-on): installing it downloads software from the Python Package Index, and the first use downloads a speech model from Hugging Face. Your recordings stay on your PC.
+- **Local speech recognition** (an optional add-on): installing it downloads software from the Python Package Index and, on a PC with an AMD card, from NuGet, and the first use downloads a speech model from Hugging Face. Your recordings stay on your PC.
 
 **Problem reports:** **Settings → General → Copy report** puts technical facts on the clipboard: version, Windows, hardware, a few settings, and the type and code position of recent errors. It holds no notes, names or addresses. The app does not send it; you decide whether to.
 

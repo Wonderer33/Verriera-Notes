@@ -1,4 +1,4 @@
-"""RAM and NVIDIA GPU detection used to pick a sensible Whisper model."""
+"""RAM and graphics card detection used to pick a sensible Whisper model."""
 from __future__ import annotations
 
 import importlib.util
@@ -76,17 +76,55 @@ def _detect_nvidia_gpu() -> Tuple[str, int]:
         pass
     return "", 0
 
+
+def _detect_amd_gpu() -> Tuple[str, int]:
+    """(name, memory in MB) of the AMD card with the most memory. One built into a processor reports little of its own."""
+    if os.name != "nt":
+        return "", 0
+    best = ("", 0)
+    try:
+        import ctypes
+        import winreg
+
+        class Display(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_ulong), ("device", ctypes.c_wchar * 32), ("name", ctypes.c_wchar * 128),
+                        ("flags", ctypes.c_ulong), ("id", ctypes.c_wchar * 128), ("key", ctypes.c_wchar * 128)]
+
+        display = Display(size=ctypes.sizeof(Display))
+        index = 0
+        # Only cards that are in the PC now: the registry also keeps old ones.
+        while ctypes.windll.user32.EnumDisplayDevicesW(None, index, ctypes.byref(display), 0):
+            index += 1
+            if "VEN_1002" not in display.id.upper():
+                continue
+            memory = 0
+            try:
+                path = display.key.split("\\Machine\\", 1)[-1]
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+                    memory = int(winreg.QueryValueEx(key, "HardwareInformation.qwMemorySize")[0]) // (1024 * 1024)
+            except (OSError, ValueError, TypeError):
+                pass
+            if not best[0] or memory > best[1]:
+                best = (display.name, memory)
+    except Exception:
+        pass
+    return best
+
+
+MIN_CARD_MB = 4000  # Less memory cannot hold the large model. A card below it is used only when the user chooses it.
 _HW_CACHE: Optional[Dict[str, Any]] = None
 
 
 def detect_hardware(force: bool = False) -> Dict[str, Any]:
     """Classify the PC into gpu | balanced | light so Verriera Notes adapts features automatically."""
     global _HW_CACHE
+    from . import amd_voice
     if _HW_CACHE is not None and not force:
         return _HW_CACHE
     cpu_cores = os.cpu_count() or 2
     ram_gb = _detect_ram_gb()
     gpu_name, vram_mb = _detect_nvidia_gpu()
+    amd_name, amd_mb = _detect_amd_gpu()
     cuda_ct2 = False
     try:
         if importlib.util.find_spec("ctranslate2") is not None:
@@ -99,6 +137,10 @@ def detect_hardware(force: bool = False) -> Dict[str, Any]:
     if cuda_ct2 or (gpu_name and vram_mb >= 4000):
         tier = "gpu"
         recommended_model = "large-v3"
+        recommended_engine = "local" if whisper_installed else "browser"
+    elif amd_mb >= MIN_CARD_MB and amd_voice.installed():
+        tier = "gpu"
+        recommended_model = "large-v3-turbo"
         recommended_engine = "local" if whisper_installed else "browser"
     elif cpu_cores >= 6 and (ram_gb == 0 or ram_gb >= 10):
         tier = "balanced"
@@ -114,6 +156,8 @@ def detect_hardware(force: bool = False) -> Dict[str, Any]:
         "ramGb": ram_gb,
         "gpuName": gpu_name,
         "gpuVramMb": vram_mb,
+        "amdName": amd_name,
+        "amdVramMb": amd_mb,
         "cuda": cuda_ct2,
         "whisperInstalled": whisper_installed,
         "tier": tier,

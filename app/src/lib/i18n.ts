@@ -799,7 +799,7 @@ const EN = {
   hwBalanced: 'Balanced CPU',
   hwLight: 'Light Laptop',
   hwGpuWhy: 'Detected {gpu}',
-  hwBalancedWhy: 'No graphics card here can speed up speech recognition · {cores} CPU threads, {ram} GB RAM — lighter voice defaults recommended',
+  hwBalancedWhy: "Speech runs on the processor · {cores} CPU threads, {ram} GB RAM — lighter voice defaults recommended",
   hwLightWhy: 'Lightweight hardware · {cores} CPU threads, {ram} GB RAM — offline clips, browser dictation & TTS',
   activeVoice: 'Active Voice',
   voiceAndStt: 'Voice & Speech-to-Text',
@@ -830,6 +830,11 @@ const EN = {
   voiceInstallDesc: 'Turns speech into text on this PC, so your recordings stay here. Downloads about 100 MB, plus about 630 MB if you have a supported NVIDIA card. The first recording also downloads a speech model (150 MB to 3 GB).',
   voiceInstallGpuTitle: 'Use your graphics card',
   voiceInstallGpuDesc: 'Downloads NVIDIA\'s library (about 630 MB), so speech is turned into text faster.',
+  voiceDevice: 'Speech runs on',
+  voiceDeviceAuto: 'Automatic',
+  voiceDeviceCpu: 'Processor',
+  voiceInstallAmdDesc: 'Downloads a speech engine for AMD cards (about 40 MB), so speech is turned into text faster.',
+  amdAddon: '{gpu} can help with speech: quit the app, run Add Voice Recognition.cmd in the Files folder, then start it again.',
   voiceInstallButton: 'Download',
   voiceInstalling: 'Downloading… You can keep using the app.',
   voiceInstallDone: 'Local voice recognition is ready',
@@ -1008,7 +1013,7 @@ const EN = {
   docTooLarge: "Larger than 25 MB",
   liveUnsupported: "Live dictation does not work in this browser. Try Chrome or Edge, or press Win+H.",
   liveError: "Live dictation stopped: {error}",
-  cpuModelTip: "No supported NVIDIA card found. The base and small models are much faster on this PC.",
+  cpuModelTip: "Speech runs on the processor. The base and small models are much faster on this PC.",
 };
 
 export type MessageKey = keyof typeof EN;
@@ -1755,7 +1760,7 @@ const BG: Record<MessageKey, string> = {
   hwBalanced: 'Средна мощност',
   hwLight: 'Ниска мощност',
   hwGpuWhy: 'Открита видеокарта: {gpu}',
-  hwBalancedWhy: 'Няма видеокарта, която да ускори разпознаването на говор · нишки: {cores}, RAM: {ram} GB — препоръчват се по-леки настройки за гласа',
+  hwBalancedWhy: "Говорът се обработва от процесора · нишки: {cores}, RAM: {ram} GB — препоръчват се по-леки настройки за гласа",
   hwLightWhy: 'Нишки: {cores}, RAM: {ram} GB — записи без връзка, диктовка и четене на глас през браузъра',
   activeVoice: 'Активен глас',
   voiceAndStt: 'Глас и разпознаване на реч',
@@ -1786,6 +1791,11 @@ const BG: Record<MessageKey, string> = {
   voiceInstallDesc: 'Превръща говора в текст на този компютър, така че записите остават тук. Изтегля около 100 MB и още около 630 MB, ако имате поддържана карта NVIDIA. При първия запис се изтегля и езиков модел (от 150 MB до 3 GB).',
   voiceInstallGpuTitle: 'Използване на видеокартата',
   voiceInstallGpuDesc: 'Изтегля библиотеката на NVIDIA (около 630 MB), за да става говорът на текст по-бързо.',
+  voiceDevice: 'Говорът се обработва от',
+  voiceDeviceAuto: 'Автоматично',
+  voiceDeviceCpu: 'Процесор',
+  voiceInstallAmdDesc: 'Изтегля програма за карти AMD (около 40 MB), за да става говорът на текст по-бързо.',
+  amdAddon: '{gpu} може да помага за говора: затвори приложението, пусни Add Voice Recognition.cmd в папката Files и го стартирай отново.',
   voiceInstallButton: 'Изтегляне',
   voiceInstalling: 'Изтегля се… Можете да продължите да работите.',
   voiceInstallDone: 'Локалното разпознаване на глас е готово',
@@ -1964,7 +1974,7 @@ const BG: Record<MessageKey, string> = {
   docTooLarge: "По-голям от 25 MB",
   liveUnsupported: "Диктовката на живо не работи в този браузър. Опитай с Chrome или Edge, или натисни Win+H.",
   liveError: "Диктовката на живо спря: {error}",
-  cpuModelTip: "Няма открита поддържана карта NVIDIA. Моделите base и small са много по-бързи на този компютър.",
+  cpuModelTip: "Говорът се обработва от процесора. Моделите base и small са много по-бързи на този компютър.",
 };
 
 const ES: Record<MessageKey, string> = {
@@ -2709,7 +2719,7 @@ const ES: Record<MessageKey, string> = {
   hwBalanced: 'Potencia media',
   hwLight: 'Potencia limitada',
   hwGpuWhy: 'Detectada: {gpu}',
-  hwBalancedWhy: 'Ninguna tarjeta gráfica puede acelerar el reconocimiento de voz · hilos: {cores}, RAM: {ram} GB — se recomiendan ajustes de voz más ligeros',
+  hwBalancedWhy: "La voz se procesa en el procesador · hilos: {cores}, RAM: {ram} GB — se recomiendan ajustes de voz más ligeros",
   hwLightWhy: 'Hilos: {cores}, RAM: {ram} GB — grabaciones sin conexión, dictado y lectura en voz alta con el navegador',
   activeVoice: 'Voz activa',
   voiceAndStt: 'Voz y dictado',
@@ -2740,6 +2750,11 @@ const ES: Record<MessageKey, string> = {
   voiceInstallDesc: 'Convierte la voz en texto en este PC, así que tus grabaciones se quedan aquí. Descarga unos 100 MB, más unos 630 MB si tienes una tarjeta NVIDIA compatible. La primera grabación también descarga un modelo de voz (de 150 MB a 3 GB).',
   voiceInstallGpuTitle: 'Usar la tarjeta gráfica',
   voiceInstallGpuDesc: 'Descarga la biblioteca de NVIDIA (unos 630 MB) para convertir la voz en texto más rápido.',
+  voiceDevice: 'La voz se procesa en',
+  voiceDeviceAuto: 'Automático',
+  voiceDeviceCpu: 'Procesador',
+  voiceInstallAmdDesc: 'Descarga un motor de voz para tarjetas AMD (unos 40 MB) para convertir la voz en texto más rápido.',
+  amdAddon: '{gpu} puede ayudar con la voz: cierra la aplicación, ejecuta Add Voice Recognition.cmd en la carpeta Files y vuelve a abrirla.',
   voiceInstallButton: 'Descargar',
   voiceInstalling: 'Descargando… Puedes seguir usando la aplicación.',
   voiceInstallDone: 'El reconocimiento de voz local está listo',
@@ -2918,7 +2933,7 @@ const ES: Record<MessageKey, string> = {
   docTooLarge: "Supera los 25 MB",
   liveUnsupported: "El dictado en vivo no funciona en este navegador. Prueba con Chrome o Edge, o pulsa Win+H.",
   liveError: "El dictado en vivo se detuvo: {error}",
-  cpuModelTip: "No se encontró una tarjeta NVIDIA compatible. Los modelos base y small son mucho más rápidos en este PC.",
+  cpuModelTip: "La voz se procesa en el procesador. Los modelos base y small son mucho más rápidos en este PC.",
 };
 
 const RU: Record<MessageKey, string> = {
@@ -3663,7 +3678,7 @@ const RU: Record<MessageKey, string> = {
   hwBalanced: 'Средняя мощность',
   hwLight: 'Небольшая мощность',
   hwGpuWhy: 'Обнаружена видеокарта: {gpu}',
-  hwBalancedWhy: 'Нет видеокарты, которая может ускорить распознавание речи · потоки: {cores}, ОЗУ: {ram} ГБ — рекомендуются более лёгкие настройки голоса',
+  hwBalancedWhy: "Речь обрабатывает процессор · потоки: {cores}, ОЗУ: {ram} ГБ — рекомендуются более лёгкие настройки голоса",
   hwLightWhy: 'Потоки: {cores}, ОЗУ: {ram} ГБ — записи офлайн, диктовка и чтение вслух через браузер',
   activeVoice: 'Активный голос',
   voiceAndStt: 'Голос и распознавание речи',
@@ -3694,6 +3709,11 @@ const RU: Record<MessageKey, string> = {
   voiceInstallDesc: 'Превращает речь в текст на этом компьютере, поэтому записи остаются здесь. Загружает около 100 МБ и ещё около 630 МБ, если есть поддерживаемая карта NVIDIA. При первой записи загружается и речевая модель (от 150 МБ до 3 ГБ).',
   voiceInstallGpuTitle: 'Использовать видеокарту',
   voiceInstallGpuDesc: 'Загружает библиотеку NVIDIA (около 630 МБ), чтобы речь быстрее превращалась в текст.',
+  voiceDevice: 'Речь обрабатывает',
+  voiceDeviceAuto: 'Автоматически',
+  voiceDeviceCpu: 'Процессор',
+  voiceInstallAmdDesc: 'Загружает движок речи для карт AMD (около 40 МБ), чтобы речь быстрее превращалась в текст.',
+  amdAddon: '{gpu} может помочь с речью: закройте приложение, запустите Add Voice Recognition.cmd в папке Files и откройте его снова.',
   voiceInstallButton: 'Загрузить',
   voiceInstalling: 'Загрузка… Можно продолжать работу.',
   voiceInstallDone: 'Локальное распознавание речи готово',
@@ -3872,7 +3892,7 @@ const RU: Record<MessageKey, string> = {
   docTooLarge: "Больше 25 МБ",
   liveUnsupported: "Диктовка вживую не работает в этом браузере. Попробуйте Chrome или Edge либо нажмите Win+H.",
   liveError: "Диктовка остановилась: {error}",
-  cpuModelTip: "Поддерживаемая карта NVIDIA не найдена. Модели base и small на этом компьютере намного быстрее.",
+  cpuModelTip: "Речь обрабатывает процессор. Модели base и small на этом компьютере намного быстрее.",
 };
 
 const DE: Record<MessageKey, string> = {
@@ -4617,7 +4637,7 @@ const DE: Record<MessageKey, string> = {
   hwBalanced: 'Mittlere Leistung',
   hwLight: 'Geringe Leistung',
   hwGpuWhy: 'Erkannt: {gpu}',
-  hwBalancedWhy: 'Keine Grafikkarte kann hier die Spracherkennung beschleunigen · Threads: {cores}, RAM: {ram} GB — leichtere Spracheinstellungen empfohlen',
+  hwBalancedWhy: "Sprache läuft auf dem Prozessor · Threads: {cores}, RAM: {ram} GB — leichtere Spracheinstellungen empfohlen",
   hwLightWhy: 'Threads: {cores}, RAM: {ram} GB — Offline-Aufnahmen, Diktat und Vorlesen über den Browser',
   activeVoice: 'Aktive Sprache',
   voiceAndStt: 'Sprache & Spracherkennung',
@@ -4648,6 +4668,11 @@ const DE: Record<MessageKey, string> = {
   voiceInstallDesc: 'Wandelt Sprache auf diesem PC in Text um, Ihre Aufnahmen bleiben also hier. Lädt etwa 100 MB herunter, mit einer unterstützten NVIDIA-Karte weitere 630 MB. Die erste Aufnahme lädt außerdem ein Sprachmodell (150 MB bis 3 GB).',
   voiceInstallGpuTitle: 'Grafikkarte verwenden',
   voiceInstallGpuDesc: 'Lädt die NVIDIA-Bibliothek herunter (etwa 630 MB), damit Sprache schneller zu Text wird.',
+  voiceDevice: 'Sprache läuft auf',
+  voiceDeviceAuto: 'Automatisch',
+  voiceDeviceCpu: 'Prozessor',
+  voiceInstallAmdDesc: 'Lädt eine Sprach-Engine für AMD-Karten herunter (etwa 40 MB), damit Sprache schneller zu Text wird.',
+  amdAddon: '{gpu} kann bei der Sprache helfen: App beenden, Add Voice Recognition.cmd im Ordner Files ausführen und die App neu starten.',
   voiceInstallButton: 'Herunterladen',
   voiceInstalling: 'Wird heruntergeladen… Sie können weiterarbeiten.',
   voiceInstallDone: 'Die lokale Spracherkennung ist bereit',
@@ -4826,7 +4851,7 @@ const DE: Record<MessageKey, string> = {
   docTooLarge: "Größer als 25 MB",
   liveUnsupported: "Live-Diktat funktioniert in diesem Browser nicht. Versuche es mit Chrome oder Edge oder drücke Win+H.",
   liveError: "Live-Diktat wurde beendet: {error}",
-  cpuModelTip: "Keine unterstützte NVIDIA-Karte gefunden. Die Modelle base und small sind auf diesem PC viel schneller.",
+  cpuModelTip: "Sprache läuft auf dem Prozessor. Die Modelle base und small sind auf diesem PC viel schneller.",
 };
 
 const ALL: Record<UILanguage, Record<MessageKey, string>> = {

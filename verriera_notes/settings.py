@@ -17,7 +17,9 @@ def default_settings() -> Dict[str, Any]:
 
     hw = detect_hardware()
     installed = whisper_service.installed_models()
-    if (APP_ROOT / "python" / "python314._pth").is_file() and not installed:
+    if hw["recommendedModel"] == "large-v3-turbo":  # an AMD card, which does not use the models below
+        preferred = "large-v3-turbo"
+    elif (APP_ROOT / "python" / "python314._pth").is_file() and not installed:
         preferred = "base"
     elif hw["tier"] == "gpu" and "large-v3" in installed:
         preferred = "large-v3"
@@ -44,6 +46,7 @@ def default_settings() -> Dict[str, Any]:
         },
         "voiceEngine": "auto",  # "auto" | "local" | "cloud" | "browser" | "record"
         "whisperModel": preferred,
+        "voiceDevice": "auto",  # "auto" | "cuda" (NVIDIA) | "amd" | "cpu"
         "whisperLanguage": "auto",
         "spokenLanguages": [],  # auto-detect chooses only between these; empty: see voice.auto_languages
         "whisperMixed": True,

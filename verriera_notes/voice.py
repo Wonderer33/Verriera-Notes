@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import logging
 import math
 import os
 import threading
@@ -10,9 +11,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from . import amd_voice
 from .cloud_voice import public_cloud_status
 from .config import MAX_AUDIO_BYTES, MAX_SECONDS, SAMPLE_RATE, VOICE_PROMPT, WHISPER_LANGUAGES
-from .hardware import detect_hardware
+from .hardware import MIN_CARD_MB, detect_hardware
 from .settings import load_settings
 
 
@@ -285,6 +287,13 @@ def _surer_language(model, audio, first: str, second: str) -> str:
     return second if other > _hear(model, audio, first, prompt=False)[2] else first
 
 
+def new_amd_model(name: str) -> amd_voice.AmdModel:
+    return amd_voice.AmdModel(amd_voice.model_file(name if name in amd_voice.FILES else "small"))
+
+
+AMD_RETRY_SECONDS = 600  # after a fault, for example when the PC slept while the card was working
+
+
 class WhisperService:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -294,6 +303,8 @@ class WhisperService:
         self._last_used = 0.0
         self._loading = False
         self._error = ""
+        self._chosen = ""
+        self._amd_failed = 0.0
 
     def installed_models(self) -> List[str]:
         hub = Path.home() / ".cache" / "huggingface" / "hub"
@@ -317,9 +328,17 @@ class WhisperService:
     def reset(self) -> None:
         """Forgets the loaded model and library folders, after the add-on changed on disk."""
         with self._lock:
-            self._model = None
-            self._model_name = ""
+            self._drop()
+            self._amd_failed = 0.0
             _DLL_HANDLES.clear()
+
+    def _drop(self) -> None:
+        if isinstance(self._model, amd_voice.AmdModel):
+            self._model.close()
+        self._model = None
+        self._model_name = ""
+        self._device = ""
+        self._chosen = ""
 
     def cuda_available(self) -> bool:
         try:
@@ -335,13 +354,36 @@ class WhisperService:
         except Exception:
             return False
 
+    def cards(self) -> Dict[str, str]:
+        """Graphics cards speech can run on now, as {device: name}."""
+        hw = detect_hardware()
+        found = {}
+        if self.cuda_available():
+            found["cuda"] = hw["gpuName"] or "NVIDIA"
+        if hw["amdName"] and amd_voice.installed():
+            found["amd"] = hw["amdName"]
+        return found
+
+    def device(self) -> str:
+        """Where speech runs: the user's choice when it is possible, else the fastest that is safe to expect."""
+        chosen, cards = load_settings().get("voiceDevice"), self.cards()
+        if self._amd_failed and time.monotonic() - self._amd_failed < AMD_RETRY_SECONDS:
+            cards.pop("amd", None)
+        if chosen == "cpu" or chosen in cards:
+            return str(chosen)
+        if "cuda" in cards:
+            return "cuda"
+        # A card built into the processor can be slower than the processor itself, so that one has to be chosen.
+        return "amd" if "amd" in cards and detect_hardware()["amdVramMb"] >= MIN_CARD_MB else "cpu"
+
     def status(self) -> Dict[str, Any]:
         models = self.installed_models()
         hw = detect_hardware()
         st = load_settings()
         fallback = hw["recommendedModel"]
         preferred = st.get("whisperModel") or (models[0] if models else fallback)
-        cuda = self.cuda_available()
+        cards, device = self.cards(), self.device()
+        cuda = device == "cuda"
         # Ensure sensible CPU-safe choice when no models exist locally
         if not cuda and not models:
             models_offered = ["base", "small"]
@@ -350,12 +392,16 @@ class WhisperService:
         if cuda and models and hw["gpuVramMb"] >= 4000 and not any(m.startswith("large") for m in models):
             # A small model was downloaded first: the card can run a better one (downloads on first use).
             models_offered = models_offered + ["large-v3", "large-v3-turbo"]
+        if device == "amd":
+            models_offered = ([preferred] if preferred in amd_voice.FILES else []) + list(amd_voice.OFFERED)
         if all(is_english_only(m) for m in models_offered):
             # Only English-only models are cached: still offer a multilingual one (downloads on first use).
             models_offered = models_offered + [fallback]
         return {
             "available": self.available(),
             "cuda": cuda,
+            "gpu": device if device != "cpu" else "",
+            "cards": cards,
             "loaded": self._model is not None,
             "loading": self._loading,
             "activeModel": self._model_name or preferred,
@@ -369,17 +415,30 @@ class WhisperService:
         }
 
     def _ensure(self, model_name: str):
-        if self._model is not None and self._model_name == model_name:
+        device = self.device()
+        if self._model is not None and self._model_name == model_name and self._chosen in ("", device):
             return self._model
         self._loading = True
         self._error = ""
+        self._drop()
+        self._chosen = device
         try:
+            if device == "amd":
+                try:
+                    self._model = new_amd_model(model_name)
+                    self._device = "amd"
+                    self._model_name = model_name
+                    return self._model
+                except Exception as exc:
+                    self._amd_error(exc)
+                    self._chosen = device = "cpu"
+            if device == "cpu" and self._amd_failed and "large" in model_name and model_name not in self.installed_models():
+                raise amd_voice.CardFailed(self._error)  # transcribe() asks again for a model the processor can carry
             _add_cuda_dlls()
             from faster_whisper import WhisperModel
             WhisperModel = _listening_once(WhisperModel)
-            self._model = None
             local_only = model_name in self.installed_models()
-            if self.cuda_available():
+            if device == "cuda":
                 try:
                     self._model = WhisperModel(
                         model_name, device="cuda", compute_type="float16", local_files_only=local_only
@@ -399,20 +458,24 @@ class WhisperService:
                 self._device = "cpu"
             self._model_name = model_name
             return self._model
+        except amd_voice.CardFailed:
+            raise
         except Exception as exc:
             self._error = f"{type(exc).__name__}: {exc}"[:260]
             raise RuntimeError(f"Could not load Whisper model '{model_name}': {self._error}")
         finally:
             self._loading = False
 
+    def _amd_error(self, exc: Exception) -> None:
+        self._amd_failed = time.monotonic()
+        self._error = f"AMD: {exc}"[:260]
+        logging.warning("Speech on the AMD card failed, using the processor: %s", type(exc).__name__)
+
     def warm(self, model_name: Optional[str] = None) -> None:
         if not self.available():
             return
         installed = self.installed_models()
         target = chosen_model(model_name) or (installed[0] if installed else detect_hardware()["recommendedModel"])
-        if self._model is not None and self._model_name == target:
-            return
-
         def _bg():
             with self._lock:
                 try:
@@ -424,6 +487,18 @@ class WhisperService:
         threading.Thread(target=_bg, daemon=True, name="verriera-notes-whisper-warm").start()
 
     def transcribe(
+        self, data: bytes, language: str = "auto", model_name: Optional[str] = None, mixed: bool = False,
+    ) -> Dict[str, Any]:
+        try:
+            return self._transcribe(data, language, model_name, mixed)
+        except amd_voice.CardFailed:
+            # Not the large model for the card: on the processor it would take minutes.
+            wanted = chosen_model(model_name)
+            if "large" in wanted and wanted not in self.installed_models():
+                model_name = "small"
+            return self._transcribe(data, language, model_name, mixed)
+
+    def _transcribe(
         self,
         data: bytes,
         language: str = "auto",
@@ -526,6 +601,10 @@ class WhisperService:
                             texts.append(_hear(model, _join(audio, window), lang)[0])
                     text = " ".join(t for t in texts if t)
                 self._last_used = time.monotonic()
+            except amd_voice.CardFailed as exc:
+                self._amd_error(exc)
+                self._drop()
+                raise
             except Exception as exc:
                 failed_device = self._device
                 self._error = f"{type(exc).__name__}: {exc}"[:260]

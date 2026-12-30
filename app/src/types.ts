@@ -308,6 +308,8 @@ export interface HardwareInfo {
   ramGb: number;
   gpuName: string;
   gpuVramMb: number;
+  amdName?: string;
+  amdVramMb?: number;
   cuda: boolean;
   whisperInstalled: boolean;
   tier: 'gpu' | 'balanced' | 'light';
@@ -332,6 +334,10 @@ export interface CloudVoiceStatus {
 export interface WhisperStatus {
   available: boolean;
   cuda: boolean;
+  /** The graphics card speech runs on now, or empty for the processor. */
+  gpu?: '' | 'cuda' | 'amd';
+  /** The cards it can run on, with their names. */
+  cards?: Partial<Record<'cuda' | 'amd', string>>;
   loaded: boolean;
   loading: boolean;
   activeModel: string;
@@ -343,7 +349,7 @@ export interface WhisperStatus {
   hardware?: HardwareInfo;
   cloud?: CloudVoiceStatus;
   /** The speech add-on the Store edition can download from Settings. */
-  install?: { offer: '' | 'speech' | 'gpu'; state: 'idle' | 'running' | 'done' | 'failed'; error: string };
+  install?: { offer: '' | 'speech' | 'gpu' | 'amd'; state: 'idle' | 'running' | 'done' | 'failed'; error: string };
 }
 
 export interface WhisperResult {
@@ -407,6 +413,7 @@ export interface Settings {
   homeConfig?: HomeConfig;
   voiceEngine: VoiceEngine;
   whisperModel: string;
+  voiceDevice?: 'auto' | 'cuda' | 'amd' | 'cpu';
   /** 'auto' or a Whisper language code (see lib/languages.ts). */
   whisperLanguage: DictationLanguage;
   /** Auto-detect chooses only between these. Empty: English and the interface language, or any. */

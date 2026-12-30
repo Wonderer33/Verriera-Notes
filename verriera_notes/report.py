@@ -11,6 +11,7 @@ from typing import Any, Dict, List
 from .config import APP_ROOT, DIST_DIR, STORE_EDITION, VAULT_DIR
 from .hardware import detect_hardware
 from .settings import load_settings
+from .voice import whisper_service
 
 LOG_FILE = VAULT_DIR.parent / "logs" / "server.log"
 _LOG_BYTES = 300_000
@@ -79,10 +80,13 @@ def build_report() -> Dict[str, Any]:
     facts = [
         f"Edition: {edition}",
         f"System: {platform.platform()} ({platform.machine()}), Python {platform.python_version()}",
-        f"PC: {hw['cpuCores']} logical processors, {hw['ramGb']} GB RAM, NVIDIA card: {hw['gpuName'] or 'none'}",
+        f"PC: {hw['cpuCores']} logical processors, {hw['ramGb']} GB RAM, NVIDIA card: {hw['gpuName'] or 'none'}, "
+        f"AMD card: {hw['amdName'] or 'none'} ({hw['amdVramMb']} MB)",
         f"Language: {settings.get('uiLanguage')}",
         f"Voice: {settings.get('voiceEngine')}, model {settings.get('whisperModel')}, "
-        f"local speech {'installed' if hw['whisperInstalled'] else 'not installed'}",
+        f"local speech {'installed' if hw['whisperInstalled'] else 'not installed'}, "
+        f"device {settings.get('voiceDevice')} -> {whisper_service.device()}"
+        f"{', the AMD card failed' if whisper_service._amd_failed else ''}",
         f"Phone access: {phone}",
         f"Last automatic backup: {'failed' if storage._last_error else 'no error'}",
     ]

@@ -30,14 +30,16 @@ class VoiceInstaller:
         self.error = ""
 
     def offer(self) -> str:
-        """What Settings can offer: "speech", "gpu" (a graphics card the add-on does not use yet) or nothing."""
+        """What Settings can offer: "speech", "gpu" or "amd" (a graphics card the add-on does not use yet) or nothing."""
         if not STORE_EDITION:
             return ""
         if not whisper_service.available():
             return "speech"
         hw = detect_hardware()
         has_card = bool(hw["gpuName"]) and hw["gpuVramMb"] >= MIN_VRAM_MB
-        return "gpu" if has_card and not (VOICE_HOME / "voice" / "nvidia" / "cublas").exists() else ""
+        if has_card and not (VOICE_HOME / "voice" / "nvidia" / "cublas").exists():
+            return "gpu"
+        return "amd" if hw.get("amdVramMb", 0) >= MIN_VRAM_MB and not (VOICE_HOME / "voice" / "amd").exists() else ""
 
     def status(self) -> Dict[str, Any]:
         return {"offer": self.offer(), "state": self.state, "error": self.error}
@@ -70,6 +72,9 @@ class VoiceInstaller:
                 lines = [line.strip() for line in output.splitlines() if line.strip()]
                 raise RuntimeError(lines[-1] if lines else f"Code {self._proc.returncode}")
             self._refresh()
+            failed = [line for line in output.splitlines() if line.startswith("AMD graphics card support was not installed")]
+            if failed:  # speech itself works, on the processor
+                raise RuntimeError(failed[0])
             self.state = "done"
         except Exception as exc:
             self.error = str(exc)[:260]

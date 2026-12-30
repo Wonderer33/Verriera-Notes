@@ -1398,6 +1398,12 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(vi.VoiceInstaller().offer(), "gpu")
                 (home / "voice" / "nvidia" / "cublas").mkdir(parents=True)
                 self.assertEqual(vi.VoiceInstaller().offer(), "")
+                card.update(amdVramMb=512)  # built into the processor: not faster for certain, so not advertised
+                self.assertEqual(vi.VoiceInstaller().offer(), "")
+                card.update(amdVramMb=8176)
+                self.assertEqual(vi.VoiceInstaller().offer(), "amd")
+                (home / "voice" / "amd").mkdir()
+                self.assertEqual(vi.VoiceInstaller().offer(), "")
                 self.assertFalse(vi.VoiceInstaller().start())
                 # A failed download says why and can be tried again.
                 available.return_value = False
@@ -1419,8 +1425,15 @@ class ReleaseTests(unittest.TestCase):
         installer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(installer)
 
-        def run(root, card, fail_gpu=False):
+        def run(root, card, fail_gpu=False, amd=("", 0), fail_amd=False):
             fetched = []
+
+            def fake_amd(tmp, target):
+                fetched.append("amd")
+                if fail_amd:
+                    raise OSError("no Vulkan")
+                (target / "amd").mkdir()
+                (target / "amd" / "whisper.dll").touch()
 
             def fake_pip(tmp, lockfile, target):
                 self.assertTrue((project / lockfile.name).is_file())
@@ -1433,7 +1446,8 @@ class ReleaseTests(unittest.TestCase):
                 else:
                     (target / "faster_whisper").mkdir(parents=True)
 
-            with patch.multiple(installer, root=root, pip_install=fake_pip, nvidia_card=lambda: card), \
+            with patch.multiple(installer, root=root, pip_install=fake_pip, nvidia_card=lambda: card,
+                                amd_card=lambda: amd, install_amd=fake_amd), \
                     patch.object(installer.subprocess, "run"), contextlib.redirect_stdout(io.StringIO()):
                 installer.main()
             return fetched
@@ -1456,6 +1470,18 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual([p.name for p in root.iterdir()], ["voice"])
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(run(Path(folder), "RTX"), [speech, gpu])
+        # An AMD card gets its own engine. A driver without Vulkan leaves speech on the processor working.
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(run(Path(folder), "", amd=("Radeon", 8176), fail_amd=True), [speech, "amd"])
+            self.assertTrue((Path(folder) / "voice" / "faster_whisper").is_dir())
+            self.assertEqual(run(Path(folder), "", amd=("Radeon", 8176)), ["amd"])
+            with self.assertRaisesRegex(SystemExit, "already installed"):
+                run(Path(folder), "", amd=("Radeon", 8176))
+        # A changed download is refused.
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(installer.urllib.request, "urlretrieve", lambda url, to: Path(to).write_bytes(b"other")):
+                with self.assertRaisesRegex(SystemExit, "verification failed"):
+                    installer.install_amd(Path(folder), Path(folder))
         # The Store edition's own folder is read-only: the add-on goes where it is told, and old leftovers go away.
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as beside:
             (Path(beside) / "voice-download-old").mkdir()
@@ -2551,6 +2577,65 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(run({"en": 0.9, "bg": 0.05}, {"en": -0.9, "bg": -0.1}), "en")
         self.assertEqual(run(unsure, spoken=("bg",)), "bg")
         self.assertEqual(heard, ["bg"])
+
+    def test_speech_device_choice(self):
+        from verriera_notes import amd_voice, hardware, voice
+        service = voice.WhisperService()
+        for cuda, engine, memory, chosen, device in (
+                (True, True, 8176, "auto", "cuda"), (True, True, 512, "amd", "amd"), (True, True, 8176, "cpu", "cpu"),
+                (False, True, 8176, "auto", "amd"), (False, True, 512, "auto", "cpu"), (False, False, 8176, "amd", "cpu"),
+                (False, True, 8176, "cuda", "amd"), (False, False, 0, "auto", "cpu"), (True, False, 0, "nonsense", "cuda")):
+            self.app["save_settings"]({"voiceDevice": chosen})
+            hw = {**hardware.detect_hardware(), "gpuName": "RTX", "amdName": "Radeon" if memory else "", "amdVramMb": memory}
+            with patch.object(voice, "detect_hardware", return_value=hw), patch.object(service, "cuda_available", return_value=cuda), \
+                    patch.object(amd_voice, "installed", return_value=engine):
+                self.assertEqual(service.device(), device, (cuda, engine, memory, chosen))
+                self.assertEqual(service.status()["gpu"], "" if device == "cpu" else device)
+        self.app["save_settings"]({"voiceDevice": "auto"})
+
+    def test_amd_card_failure_falls_back_to_the_processor(self):
+        from types import SimpleNamespace
+        from verriera_notes import amd_voice, hardware, voice
+        loaded = []
+
+        class Broken:
+            def transcribe(self, *args, **kwargs):
+                raise amd_voice.CardFailed("driver stopped")
+
+        class Processor:
+            def __init__(self, name, device="", **kwargs):
+                loaded.append((name, device))
+
+            def transcribe(self, audio, language=None, **kwargs):
+                return [SimpleNamespace(text="still here", avg_logprob=-0.1)], SimpleNamespace(language=language)
+
+        hw = {**hardware.detect_hardware(), "amdName": "Radeon", "amdVramMb": 8176}
+        for stage in ("loading", "transcribing"):
+            loaded.clear()
+            service = voice.WhisperService()
+            made = {"side_effect": amd_voice.CardFailed("no driver")} if stage == "loading" else {"return_value": Broken()}
+            with patch.dict(sys.modules, {"faster_whisper": SimpleNamespace(WhisperModel=Processor)}), \
+                    patch.object(voice, "detect_hardware", return_value=hw), patch.object(voice, "_add_cuda_dlls"), \
+                    patch.object(service, "cuda_available", return_value=False), patch.object(service, "available", return_value=True), \
+                    patch.object(service, "installed_models", return_value=[]), \
+                    patch.object(amd_voice, "installed", return_value=True), patch.object(amd_voice, "model_file", return_value="x"), \
+                    patch.object(voice, "_probe_audio_duration", return_value=3.0), \
+                    patch.object(voice, "decode_audio", return_value=[0.0] * 48000), self.assertLogs(level="WARNING"):
+                with patch.object(voice, "new_amd_model", **made):
+                    result = service.transcribe(b"x", "en", "large-v3-turbo")
+                self.assertEqual((result["text"], result["device"]), ("still here", "cpu"))
+                # The large model was meant for the card. On the processor it would take minutes.
+                self.assertEqual(loaded, [("small", "cpu")])
+                self.assertEqual(service.device(), "cpu")
+                service._amd_failed -= voice.AMD_RETRY_SECONDS
+                self.assertEqual(service.device(), "amd")
+
+    @unittest.skipUnless(os.name == "nt", "Windows only")
+    def test_amd_worker_reports_problems(self):
+        from verriera_notes import amd_voice
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(amd_voice.CardFailed):  # no engine there: an answer, not a crash or a wait
+                amd_voice.AmdModel("missing.bin", Path(folder))
 
     def test_voice_listens_once_to_the_same_audio(self):
         import numpy as np
