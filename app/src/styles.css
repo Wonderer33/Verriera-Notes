@@ -3940,6 +3940,9 @@ select.lang-chip:focus {
   overflow: hidden;
 }
 
+.settings-group { display: flex; flex-direction: column; gap: 10px; padding: 11px 12px; }
+.settings-group .settings-row { padding-top: 0; border-top: 0; }
+.settings-group .settings-row .settings-row-label { font-weight: 450; color: var(--text-secondary); }
 /* A group inside a section */
 .settings-sec-body > .settings-section { flex-shrink: 0; background: var(--bg-surface); }
 

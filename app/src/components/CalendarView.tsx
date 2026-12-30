@@ -1,6 +1,6 @@
 import { starterDaily, starterFocus } from '../lib/starter';
 import { appConfirm, DialogHeading } from './AppDialog';
-import { clockRange, clockSummary, clockTime } from '../lib/clock';
+import { clockKey, clockRange, clockSummary, clockTime, dateText, weekOrder, weekPosition } from '../lib/clock';
 import { emptyItem, readItems, toMinutes, toTime, type CalendarItem } from '../lib/calendar';
 import React from 'react';
 import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, MoreHorizontal, Network, Save, Share2, Trash2, X } from 'lucide-react';
@@ -138,7 +138,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const today = toIsoDate(new Date());
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
-  const firstDow = (new Date(year, month, 1).getDay() + 6) % 7;
+  const firstDow = weekPosition(new Date(year, month, 1));
   const daysInMonth = new Date(year, month + 1, 0).getDate();
 
   const ready = daily?.date === selectedDate;
@@ -178,7 +178,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     return draft[field] !== original?.[field];
   });
   const canDiscard = async (unsaved = draftDirty) => !unsaved || appConfirm({
-    title: t(lang, 'calDiscard'), message: selectedDate, cancelText: t(lang, 'cancel'),
+    title: t(lang, 'calDiscard'), message: dateText(selectedDate), cancelText: t(lang, 'cancel'),
   });
   const selectDay = async (date: string) => {
     if (date !== selectedDate && !saving && await canDiscard()) onSelectDate(date);
@@ -244,7 +244,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const confirmDelete = (date: string, item: Pick<CalendarItem, 'kind' | 'title' | 'start' | 'end'> & { body?: string }) => {
     const body = item.body ?? '';
     return appConfirm({
-      context: <><CalendarDays size={16} aria-hidden />{t(lang, item.kind)} · {date} {clockRange(item)}</>,
+      context: <><CalendarDays size={16} aria-hidden />{t(lang, item.kind)} · {dateText(date)} {clockRange(item)}</>,
       title: item.title ? t(lang, 'deleteNamed').replace('{name}', () => item.title) : t(lang, 'confirmDeleteMemo'),
       preview: !item.title ? body.slice(0, 120) + (body.length > 120 ? '…' : '') : undefined,
       message: t(lang, 'calendarDeleteImpact'),
@@ -295,19 +295,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     [memos, selectedDate]
   );
 
-  // Compute Mon..Sun dates for the week containing selectedDate
+  // The dates of the week containing selectedDate
   const weekDates = React.useMemo(() => {
     const base = new Date(`${selectedDate}T12:00:00`);
     if (Number.isNaN(base.getTime())) return [selectedDate];
-    const diffToMon = (base.getDay() + 6) % 7;
-    const mon = new Date(base);
-    mon.setDate(base.getDate() - diffToMon);
+    const first = new Date(base);
+    first.setDate(base.getDate() - weekPosition(base));
     return Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(mon);
-      d.setDate(mon.getDate() + i);
+      const d = new Date(first);
+      d.setDate(first.getDate() + i);
       return toIsoDate(d);
     });
-  }, [selectedDate]);
+  }, [selectedDate, clockKey()]);
 
   const weekMemosCount = React.useMemo(() => {
     const set = new Set(weekDates);
@@ -326,7 +325,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         setSelected(null);
         if (book.current.day) setDaily(book.current.day = { ...book.current.day, focus: '', body: '' });
       }
-      const label = clearModal === 'day' ? selectedDate : `${weekDates[0]} – ${weekDates[6]}`;
+      const label = clearModal === 'day' ? dateText(selectedDate) : `${dateText(weekDates[0])} – ${dateText(weekDates[6])}`;
       onToast(
         includeEntries
           ? `${t(lang, 'clearedSchedule')} (${label} · ${res.clearedEntries} ${t(lang, 'memos').toLowerCase()})`
@@ -348,7 +347,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const chMap = Object.fromEntries(channels.map((c) => [c.id, c]));
   const monthLabel = cursor.toLocaleDateString(localeOf(lang), { month: 'long', year: 'numeric' });
-  const dow = weekdaysShort(lang);
+  const dow = weekOrder().map((day) => weekdaysShort(lang)[day]);
 
   const itemCard = (item: CalendarItem, index: number) => (
     <article className="memo-card cal-item" key={index}>
@@ -487,7 +486,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         <DaySchedule
           key={selectedDate}
           lang={lang}
-          heading={new Date(`${selectedDate}T12:00:00`).toLocaleDateString(localeOf(lang), { weekday: 'long', day: 'numeric', month: 'long' })}
+          heading={dateText(selectedDate, { weekday: 'long', month: 'long', year: false })}
           items={items}
           isToday={selectedDate === today}
           disabled={!ready || saving}
@@ -519,7 +518,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     setCursor(new Date(day.getFullYear(), day.getMonth(), 1));
                     void selectDay(task.date);
                   }}>
-                    <CalendarDays size={10} /> {task.date} {clockTime(task.start)}
+                    <CalendarDays size={10} /> {dateText(task.date)} {clockTime(task.start)}
                   </button>
                   <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} title={t(lang, 'delete')} aria-label={`${t(lang, 'delete')} · ${task.title}`}
                     disabled={saving || (task.date === selectedDate && editing !== null)} onClick={() => void changePlanned(task, true)}><X size={13} /></button>
@@ -563,7 +562,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             {t(lang, 'dailyNote')} · vault/daily/{selectedDate}.md
           </div>
           <h3 style={{ margin: 0, fontSize: 17 }}>
-            {formatDateHeading(selectedDate, localeOf(lang), t(lang, 'today'), t(lang, 'yesterday'))}
+            {formatDateHeading(selectedDate, t(lang, 'today'), t(lang, 'yesterday'))}
           </h3>
         </div>
 
@@ -677,7 +676,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
           <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-muted)', marginBottom: 8 }}>
-            {t(lang, 'entriesOn')} {selectedDate} ({dayMemos.length})
+            {t(lang, 'entriesOn')} {dateText(selectedDate)} ({dayMemos.length})
           </div>
           {dayMemos.length === 0 ? (
             <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{t(lang, 'noMemosDate')}</div>
@@ -718,7 +717,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <div className="modal-card context-confirm bulk-confirm" role="alertdialog" aria-modal="true" aria-label={t(lang, 'clearSchedule')} style={{ width: 'min(450px, 100%)' }} onClick={e => e.stopPropagation()}
             onKeyDown={e => { if (!clearing && e.key === 'Escape') setClearModal(null); }}>
             <DialogHeading context={<><CalendarDays size={16} aria-hidden />
-              {clearModal === 'day' ? selectedDate : weekDates[0] + ' – ' + weekDates[6]}</>}
+              {clearModal === 'day' ? dateText(selectedDate) : dateText(weekDates[0]) + ' – ' + dateText(weekDates[6])}</>}
               title={t(lang, 'clearSchedule')} cancelText={t(lang, 'cancel')} onCancel={() => !clearing && setClearModal(null)} />
             <div className="modal-body">
               <div style={{ display: 'flex', gap: 6 }}>

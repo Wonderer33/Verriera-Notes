@@ -34,6 +34,8 @@ def default_settings() -> Dict[str, Any]:
         "updateCheck": False,  # opt-in: asks GitHub once a day for the newest version
         "startupScreen": "home",
         "timeFormat": "auto",  # "auto" (as usual in the interface language) | "12" (AM/PM) | "24"
+        "dateFormat": "auto",  # the same, or one of DATE_FORMATS in app/src/lib/clock.ts
+        "weekStart": "monday",  # "monday" | "sunday"
         "lanAccess": False,  # opt-in OFF by default; restart Verriera Notes after toggling
         "homeConfig": {
             "title": "Verriera Notes",

@@ -4,6 +4,7 @@ import type { DocSummary, DocsLibrary, Memo, UILanguage } from '../types';
 import { api, ApiError, saveCalendarItems } from '../api';
 import { emptyItem, readItems, type CalendarItem } from '../lib/calendar';
 import { toIsoDate } from '../lib/tts';
+import { dateText } from '../lib/clock';
 import { t } from '../lib/i18n';
 import { TimeInput } from './TimeInput';
 import { streamToDocMarkdown } from '../lib/textFormat';
@@ -89,7 +90,7 @@ export function SendToCalendarDialog({ memo, lang, onClose, onToast }: {
       for (let attempt = 0; attempt < 2; attempt++) {
         const day = await api.getDaily(date);
         if (await saveCalendarItems(day, [...readItems(day), item])) {
-          onToast(t(lang, 'sentToCalendar').replace('{date}', date));
+          onToast(t(lang, 'sentToCalendar').replace('{date}', dateText(date)));
           onClose();
           return;
         }

@@ -58,11 +58,12 @@ import { api } from '../api';
 import { MarkdownView } from './MarkdownView';
 import { FormatToolbar } from './FormatToolbar';
 import { applyFormat, formatForKey } from '../lib/textFormat';
+import { dateText } from '../lib/clock';
 import { formatDateHeading, formatTimeShort, useTTS } from '../lib/tts';
 import { isTodoRoom, taskRows, taskSections, todoRoomOf, todoTarget, toggleTaskLine } from '../lib/tasks';
 import { TodoList } from './TodoList';
 import { LOCAL_RECORDING_SECONDS, getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
-import { localeOf, t } from '../lib/i18n';
+import { t } from '../lib/i18n';
 import {
   englishOnlyConflict,
   englishOnlyConflictMessage,
@@ -415,9 +416,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const hasTarget = visibleCount > 0;
   const showEmptyState = grouped.length === 0 && !targetDate && !listMode;
   const hasOtherFilters = Boolean(selectedTag || (filterKind !== 'all' && filterKind !== 'list'));
-  const dateLabel = targetDate && new Date(targetDate + 'T12:00:00').toLocaleDateString(
-    localeOf(lang), { day: 'numeric', month: 'long', year: 'numeric' }
-  );
+  const dateLabel = targetDate && dateText(targetDate, { month: 'long' });
 
   React.useLayoutEffect(() => {
     if (jumpTarget && hasTarget) {
@@ -1285,7 +1284,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
               <React.Fragment key={group.date}>
                 <div className="date-divider" data-jump={jumpTarget?.date === group.date || undefined}
                   ref={jumpTarget?.date === group.date ? jumpRef : undefined}>
-                  {formatDateHeading(group.date, localeOf(lang), t(lang, 'today'), t(lang, 'yesterday'))}
+                  {formatDateHeading(group.date, t(lang, 'today'), t(lang, 'yesterday'))}
                 </div>
                 {group.items.map((memo) => {
                   const ch = channelMap[memo.channel];

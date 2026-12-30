@@ -1,3 +1,4 @@
+import { dateText } from '../lib/clock';
 import { starterShape } from '../lib/starter';
 import React from 'react';
 import {
@@ -45,7 +46,7 @@ import { api } from '../api';
 import { appConfirm, appPrompt } from './AppDialog';
 import { MicButton, useSpeechToText } from './MicButton';
 import { plainText } from '../lib/tasks';
-import { localeOf, t } from '../lib/i18n';
+import { t } from '../lib/i18n';
 import { downloadSharePack } from './SharePackModal';
 import { createCanvasSaves } from '../lib/canvasSaves';
 import { canvasTextStyle, isBold, textAlignOf } from '../lib/canvasText';
@@ -2049,7 +2050,7 @@ function EntryPicker({ memos, channels, lang, onPick, onClose }: {
       const text = plainText(entryText(memo)).replace(/\s+/g, ' ').trim();
       const room = names.get(memo.channel) || memo.channel;
       const day = new Date(`${memo.date}T12:00`);
-      const date = Number.isNaN(day.getTime()) ? '' : day.toLocaleDateString(localeOf(lang), { day: 'numeric', month: 'short', year: 'numeric' });
+      const date = Number.isNaN(day.getTime()) ? '' : dateText(day);
       return { memo, text, room, date, find: `${text} #${room} ${memo.date} ${date}`.toLowerCase() };
     });
   }, [memos, channels, lang]);

@@ -1,3 +1,4 @@
+import { dateText } from '../lib/clock';
 import React from 'react';
 import {
   Check,
@@ -343,7 +344,7 @@ export const SharePackModal: React.FC<SharePackModalProps> = ({
                       checked={includeDaily}
                       onChange={(e) => setIncludeDaily(e.target.checked)}
                     />
-                    {t(lang, 'calendar')}: {currentDailyDate}
+                    {t(lang, 'calendar')}: {dateText(currentDailyDate!)}
                   </label>
                 </div>
               )}

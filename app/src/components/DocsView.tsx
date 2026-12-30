@@ -22,8 +22,8 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { DOC_UPLOAD_ACCEPT, DocFileError, UnsupportedFileError, readDocFile } from '../lib/docFiles';
-import { clockOf } from '../lib/clock';
-import { localeOf, t } from '../lib/i18n';
+import { clockOf, dateText } from '../lib/clock';
+import { t } from '../lib/i18n';
 import { useColumnResize } from '../lib/useColumnResize';
 import type { Doc, DocSummary, DocsLibrary, UILanguage } from '../types';
 import { appConfirm, appPrompt } from './AppDialog';
@@ -48,7 +48,7 @@ export function relativeDate(iso: string, lang: UILanguage): string {
   const sameDay = d.toDateString() === now.toDateString();
   return sameDay
     ? clockOf(d)
-    : d.toLocaleDateString(localeOf(lang), { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+    : dateText(d, { year: d.getFullYear() !== now.getFullYear() });
 }
 
 // ---------------------------------------------------------------- sidebar (folders + Trash)

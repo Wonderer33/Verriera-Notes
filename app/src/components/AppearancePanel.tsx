@@ -6,6 +6,12 @@ import { defaults, fonts, monos, papers, themes, type Appearance, type useAppear
 
 type Props = ReturnType<typeof useAppearance> & { lang: UILanguage; open: boolean; onToggle: () => void };
 
+/** The letters come from the style sheet: a browser that shows plain menus would add them to the name. */
+function Swatch({ theme }: { theme: Appearance['theme'] }) {
+  const colors = themes[theme];
+  return <span aria-hidden="true" className="swatch" style={{ background: colors[0], color: colors[4], borderBottomColor: colors[7] }} />;
+}
+
 export function AppearancePanel({ value: a, update, theme: activeTheme, sessionOnly, lang, open, onToggle }: Props) {
   const width = papers[a.paper][a.landscape ? 1 : 0];
   const options = (values: object) => Object.keys(values).map(name => <option key={name}>{name}</option>);
@@ -28,7 +34,10 @@ export function AppearancePanel({ value: a, update, theme: activeTheme, sessionO
             const start = `${period}Start` as const;
             return <div key={period} className="ap-pair">
               <label>{t(lang, key)}
-                <select className="field-select" value={a[key]} onChange={e => update({ [key]: e.target.value })}>{options(themes)}</select>
+                <select className="field-select theme-select" value={a[key]} onChange={e => update({ [key]: e.target.value })}>
+                  <button type="button"><Swatch theme={a[key]} />{a[key]}</button>
+                  {(Object.keys(themes) as Appearance['theme'][]).map(theme => <option key={theme} value={theme}><Swatch theme={theme} />{theme}</option>)}
+                </select>
               </label>
               <label>{t(lang, start)}
                 <TimeInput lang={lang} className="field-input" value={a[start]} onChange={time => {
@@ -40,10 +49,9 @@ export function AppearancePanel({ value: a, update, theme: activeTheme, sessionO
           {a.dayStart === a.nightStart && <small role="alert">{t(lang, 'sameStart')}</small>}
         </> : <div className="theme-grid" role="group" aria-label={t(lang, 'theme')}>
           {(Object.keys(themes) as Appearance['theme'][]).map(theme => {
-            const colors = themes[theme];
             return (
               <button type="button" key={theme} aria-pressed={a.theme === theme} onClick={() => update({ theme })}>
-                <span aria-hidden="true" className="swatch" style={{ background: colors[0], color: colors[4], borderBottomColor: colors[7] }}>Aa</span>
+                <Swatch theme={theme} />
                 {theme}
                 {a.theme === theme && <Check size={15} />}
               </button>

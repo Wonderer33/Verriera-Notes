@@ -1,4 +1,4 @@
-import { clockOf, clockTime } from './clock';
+import { clockOf, clockTime, dateText } from './clock';
 import React from 'react';
 
 /** The language to read a text in: the first known one that is written in the same letters. */
@@ -73,16 +73,14 @@ export function formatTimeShort(iso: string): string {
   return clockOf(d);
 }
 
-export function formatDateHeading(dateStr: string, locale?: string, todayLabel = 'Today', yesterdayLabel = 'Yesterday'): string {
+export function formatDateHeading(dateStr: string, todayLabel = 'Today', yesterdayLabel = 'Yesterday'): string {
   const today = new Date();
   const isoToday = toIsoDate(today);
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  if (dateStr === isoToday) return `${todayLabel} · ${dateStr}`;
-  if (dateStr === toIsoDate(yesterday)) return `${yesterdayLabel} · ${dateStr}`;
-  const d = new Date(`${dateStr}T12:00:00`);
-  if (Number.isNaN(d.getTime())) return dateStr;
-  return d.toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  if (dateStr === isoToday) return `${todayLabel} · ${dateText(dateStr)}`;
+  if (dateStr === toIsoDate(yesterday)) return `${yesterdayLabel} · ${dateText(dateStr)}`;
+  return dateText(dateStr, { weekday: 'short' });
 }
 
 export function toIsoDate(d: Date): string {

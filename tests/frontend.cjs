@@ -313,11 +313,11 @@ async function test() {
   const clock = load('lib/clock.ts');
   assert.equal(clock.clockIs12(undefined, 'en-US'), true);
   assert.equal(clock.clockIs12('auto', 'bg-BG'), false);
-  clock.setClockFormat('24', 'en-US');
+  clock.setClockFormat({ timeFormat: '24' }, 'en-US');
   assert.equal(clock.clockTime('19:44'), '19:44');
   assert.deepEqual(['10:22', '1022', '922', '10', '7:44 pm', '12 am', '24:00', '10:7', '10:75', '13 pm', 'x'].map(x => clock.readClock(x)),
     ['10:22', '10:22', '09:22', '10:00', '19:44', '00:00', null, null, null, null, null]);
-  clock.setClockFormat('12', 'bg-BG');
+  clock.setClockFormat({ timeFormat: '12' }, 'bg-BG');
   assert.deepEqual(['00:05', '12:00', '19:44', ''].map(clock.clockTime), ['12:05 AM', '12:00 PM', '7:44 PM', '']);
   assert.equal(clock.clockHour('08:00'), '8 AM');
   assert.deepEqual([clock.readClock('3:15', '14:00'), clock.readClock('3:15', '09:00'), clock.readClock('15:15', '09:00'),
@@ -326,6 +326,20 @@ async function test() {
   assert.equal(clock.clockSummary('Call at 10:00 today'), 'Call at 10:00 today');
   assert.equal(writeItems([timedNote]).focus, '10:22 Idea'); // the file does not follow the setting
   console.log('Clock formats and typed times passed.');
+
+  const dated = (dateFormat, locale, parts, weekStart) => { clock.setClockFormat({ dateFormat, weekStart }, locale); return clock.dateText('2027-01-05', parts); };
+  assert.equal(dated('auto', 'en-US'), 'Jan 5, 2027');
+  assert.equal(dated('dmy', 'en-US', { weekday: 'long', month: 'long' }), 'Tuesday, 5 January 2027');
+  assert.equal(dated('dmy', 'en-US', { year: false }), '5 Jan');
+  assert.match(dated(undefined, 'bg-BG', { month: 'long' }), /^5 януари 2027/);
+  assert.equal(dated('mdy', 'ru-RU', { month: 'long' }), 'января 5, 2027');
+  assert.deepEqual(['DD.MM.YYYY', 'DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'].map(f => dated(f, 'de-DE')), ['05.01.2027', '05/01/2027', '01/05/2027', '2027-01-05']);
+  assert.equal(clock.dateText('not a date'), 'not a date');
+  const sunday = new Date(2027, 0, 3), monday = new Date(2027, 0, 4);
+  assert.deepEqual([clock.weekPosition(monday), clock.weekPosition(sunday), clock.weekOrder()[0]], [0, 6, 0]);
+  dated('auto', 'en-US', {}, 'sunday');
+  assert.deepEqual([clock.weekPosition(monday), clock.weekPosition(sunday), clock.weekOrder()[0]], [1, 0, 6]);
+  console.log('Date formats and the first day of the week passed.');
 
   global.window = { SpeechRecognition: class {} };
   const { resolveVoiceEngine, limitLocalRecording, addSpoken } = load('lib/voice.ts');

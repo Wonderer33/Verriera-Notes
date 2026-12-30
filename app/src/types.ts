@@ -1,3 +1,4 @@
+import type { DateFormat } from './lib/clock';
 import type { DictationLanguage } from './lib/languages';
 
 export interface Category {
@@ -411,6 +412,8 @@ export interface Settings {
   startupScreen?: ActiveView;
   /** 'auto' follows the interface language. */
   timeFormat?: 'auto' | '12' | '24';
+  dateFormat?: 'auto' | DateFormat;
+  weekStart?: 'monday' | 'sunday';
   lanAccess?: boolean;
   homeConfig?: HomeConfig;
   voiceEngine: VoiceEngine;

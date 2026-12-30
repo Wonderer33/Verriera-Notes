@@ -67,6 +67,28 @@
 }
 .ap-pair label:not(.ap-check) { display: grid; gap: 5px; min-width: 0; }
 .ap-pair select { min-width: 0; width: 100%; }
+.swatch::before { content: 'Aa'; }
+/* Day and night themes: the menu shows the same pictures, where the browser can style menus. */
+@supports (appearance: base-select) {
+  .theme-select, .theme-select::picker(select) { appearance: base-select; }
+  .theme-select { display: flex; align-items: center; min-height: 46px; }
+  .theme-select > button { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+  .theme-select::picker-icon { color: var(--text-secondary); }
+  .theme-select::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    max-height: 340px;
+    overflow-y: auto;
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+  .theme-select option { display: flex; align-items: center; gap: 10px; padding: 5px 7px; border-radius: 6px; }
+  .theme-select option:hover, .theme-select option:focus-visible { background: var(--bg-hover); }
+  .theme-select option:checked { font-weight: 650; }
+  .theme-select option::checkmark { order: 1; margin-left: auto; color: var(--accent); }
+}
 .theme-grid button {
   display: flex;
   align-items: center;

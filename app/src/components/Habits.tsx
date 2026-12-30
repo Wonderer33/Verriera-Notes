@@ -4,7 +4,8 @@ import { appConfirm } from './AppDialog';
 import { api } from '../api';
 import { cacheHabitStats } from '../lib/offlineStore';
 import { queueHabit } from '../lib/habits';
-import { localeOf, t, weekdaysShort, type MessageKey } from '../lib/i18n';
+import { clockKey, dateText, weekOrder, weekPosition } from '../lib/clock';
+import { t, weekdaysShort, type MessageKey } from '../lib/i18n';
 import { toIsoDate } from '../lib/tts';
 import type { Channel, Habit, HabitData, Memo, StatsData, UILanguage } from '../types';
 import './habits.css';
@@ -48,8 +49,8 @@ export function Habits({ data, today, scopeId, lang, channels, onStats, onQueue,
     const d = new Date(today + 'T12:00:00');
     d.setDate(d.getDate() - 89 + i);
     return { day: toIsoDate(d), weekday: (d.getDay() + 6) % 7,
-      title: d.toLocaleDateString(localeOf(lang), { day: 'numeric', month: 'short' }) };
-  }), [today, lang]);
+      title: dateText(d, { year: false }) };
+  }), [today, clockKey()]);
 
   // Docs saves don't return a stats payload. Refresh on returning Home and at midnight.
   React.useEffect(() => {
@@ -135,7 +136,7 @@ export function Habits({ data, today, scopeId, lang, channels, onStats, onQueue,
     end.setDate(end.getDate() + h.duration - 1);
     const unchanged = h.until && items.find(item => item.id === h.id)?.duration === h.duration;
     const date = unchanged ? new Date(h.until + 'T12:00:00') : end;
-    return tr('habitUntil') + ' ' + date.toLocaleDateString(localeOf(lang));
+    return tr('habitUntil') + ' ' + dateText(date);
   }
   function move(i: number, offset: number) {
     const order = items.map(h => h.id);
@@ -148,7 +149,7 @@ export function Habits({ data, today, scopeId, lang, channels, onStats, onQueue,
   const active = items.filter(h => !h.archived && (!h.until || h.until >= today));
   const visible = active.filter(h => history || h.days.includes(dates[89].weekday));
   const log = (h: Habit, day = today) => data?.logs[day]?.[h.id];
-  const weekCount = (h: Habit) => dates.slice(-1 - dates[89].weekday).filter(d => log(h, d.day)?.completed).length;
+  const weekCount = (h: Habit) => dates.slice(-1 - weekPosition(new Date(today + 'T12:00:00'))).filter(d => log(h, d.day)?.completed).length;
 
   if (!data) return <span className="hm-muted">{tr('widgetHabits')} · {tr('offlineNow')}</span>;
   return <>
@@ -247,9 +248,9 @@ export function Habits({ data, today, scopeId, lang, channels, onStats, onQueue,
               <option value="weekly">{tr('habitWeekly')}</option>
             </select></label>
           </div>
-          {mode === 'days' && <div className="hb-tools">{weekdaysShort(lang).map((name, i) =>
+          {mode === 'days' && <div className="hb-tools">{weekOrder().map((i) =>
             <button type="button" key={i} aria-pressed={draft.days.includes(i)} onClick={() => setDraft({ ...draft,
-              days: draft.days.includes(i) ? draft.days.filter(d => d !== i) : [...draft.days, i] })}>{name}</button>)}</div>}
+              days: draft.days.includes(i) ? draft.days.filter(d => d !== i) : [...draft.days, i] })}>{weekdaysShort(lang)[i]}</button>)}</div>}
           {mode === 'weekly' && <label>{tr('habitWeekly')}<input type="number" required min={1} max={7}
             value={draft.weekly || ''} onChange={e => setDraft({ ...draft, weekly: +e.target.value })}/></label>}
           <label className="hb-limit">

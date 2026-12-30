@@ -36,11 +36,11 @@ import type {
 } from '../types';
 import { api, saveCalendarItems, type HomeChecks } from '../api';
 import { readItems, scheduleRows } from '../lib/calendar';
-import { clockOf, clockRange, onMinute } from '../lib/clock';
+import { clockOf, clockRange, dateText, onMinute } from '../lib/clock';
 import { appConfirm } from './AppDialog';
 import { HeatmapCalendar } from './HeatmapCalendar';
 import { buildTimestampUrl } from './RichLinkCard';
-import { localeOf, t, type MessageKey } from '../lib/i18n';
+import { t, type MessageKey } from '../lib/i18n';
 import { toIsoDate } from '../lib/tts';
 import { plainText, taskSections, toggleTaskLine, type TaskRow } from '../lib/tasks';
 import { HotBadge, TaskInput } from './TodoList';
@@ -562,11 +562,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const greeting =
     hour < 12 ? t(lang, 'goodMorning') : hour < 18 ? t(lang, 'goodAfternoon') : t(lang, 'goodEvening');
   const timeStr = clockOf(now);
-  const dateStr = now.toLocaleDateString(localeOf(lang), {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  });
+  const dateStr = dateText(now, { weekday: 'long', month: 'long' });
   const streak = computeStreak(stats.heatmap);
 
   const wrapCard = (id: string, label: string, extraClass: string, content: React.ReactNode, customBox?: CustomHomeWidget) => {

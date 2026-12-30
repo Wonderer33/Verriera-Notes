@@ -213,7 +213,7 @@ export function App() {
   const [stats, setStats] = React.useState<StatsData>(DEFAULT_STATS);
   const [settings, setSettings] = React.useState<Settings>(DEFAULT_SETTINGS);
   const lang = settings.uiLanguage || 'en';
-  setClockFormat(settings.timeFormat, localeOf(lang));
+  setClockFormat(settings, localeOf(lang));
   const rawChannelsDoc = React.useMemo(() => overlayRooms(pcChannelsDoc, pendingRooms, activeScope?.scopeId),
     [pcChannelsDoc, pendingRooms, activeScope?.scopeId]);
   const channelsDoc = React.useMemo(() => starterRooms(lang, rawChannelsDoc), [lang, rawChannelsDoc]);

@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { DayHeat, UILanguage } from '../types';
+import { dateText, weekOrder, weekPosition } from '../lib/clock';
 import { toIsoDate } from '../lib/tts';
 import { localeOf, t, weekdaysNarrow } from '../lib/i18n';
 
@@ -27,7 +28,7 @@ export const HeatmapCalendar: React.FC<HeatmapCalendarProps> = ({
   const today = toIsoDate(new Date());
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
-  const firstDow = (new Date(year, month, 1).getDay() + 6) % 7; // Mon=0
+  const firstDow = weekPosition(new Date(year, month, 1));
   const daysInMonth = new Date(year, month + 1, 0).getDate();
 
   const cells: (number | null)[] = [];
@@ -35,7 +36,7 @@ export const HeatmapCalendar: React.FC<HeatmapCalendarProps> = ({
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
 
   const monthLabel = cursor.toLocaleDateString(localeOf(lang), { month: 'long', year: 'numeric' });
-  const dow = weekdaysNarrow(lang);
+  const dow = weekOrder().map((day) => weekdaysNarrow(lang)[day]);
 
   return (
     <div>
@@ -81,7 +82,7 @@ export const HeatmapCalendar: React.FC<HeatmapCalendarProps> = ({
           const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
           const info = heatmap[iso];
           const count = info?.count || 0;
-          const dayLabel = `${iso} · ${t(lang, 'tipEntries')} · ${count}`;
+          const dayLabel = `${dateText(iso)} · ${t(lang, 'tipEntries')} · ${count}`;
           const isToday = iso === today;
           const isSel = iso === selectedDate;
           return (

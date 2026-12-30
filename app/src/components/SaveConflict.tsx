@@ -1,7 +1,7 @@
 import React from 'react';
 import type { UILanguage } from '../types';
-import { clockCycle } from '../lib/clock';
-import { localeOf, t } from '../lib/i18n';
+import { dateTimeText } from '../lib/clock';
+import { t } from '../lib/i18n';
 
 interface SaveConflictProps {
   lang: UILanguage;
@@ -21,7 +21,7 @@ export const SaveConflict: React.FC<SaveConflictProps> = ({ lang, message, updat
     <div className="conflict-server-preview">
       <strong>
         {t(lang, 'otherVersion')}
-        {updated && ` · ${new Date(updated).toLocaleString(localeOf(lang), { dateStyle: 'medium', timeStyle: 'short', ...clockCycle() })}`}
+        {updated && ` · ${dateTimeText(new Date(updated))}`}
       </strong>
       {'\n' + preview}
     </div>

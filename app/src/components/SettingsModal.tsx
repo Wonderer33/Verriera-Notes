@@ -3,14 +3,14 @@ import { AppearancePanel } from './AppearancePanel';
 import { appConfirm } from './AppDialog';
 import type { useAppearance } from '../lib/appearance';
 import QRCode from 'qrcode';
-import { ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, Globe, Mic, RefreshCw, Settings2, Smartphone, Volume2, X } from 'lucide-react';
+import { CalendarClock, ChevronDown, ChevronRight, Cloud, Copy, Cpu, ExternalLink, FolderOpen, Globe, Mic, RefreshCw, Settings2, Smartphone, Volume2, X } from 'lucide-react';
 import { activeViews, startupView, type ActiveView, type PhoneInfo, type Settings, type UILanguage, type WhisperStatus } from '../types';
 import { api, type StorageInfo } from '../api';
 import { requestPersistence } from '../lib/sync';
 import { browserSpeechSupported, getBrowserCapabilities, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
 import { APP_VERSION } from '../lib/updates';
 import { formatReport } from '../lib/report';
-import { clockIs12 } from '../lib/clock';
+import { clockIs12, dateFormatOf, dateText, dateTimeText, DATE_FORMATS, onMinute } from '../lib/clock';
 import { localeOf, t, UI_LANGUAGES } from '../lib/i18n';
 import { languageName, sortedLanguages, type DictationLanguage } from '../lib/languages';
 
@@ -50,7 +50,7 @@ function StoragePanel({ lang, host }: { lang: UILanguage; host: boolean }) {
         <div role="note">{t(lang, 'writerWarning')}</div>
         {info && <>
           <div>{t(lang, 'vaultFiles')} · {info.fileCount} · {size(info.vaultBytes)}</div>
-          <div>{t(lang, 'backups')} · {info.backups} {info.latest && ' · ' + new Date(info.latest * 1000).toLocaleString(localeOf(lang))}</div>
+          <div>{t(lang, 'backups')} · {info.backups} {info.latest && ' · ' + dateTimeText(new Date(info.latest * 1000))}</div>
           <code>{info.backupPath}</code>
           <span>{t(lang, 'backupHint')}</span>
         </>}
@@ -120,6 +120,38 @@ function loadOpenSections(): Record<SectionKey, boolean> {
   } catch {
     return DEFAULT_SECTIONS;
   }
+}
+
+/** Time, date and week together. Every choice shows the present time or date in that format. */
+function ClockSettingsGroup({ settings, lang, onSave }: { settings: Settings; lang: UILanguage; onSave: (patch: Partial<Settings>) => void }) {
+  const [now, setNow] = React.useState(() => new Date());
+  React.useEffect(() => onMinute(() => setNow(new Date())), []);
+  const locale = localeOf(lang);
+  const time = (hourCycle: 'h12' | 'h23') => now.toLocaleTimeString('en-US', { hour: hourCycle === 'h12' ? 'numeric' : '2-digit', minute: '2-digit', hourCycle });
+  // 4 January 2026 was a Sunday.
+  const dayName = (day: number) => new Date(2026, 0, day).toLocaleDateString(locale, { weekday: 'long' });
+  const row = (id: string, label: string, value: string, options: [string, string][], save: (value: string) => void) => (
+    <div className="settings-row">
+      <label className="settings-row-label" htmlFor={id}>{label}</label>
+      <select id={id} className="field-select" value={value} onChange={(e) => save(e.target.value)}>
+        {options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+      </select>
+    </div>
+  );
+  return (
+    <div className="settings-section settings-group" role="group" aria-labelledby="clock-group">
+      <span className="settings-row-label" id="clock-group"><CalendarClock size={13} /> {t(lang, 'clockCalendar')}</span>
+      {row('time-format', t(lang, 'timeFormat'), clockIs12(settings.timeFormat, locale) ? '12' : '24',
+        [['24', `${time('h23')} · ${t(lang, 'timeFormat24')}`], ['12', `${time('h12')} · AM/PM`]],
+        (value) => onSave({ timeFormat: value as Settings['timeFormat'] }))}
+      {row('date-format', t(lang, 'dateFormat'), dateFormatOf(settings.dateFormat, locale),
+        DATE_FORMATS.map((format) => [format, dateText(now, { month: 'long' }, format, locale) + (format.length > 3 ? ` · ${format}` : '')]),
+        (value) => onSave({ dateFormat: value as Settings['dateFormat'] }))}
+      {row('week-start', t(lang, 'weekStart'), settings.weekStart || 'monday',
+        [['monday', dayName(5)], ['sunday', dayName(4)]],
+        (value) => onSave({ weekStart: value as Settings['weekStart'] }))}
+    </div>
+  );
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -424,16 +456,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </option>)}
                   </select>
                 </div>
-                <div className="settings-row">
-                  <div className="settings-row-text">
-                    <label className="settings-row-label" htmlFor="time-format">{t(lang, 'timeFormat')}</label>
-                  </div>
-                  <select id="time-format" className="field-select" value={clockIs12(settings.timeFormat, localeOf(lang)) ? '12' : '24'}
-                    onChange={(e) => onSave({ timeFormat: e.target.value as Settings['timeFormat'] })}>
-                    <option value="24">{t(lang, 'timeFormat24')} · 19:44</option>
-                    <option value="12">AM/PM · 7:44 PM</option>
-                  </select>
-                </div>
+                <ClockSettingsGroup settings={settings} lang={lang} onSave={onSave} />
                 <div className="settings-row">
                   <div className="settings-row-text">
                     <label className="settings-row-label" htmlFor="stream-calendar-mode">{t(lang, 'streamCalendar')} · {t(lang, 'deviceOnly')}</label>
