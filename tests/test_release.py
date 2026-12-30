@@ -557,6 +557,19 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(system, "STORE_EDITION", True):
             self.assertEqual(ask(good), (403, None, 0))
 
+    def test_page_opened_after_an_update_may_run_its_script(self):
+        import base64
+        import hashlib
+        resp = asyncio.run(self.app["api_updated"](Request({}, method="GET")))
+        script = re.search(r"<script>(.*?)</script>", resp.body.decode(), re.S)[1]
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        self.assertIn(f"script-src 'sha256-{digest}'", resp.headers["content-security-policy"])
+        # Versions from 1.4.0 on know this message and never answer for /api/ from their saved page.
+        worker = (Path(__file__).resolve().parents[1] / "app" / "public" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("VERRIERA_SKIP_WAITING", script)
+        self.assertIn("VERRIERA_SKIP_WAITING", worker)
+        self.assertIn("url.pathname.startsWith('/api/')", worker)
+
     def test_store_edition_reads_phone_address_beside_the_vault(self):
         security = sys.modules["verriera_notes.security"]
         folder = Path(self.app["VAULT_DIR"]).parent

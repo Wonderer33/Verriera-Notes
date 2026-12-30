@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import re
@@ -9,7 +11,7 @@ import time
 from typing import Any, Optional
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse
 
 from ..config import LATEST_RELEASE_URL, STORE_EDITION
 from ..security import (
@@ -154,6 +156,39 @@ async def api_updates(request: Request):
     except Exception:  # offline, GitHub's hourly limit, or an answer of another form
         return JSONResponse({"error": "Could not reach GitHub."}, status_code=502)
     return JSONResponse({"latest": latest})
+
+
+# The browser keeps the page of the version it saw last, and shows it until the user presses Refresh. The launcher
+# opens this address once after an update: it switches to the new page, then goes there. It is under /api/ because
+# the saved page never answers for those addresses.
+_UPDATED_SCRIPT = """
+const go = () => location.replace('/');
+setTimeout(go, 15000);
+(async () => {
+  const reg = await navigator.serviceWorker?.getRegistration('/');
+  if (!reg) return;
+  await reg.update();
+  const next = reg.installing || reg.waiting;
+  if (!next) return;
+  await new Promise((done) => {
+    const step = () => {
+      if (next.state === 'installed') next.postMessage({ type: 'VERRIERA_SKIP_WAITING' });
+      if (next.state === 'activated' || next.state === 'redundant') done();
+    };
+    next.addEventListener('statechange', step);
+    step();
+  });
+})().catch(() => {}).then(go);
+"""
+_UPDATED_HASH = base64.b64encode(hashlib.sha256(_UPDATED_SCRIPT.encode()).digest()).decode()
+
+
+async def api_updated(request: Request):
+    return HTMLResponse(
+        '<!doctype html><meta charset="utf-8"><title>Verriera Notes</title>'
+        '<body style="background:#0c0e13"><script>' + _UPDATED_SCRIPT + "</script>",
+        headers={"Content-Security-Policy": f"default-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-{_UPDATED_HASH}'; "
+                                            "worker-src 'self'; base-uri 'none'; frame-ancestors 'none'"})
 
 
 async def api_shutdown(request: Request):

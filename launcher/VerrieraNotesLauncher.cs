@@ -49,6 +49,20 @@ namespace VerrieraNotesLauncher
             using (Mutex mutex = new Mutex(true, MutexName + Port, out createdNew))
             {
                 string root = ResolveRoot();
+                Process older = FindOlderVersion();
+                if (older != null)
+                {
+                    if (!Replace(older))
+                    {
+                        MessageBox.Show(
+                            "An older version of Verriera Notes is still running. Right-click its icon near the clock, choose Quit Verriera Notes, then start this version again.",
+                            "Verriera Notes", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    // The older version held this. Another copy of this version may take it first.
+                    try { if (!createdNew) createdNew = mutex.WaitOne(5000); }
+                    catch (AbandonedMutexException) { createdNew = true; }
+                }
                 if (!createdNew)
                 {
                     // Already running in the tray, or still starting after an earlier double-click: show its window.
@@ -69,6 +83,112 @@ namespace VerrieraNotesLauncher
                 bool noWindow = args.Length > 0 && string.Equals(args[0], "--tray", StringComparison.OrdinalIgnoreCase);
                 Application.Run(new TrayApp(root, noWindow));
             }
+        }
+
+        private static Version FileVersionOf(string exe)
+        {
+            FileVersionInfo info = FileVersionInfo.GetVersionInfo(exe);
+            return new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart);
+        }
+
+        private static string PortOf(string dir)
+        {
+            if (!Directory.Exists(Path.Combine(dir, "Files", "python"))) return "4177";
+            return File.Exists(Path.Combine(dir, "Files", "store-edition")) ? "4197" : ZipPort;
+        }
+
+        // The tray of an older version of this edition. It would go on showing the old app after an update.
+        private static Process FindOlderVersion()
+        {
+            using (Process self = Process.GetCurrentProcess())
+            {
+                Version ours = FileVersionOf(Assembly.GetExecutingAssembly().Location);
+                foreach (Process other in Process.GetProcessesByName("Verriera Notes"))
+                {
+                    try
+                    {
+                        if (other.Id != self.Id && other.SessionId == self.SessionId)
+                        {
+                            string exe = other.MainModule.FileName;
+                            if (PortOf(Path.GetDirectoryName(exe)) == Port && FileVersionOf(exe) < ours) return other;
+                        }
+                    }
+                    catch { } // It has just closed, or belongs to an administrator.
+                    other.Dispose();
+                }
+            }
+            return null;
+        }
+
+        // Closes the older version: first its window, which then saves what is open, then its server and tray.
+        private static bool Replace(Process older)
+        {
+            using (older)
+            {
+                try
+                {
+                    string dir = Path.GetDirectoryName(older.MainModule.FileName);
+                    AppWindow.CloseAll();
+                    StopServerOf(Standalone ? DataDir : dir);
+                    if (!older.HasExited) older.Kill();
+                    older.WaitForExit(5000);
+                    // Versions before 1.5.2 have no control file, and their server outlives the tray.
+                    if (IsServerUp())
+                    {
+                        using (Process server = Process.GetProcessById(PortOwner.Find(int.Parse(Port))))
+                        {
+                            if (!server.ProcessName.StartsWith("python", StringComparison.OrdinalIgnoreCase)) return false;
+                            server.Kill();
+                            server.WaitForExit(5000);
+                        }
+                    }
+                    return !IsServerUp();
+                }
+                catch { return false; }
+            }
+        }
+
+        // Stops the server that wrote its control file in this folder. True when it had to be ended by force.
+        public static bool StopServerOf(string folder)
+        {
+            string text;
+            try { text = File.ReadAllText(Path.Combine(folder, "server-control.json"), Encoding.UTF8); } catch { return false; }
+            Match pid = Regex.Match(text, "\"pid\"\\s*:\\s*(\\d+)");
+            Match port = Regex.Match(text, "\"port\"\\s*:\\s*(\\d+)");
+            Match token = Regex.Match(text, "\"token\"\\s*:\\s*\"([0-9A-Za-z_-]+)\"");
+            if (!pid.Success || !token.Success || !port.Success || port.Groups[1].Value != Port) return false;
+            try
+            {
+                using (Process proc = Process.GetProcessById(int.Parse(pid.Groups[1].Value)))
+                {
+                    if (!proc.ProcessName.StartsWith("python", StringComparison.OrdinalIgnoreCase)) return false;
+                    SendShutdown(token.Groups[1].Value);
+                    if (proc.WaitForExit(5000)) return false;
+                    proc.Kill();
+                    proc.WaitForExit(2000);
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static void SendShutdown(string token)
+        {
+            if (string.IsNullOrEmpty(token)) return;
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Url + "/api/shutdown");
+                req.Method = "POST";
+                req.ContentLength = 0;
+                req.Timeout = 1500;
+                req.ReadWriteTimeout = 1500;
+                req.Headers["X-Shutdown-Token"] = token;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    resp.Close();
+                }
+            }
+            catch { }
         }
 
         private static string ResolveRoot()
@@ -192,7 +312,21 @@ namespace VerrieraNotesLauncher
                 catch (AbandonedMutexException) { mine = true; }
                 try
                 {
-                    if (AppWindow.Show()) return;
+                    // After an update the browser would show its saved copy of the old page. This address loads the new one.
+                    string seenFile = Path.Combine(DataDir, "logs", "opened-version.txt");
+                    string version = FileVersionOf(Assembly.GetExecutingAssembly().Location).ToString();
+                    string seen = "";
+                    try { seen = File.ReadAllText(seenFile); } catch { }
+                    if (seen == version)
+                    {
+                        if (AppWindow.Show()) return;
+                    }
+                    else
+                    {
+                        AppWindow.CloseAll();
+                        url += "/api/updated";
+                        try { File.WriteAllText(seenFile, version); } catch { }
+                    }
                     HashSet<IntPtr> before = AppWindow.FindAll();
                     if (StartAppWindow(url)) AppWindow.MarkNew(before);
                 }
@@ -245,12 +379,16 @@ namespace VerrieraNotesLauncher
     {
         private const string Mark = "VerrieraNotesWindow";
         private static readonly IntPtr Ours = new IntPtr(int.Parse(Program.Port));
+        private const string OldTitle = "Verriera Notes \u2014 Ideas, Voice, Canvas & Second Brain"; // up to 1.5.3
         private const int RestoreWindow = 9;
+        private const uint CloseMessage = 0x10;
 
         private delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
 
         [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
         [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
@@ -270,7 +408,7 @@ namespace VerrieraNotesLauncher
                 GetClassName(window, text, text.Capacity);
                 if (!text.ToString().StartsWith("Chrome_WidgetWin", StringComparison.Ordinal)) return true;
                 GetWindowText(window, text, text.Capacity);
-                if (text.ToString() == "Verriera Notes") found.Add(window);
+                if (text.ToString() == "Verriera Notes" || text.ToString() == OldTitle) found.Add(window);
                 return true;
             }, IntPtr.Zero);
             return found;
@@ -300,6 +438,22 @@ namespace VerrieraNotesLauncher
             return true;
         }
 
+        // Asks our windows to close, as the X does, so the page can save. One that asks the user first stays open.
+        public static void CloseAll()
+        {
+            List<IntPtr> closing = new List<IntPtr>();
+            bool otherEdition = Program.OtherEditionUp();
+            foreach (IntPtr window in FindAll())
+            {
+                IntPtr mark = GetProp(window, Mark);
+                if (mark == Ours || (mark == IntPtr.Zero && !otherEdition)) closing.Add(window);
+            }
+            foreach (IntPtr window in closing) PostMessage(window, CloseMessage, IntPtr.Zero, IntPtr.Zero);
+            Stopwatch waited = Stopwatch.StartNew();
+            while (waited.ElapsedMilliseconds < 5000 && closing.Exists(IsWindow)) Thread.Sleep(100);
+            if (closing.Count > 0) Thread.Sleep(500); // The last save may still be on its way to the server.
+        }
+
         // Marks the window that opens now. Until its page loads, the title is the address.
         public static void MarkNew(HashSet<IntPtr> before)
         {
@@ -312,6 +466,35 @@ namespace VerrieraNotesLauncher
                 }
                 Thread.Sleep(150);
             }
+        }
+    }
+
+    internal static class PortOwner
+    {
+        [DllImport("iphlpapi.dll")]
+        private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int kind, uint reserved);
+
+        // The process that listens on this port. 0: none.
+        public static int Find(int port)
+        {
+            const int IPv4 = 2, Listeners = 3, RowSize = 24;
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, IPv4, Listeners, 0);
+            size += 10 * RowSize; // More programs may start to listen between the two calls.
+            IntPtr table = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (GetExtendedTcpTable(table, ref size, false, IPv4, Listeners, 0) != 0) return 0;
+                int rows = Marshal.ReadInt32(table);
+                for (int i = 0; i < rows; i++)
+                {
+                    int row = 4 + i * RowSize;
+                    int found = (Marshal.ReadByte(table, row + 8) << 8) | Marshal.ReadByte(table, row + 9);
+                    if (found == port) return Marshal.ReadInt32(table, row + 20);
+                }
+                return 0;
+            }
+            finally { Marshal.FreeHGlobal(table); }
         }
     }
 
@@ -627,30 +810,7 @@ namespace VerrieraNotesLauncher
         {
             StopServer();
             if (!Program.IsServerUp()) return;
-            string control = Path.Combine(Program.DataDir, "server-control.json");
-            string text;
-            try { text = File.ReadAllText(control, Encoding.UTF8); } catch { return; }
-            Match pid = Regex.Match(text, "\"pid\"\\s*:\\s*(\\d+)");
-            Match port = Regex.Match(text, "\"port\"\\s*:\\s*(\\d+)");
-            Match token = Regex.Match(text, "\"token\"\\s*:\\s*\"([0-9A-Za-z_-]+)\"");
-            if (!pid.Success || !token.Success || !port.Success || port.Groups[1].Value != Program.Port) return;
-            Process proc;
-            try { proc = Process.GetProcessById(int.Parse(pid.Groups[1].Value)); } catch { return; }
-            using (proc)
-            {
-                try
-                {
-                    if (!proc.ProcessName.StartsWith("python", StringComparison.OrdinalIgnoreCase)) return;
-                    SendShutdown(token.Groups[1].Value);
-                    if (!proc.WaitForExit(5000))
-                    {
-                        AppendLog("[restart] Server did not stop in time; ending it.\r\n");
-                        proc.Kill();
-                        proc.WaitForExit(2000);
-                    }
-                }
-                catch { }
-            }
+            if (Program.StopServerOf(Program.DataDir)) AppendLog("[restart] Server did not stop in time; ending it.\r\n");
         }
 
         // Ready only when the server this tray just started answers, not an older one still on the port.
@@ -665,26 +825,7 @@ namespace VerrieraNotesLauncher
 
         private void RequestGracefulShutdown()
         {
-            SendShutdown(shutdownToken);
-        }
-
-        private void SendShutdown(string token)
-        {
-            if (string.IsNullOrEmpty(token)) return;
-            try
-            {
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Url + "/api/shutdown");
-                req.Method = "POST";
-                req.ContentLength = 0;
-                req.Timeout = 1500;
-                req.ReadWriteTimeout = 1500;
-                req.Headers["X-Shutdown-Token"] = token;
-                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                {
-                    resp.Close();
-                }
-            }
-            catch { }
+            Program.SendShutdown(shutdownToken);
         }
 
         private void AppendLog(string line)
