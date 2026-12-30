@@ -246,9 +246,9 @@ def _language_runs(model, audio, spans, languages: Sequence[str]) -> List[Tuple[
     return runs
 
 
-def _hear(model, audio, language: str, prompt: bool = True) -> Tuple[str, str, float]:
+def _hear(model, audio, language: str, prompt: bool = True, beam: int = 5) -> Tuple[str, str, float]:
     """Transcribe one window; returns the text, the language the engine used and its confidence (mean log probability)."""
-    kwargs: Dict[str, Any] = dict(language=language, vad_filter=False, beam_size=5, condition_on_previous_text=False)
+    kwargs: Dict[str, Any] = dict(language=language, vad_filter=False, beam_size=beam, condition_on_previous_text=False)
     if prompt and language == "en":
         kwargs["initial_prompt"] = VOICE_PROMPT
     while True:
@@ -285,6 +285,41 @@ def _surer_language(model, audio, first: str, second: str) -> str:
     """The language Whisper writes this clip in with more confidence; `first` when they are equal."""
     other = _hear(model, audio, second, prompt=False)[2]
     return second if other > _hear(model, audio, first, prompt=False)[2] else first
+
+
+# Text while the user speaks. The client sends the speech that is not final yet, again and again.
+LIVE_PAUSE_SECONDS = 0.5  # beside the 0.3 s that _speech_spans adds at each side of a pause
+LIVE_PHRASE_SECONDS = 12
+
+
+def _live_parts(spans: Sequence[Span], length: int) -> Tuple[List[Span], List[Span]]:
+    """Splits speech into what is final, because a pause follows or it is long enough, and what may still change."""
+    pause = LIVE_PAUSE_SECONDS * SAMPLE_RATE
+    cut = 0
+    for i, (_, end) in enumerate(spans):
+        if (spans[i + 1][0] if i + 1 < len(spans) else length) - end >= pause:
+            cut = i + 1
+    if not cut:
+        groups = _windows(spans, LIVE_PHRASE_SECONDS)
+        cut = len(groups[0]) if len(groups) > 1 else 0
+    return list(spans[:cut]), list(spans[cut:])
+
+
+def _live_language(model, audio, candidates: Optional[Sequence[str]], before: str, mixed: bool, final: bool) -> str:
+    """The language of one phrase. `before` is that of the phrase before it, which a short or unclear phrase keeps."""
+    if before and not mixed:
+        return before
+    probs = _language_probs(model, audio)
+    found, share = pick_language(probs.items(), candidates)
+    if candidates is None and (share < 0.35 or len(audio) < 4.5 * SAMPLE_RATE and share < 0.65):
+        return before or "en"
+    if share >= SURE_SHARE or found == before:
+        return found
+    if not final or not candidates:
+        return before or found
+    # The wrong choice would not garble the words but translate them.
+    other = before or pick_language(probs.items(), [lang for lang in candidates if lang != found])[0]
+    return _surer_language(model, audio, other, found)
 
 
 def new_amd_model(name: str) -> amd_voice.AmdModel:
@@ -485,6 +520,66 @@ class WhisperService:
                     pass
 
         threading.Thread(target=_bg, daemon=True, name="verriera-notes-whisper-warm").start()
+
+    def live(
+        self, pcm: bytes, language: str = "auto", model_name: Optional[str] = None, mixed: bool = False,
+        before: str = "", last: bool = False,
+    ) -> Dict[str, Any]:
+        """Text for speech that is still going on. `pcm` is 16-bit mono sound that is not final yet.
+
+        Returns the text that will not change any more, how many samples it covers, and the text that still can.
+        While the engine is loading or busy, the answer is only {"busy": True}; the last request waits instead.
+        """
+        import numpy as np
+        if not self.available():
+            raise RuntimeError("faster-whisper is not available in this Python environment.")
+        if language not in ("auto", *WHISPER_LANGUAGES):
+            raise VoiceSettingsError("Unsupported language. Use auto or a Whisper language code such as en, es or de.")
+        audio = np.frombuffer(pcm[:len(pcm) // 2 * 2], np.int16).astype(np.float32) / 32768.0
+        settings = load_settings()
+        installed = self.installed_models()
+        name = chosen_model(model_name) or (installed[0] if installed else detect_hardware()["recommendedModel"])
+        candidates = auto_languages(str(settings.get("uiLanguage") or "en"), settings.get("spokenLanguages"))
+        fixed = "en" if is_english_only(name) else language if language != "auto" else \
+            candidates[0] if candidates and len(candidates) == 1 else ""
+        before = before if before in WHISPER_LANGUAGES else ""
+        spans = _speech_spans(audio) if len(audio) >= SAMPLE_RATE // 4 else []
+        final, open_ = (list(spans), []) if last else _live_parts(spans, len(audio))
+        # Silence is dropped, except the last moment: a word may just have started there.
+        used = final[-1][1] if final else max(0, (spans[0][0] if spans else len(audio)) - SAMPLE_RATE // 2)
+        answer: Dict[str, Any] = {"text": "", "used": len(audio) if last else used, "partial": "", "language": before or fixed}
+        if not spans:
+            return answer
+        if not self._lock.acquire(timeout=60 if last else 0.05):
+            return {"busy": True}
+        model = None
+        try:
+            model = self._ensure(name)
+            model.heard = []
+            texts = []
+            for window in _windows(final, WINDOW_SECONDS):
+                sound = audio[window[0][0]:window[-1][1]] if len(window) == 1 else _join(audio, window)
+                before = fixed or _live_language(model, sound, candidates, before, mixed, True)
+                texts.append(_hear(model, sound, before, prompt=len(sound) > 4 * SAMPLE_RATE)[0])
+            answer.update(text=" ".join(t for t in texts if t), language=before or fixed)
+            if open_:
+                sound = _join(audio, open_)
+                now = fixed or _live_language(model, sound, candidates, before, mixed, False)
+                answer["partial"] = _hear(model, sound, now, prompt=len(sound) > 4 * SAMPLE_RATE, beam=1)[0]
+            self._last_used = time.monotonic()
+            return answer
+        except amd_voice.CardFailed as exc:
+            self._amd_error(exc)
+            self._drop()
+            raise RuntimeError(str(exc))
+        except Exception:
+            if self._device == "cuda":
+                self._drop()  # as in _transcribe: the next try loads it again
+            raise
+        finally:
+            if model is not None:
+                model.heard = None
+            self._lock.release()
 
     def transcribe(
         self, data: bytes, language: str = "auto", model_name: Optional[str] = None, mixed: bool = False,

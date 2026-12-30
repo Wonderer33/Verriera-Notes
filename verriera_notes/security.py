@@ -253,6 +253,7 @@ class _BodyLimitMiddleware:
         limit = {
             "/api/share/import": MAX_IMPORT_BODY_BYTES,
             "/api/auth/pair": MAX_PAIR_BODY_BYTES,
+            "/api/whisper/live": 12_000_000,  # over five minutes of sound
         }.get(scope["path"], MAX_REQUEST_BODY_BYTES)
         too_large = JSONResponse({"error": "Request is too large."}, status_code=413)
         declared = dict(scope.get("headers") or []).get(b"content-length", b"")

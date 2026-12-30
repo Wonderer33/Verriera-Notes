@@ -351,6 +351,26 @@ async function test() {
   assert.equal(addSpoken('One\n', 'Two').text, 'One\nTwo');
   assert.deepEqual(addSpoken('red car', 'fast', false, [4, 4]), { text: 'red fast car', cursor: 8 });
   assert.deepEqual(addSpoken('a bad, day', 'good', false, [2, 5]), { text: 'a good, day', cursor: 6 });
+  const { liveSpot, placeLive } = load('lib/liveSpeech.ts', { '../api': {}, './voice': { addSpoken } });
+  let live = placeLive('Note:', liveSpot('Note:'), '', 'Four score');
+  assert.equal(live.value, 'Note: Four score');
+  live = placeLive(live.value, live, '', 'Fourscore and seven');
+  assert.equal(live.value, 'Note: Fourscore and seven');
+  live = placeLive(live.value, live, 'Fourscore and seven years ago.', 'We are');
+  assert.equal(live.value, 'Note: Fourscore and seven years ago. We are');
+  // Words changed by hand while speaking stay, and nothing is written twice.
+  live = placeLive('My note: Fourscore and seven years ago. We are', live, '', 'We are met');
+  assert.equal(live.value, 'My note: Fourscore and seven years ago. We are met');
+  live = placeLive('My note: Eighty-seven years ago. We are met', live, 'We are met here.', '');
+  assert.equal(live.value, 'My note: Eighty-seven years ago. We are met here.');
+  live = placeLive(live.value + ' Typed', live, '', 'spoken');
+  assert.equal(live.value, 'My note: Eighty-seven years ago. We are met here. Typed spoken');
+  live = placeLive('My note', live, '', 'again');
+  assert.equal(live.value, 'My note again');
+  live = placeLive('red car', liveSpot('red car', 4), 'very', 'fast');
+  assert.equal(live.value, 'red very fast car');
+  assert.equal(placeLive(live.value, live, '', '').value.replace(/ +/g, ' '), 'red very car');
+  console.log('Live text placement passed.');
   let expire;
   window.setTimeout = (fn, delay) => { assert.equal(delay, 300000); expire = fn; return 42; };
   window.clearTimeout = id => { assert.equal(id, 42); expire = null; };

@@ -297,7 +297,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const cards = Object.entries(whisper.cards || {}) as ['cuda' | 'amd', string][];
   const activeCard = whisper.gpu ? whisper.cards?.[whisper.gpu] : '';
   const tier = activeCard ? 'gpu' : hw?.tier === 'gpu' && whisper.available ? 'balanced' : hw?.tier || 'light';
-  const cardMemory = whisper.gpu === 'amd' ? hw?.amdVramMb || 0 : hw?.gpuVramMb || 0;
+  // Every card in the PC, the one that speech runs on first.
+  const cardNames = ([[hw?.gpuName, hw?.gpuVramMb], [hw?.amdName, hw?.amdVramMb]] as [string | undefined, number | undefined][])
+    .filter(([name]) => name)
+    .sort(([a], [b]) => Number(b === activeCard) - Number(a === activeCard))
+    .map(([name, mb]) => name + (mb ? ` (${(mb / 1024).toLocaleString(localeOf(lang), { maximumFractionDigits: 1 })} GB VRAM)` : ''))
+    .join(' · ');
   const handleVoiceDevice = async (voiceDevice: Settings['voiceDevice']) => {
     await onSave({ voiceDevice });
     try {
@@ -651,6 +656,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                   {t(lang, 'mixedLanguages')}
                 </label>
+                <label className="ap-check" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                  <input type="checkbox" style={{ accentColor: 'var(--accent)' }} disabled={!whisper.gpu} aria-describedby="voice-live-help"
+                    checked={Boolean(settings.voiceLive && whisper.gpu)} onChange={(e) => onSave({ voiceLive: e.target.checked })} />
+                  {t(lang, 'voiceLive')}
+                </label>
+                <span id="voice-live-help" style={{ fontSize: 11.2, color: 'var(--text-muted)', lineHeight: 1.45, marginTop: -4 }}>{t(lang, 'voiceLiveHelp')}</span>
                 {!!whisper.gpu && (
                   <button
                     type="button"
@@ -705,11 +716,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                   {t(lang, HARDWARE[tier][1])
-                    .replace('{gpu}', () => activeCard || hw.gpuName || hw.amdName || 'GPU')
+                    .replace('{gpu}', () => cardNames || 'GPU')
                     .replace('{cores}', String(hw.cpuCores))
                     .replace('{ram}', hw.ramGb ? hw.ramGb.toLocaleString(localeOf(lang)) : '?')}
-                  {tier === 'gpu' && cardMemory > 0 &&
-                    ` (${(cardMemory / 1024).toLocaleString(localeOf(lang), { maximumFractionDigits: 1 })} GB VRAM)`}
                 </div>
                 {!!hw.amdName && !whisper.cards?.amd && whisper.install?.script && !whisper.gpu && (
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{t(lang, 'amdAddon').replace('{gpu}', () => hw.amdName || '')}</div>

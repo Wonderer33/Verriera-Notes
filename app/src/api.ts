@@ -294,6 +294,14 @@ export const api = {
       },
       () => req<WhisperResult>(`/api/whisper/jobs/${encodeURIComponent(opts.job)}`, { signal: AbortSignal.timeout?.(10000) }),
     ),
+  /** Text for speech that still goes on: `pcm` is the sound that is not final text yet. */
+  whisperLive: (pcm: Int16Array, opts: { language: string; model?: string; mixed?: boolean; before: string; last: boolean }) =>
+    req<{ text: string; partial: string; used: number; language: string; busy?: boolean }>('/api/whisper/live?' + new URLSearchParams({
+      language: opts.language, model: opts.model || '', mixed: opts.mixed === false ? '0' : '1', before: opts.before, last: opts.last ? '1' : '0',
+    }), {
+      method: 'POST', body: pcm as BodyInit, headers: { 'Content-Type': 'application/octet-stream' },
+      signal: AbortSignal.timeout?.(opts.last ? 90000 : 30000),
+    }),
   cloudSaveConfig: (payload: { provider: string; apiKey?: string; model?: string }) =>
     req<any>('/api/whisper/cloud', { method: 'PUT', body: JSON.stringify(payload) }),
   cloudClearConfig: () => req<any>('/api/whisper/cloud', { method: 'DELETE' }),

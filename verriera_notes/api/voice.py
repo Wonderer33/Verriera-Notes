@@ -175,6 +175,20 @@ async def api_whisper_job(request: Request):
     return _dictation_response(job)
 
 
+async def api_whisper_live(request: Request):
+    """Text while the user speaks. Nothing is stored: the client keeps the recording itself."""
+    ask = request.query_params
+    try:
+        return JSONResponse(await asyncio.to_thread(
+            whisper_service.live, await request.body(), ask.get("language") or "auto", ask.get("model") or None,
+            ask.get("mixed", "1") != "0", ask.get("before") or "", ask.get("last") == "1"))
+    except VoiceSettingsError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        logging.warning("Live text failed: %s", type(exc).__name__)
+        return JSONResponse({"error": str(exc) or "Local transcription failed."}, status_code=500)
+
+
 async def api_whisper_transcribe(request: Request):
     ctype = request.headers.get("content-type", "")
     save_clip = request.query_params.get("save", "1") != "0"

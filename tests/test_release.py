@@ -2679,6 +2679,54 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(asked, [language])
         self.assertIsNone(engine.heard)
 
+    def test_live_text(self):
+        import numpy as np
+        from types import SimpleNamespace
+        from verriera_notes import voice
+        rate = voice.SAMPLE_RATE
+        seconds = lambda *spans: [(int(a * rate), int(b * rate)) for a, b in spans]
+        # Speech is final when a pause follows it. Without a pause it is cut only when it gets long.
+        spans = seconds((0, 3), (3.2, 5), (6, 8))
+        self.assertEqual(voice._live_parts(spans, int(8.1 * rate)), (spans[:2], spans[2:]))
+        self.assertEqual(voice._live_parts(spans, 9 * rate), (spans, []))
+        self.assertEqual(voice._live_parts(spans[:1], 3 * rate), ([], spans[:1]))
+        long = seconds((0, 5), (5.1, 9), (9.3, 11), (11.1, 14))
+        self.assertEqual(voice._live_parts(long, 14 * rate), (long[:2], long[2:]))
+        self.assertEqual(voice._live_parts([], rate), ([], []))
+
+        sure = {"en": 0.95, "bg": 0.05}
+        asked = []
+
+        class Engine:
+            def transcribe(self, audio, language=None, beam_size=5, **kwargs):
+                if language:
+                    asked.append((language, round(len(audio) / rate, 1), beam_size))
+                return [SimpleNamespace(text=f" {language}", avg_logprob=-0.1)], \
+                    SimpleNamespace(language=language, all_language_probs=list(sure.items()))
+
+        service, engine = voice.WhisperService(), Engine()
+        self.app["save_settings"]({"spokenLanguages": ["en", "bg"]})
+        sound = np.zeros(8 * rate, np.int16).tobytes()
+        with patch.object(service, "available", return_value=True), patch.object(service, "_ensure", return_value=engine), \
+                patch.object(voice, "_speech_spans", return_value=spans):
+            first = service.live(sound, "auto", "small", mixed=True)
+            self.assertEqual(first, {"text": "en", "used": 5 * rate, "partial": "en", "language": "en"})
+            self.assertEqual(asked, [("en", 4.8, 5), ("en", 2.0, 1)])  # what can still change is only written quickly
+            sure.update(en=0.1, bg=0.9)
+            self.assertEqual(service.live(sound, "auto", "small", mixed=True, before="en")["language"], "bg")
+            self.assertEqual(service.live(sound, "auto", "small", mixed=False, before="en")["language"], "en")
+            self.assertEqual(service.live(sound, "auto", "small.en", mixed=True)["language"], "en")
+            end = service.live(sound, "bg", "small", last=True)
+            self.assertEqual((end["used"], end["partial"], end["text"]), (8 * rate, "", "bg"))
+            with service._lock:  # another recording is being transcribed
+                self.assertEqual(service.live(sound, "bg", "small"), {"busy": True})
+            self.assertIsNone(engine.heard)
+            with self.assertRaises(voice.VoiceSettingsError):
+                service.live(sound, "xx", "small")
+        with patch.object(service, "available", return_value=True), patch.object(voice, "_speech_spans", return_value=[]):
+            self.assertEqual(service.live(sound, "auto", "small"), {"text": "", "used": int(7.5 * rate), "partial": "", "language": ""})
+        self.assertIs(self.app["load_settings"]()["voiceLive"], False)
+
     def test_voice_windows_and_language_switches(self):
         from types import SimpleNamespace
         rate = self.app["SAMPLE_RATE"]

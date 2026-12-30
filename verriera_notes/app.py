@@ -60,6 +60,7 @@ from .api.voice import (
     api_voice_install,
     api_whisper_status,
     api_whisper_job,
+    api_whisper_live,
     api_whisper_transcribe,
     api_whisper_warm,
 )
@@ -130,6 +131,7 @@ routes = [
     Route("/api/whisper/status", api_whisper_status, methods=["GET"]),
     Route("/api/voice/install", api_voice_install, methods=["POST"]),
     Route("/api/whisper/warm", api_whisper_warm, methods=["POST"]),
+    Route("/api/whisper/live", api_whisper_live, methods=["POST"]),
     Route("/api/whisper/transcribe", api_whisper_transcribe, methods=["POST"]),
     Route("/api/whisper/jobs/{job_id}", api_whisper_job, methods=["GET"]),
     Route("/api/whisper/cloud", api_cloud_whisper_config, methods=["GET", "PUT", "POST", "DELETE"]),

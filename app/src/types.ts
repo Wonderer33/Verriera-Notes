@@ -424,6 +424,8 @@ export interface Settings {
   /** Auto-detect chooses only between these. Empty: English and the interface language, or any. */
   spokenLanguages?: DictationLanguage[];
   whisperMixed: boolean;
+  /** Local speech becomes text while the user speaks. Only with a graphics card. */
+  voiceLive?: boolean;
   saveAudioClips: boolean;
   streamOrder: 'chat' | 'feed';
   accent: string;

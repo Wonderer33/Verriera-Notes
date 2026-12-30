@@ -751,6 +751,8 @@ export const FR: Record<MessageKey, string> = {
   englishOnly: "Anglais uniquement",
   englishOnlyConflict: "Le modèle {model} ne comprend que l’anglais. Choisissez un modèle multilingue (comme base ou small) dans Paramètres → Modèle Whisper local, ou réglez la langue de dictée sur Anglais ou Détection automatique.",
   mixedLanguages: "Dictée en plusieurs langues : avec la détection automatique, reconnaître chaque phrase dans sa propre langue",
+  voiceLive: "Texte en direct : les mots apparaissent pendant que vous parlez",
+  voiceLiveHelp: "Demande une carte graphique puissante (environ 6 Go de mémoire ou plus) et consomme plus d’énergie pendant que vous parlez. Désactivé, le texte arrive quand vous avez fini.",
   preloadGpu: "Précharger le modèle sur le GPU",
   saveAudio: "Garder un mémo vocal à réécouter dans les pièces jointes du coffre",
   winHTip: "Sur un ordinateur Windows sans GPU, vous pouvez aussi appuyer sur Win+H partout pour utiliser la dictée intégrée.",

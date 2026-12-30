@@ -53,6 +53,7 @@ def default_settings() -> Dict[str, Any]:
         "whisperLanguage": "auto",
         "spokenLanguages": [],  # auto-detect chooses only between these; empty: see voice.auto_languages
         "whisperMixed": True,
+        "voiceLive": False,  # text appears while speaking; needs a strong graphics card
         "saveAudioClips": True,
         "streamOrder": "chat",  # "chat" (oldest->newest) or "feed" (newest->oldest)
         "accent": "amber",

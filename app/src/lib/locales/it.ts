@@ -751,6 +751,8 @@ export const IT: Record<MessageKey, string> = {
   englishOnly: "Solo inglese",
   englishOnlyConflict: "Il modello {model} capisce solo l’inglese. Scegli un modello multilingue (come base o small) in Impostazioni → Modello Whisper locale, oppure imposta la lingua di dettatura su Inglese o Rilevamento automatico.",
   mixedLanguages: "Dettatura in più lingue: con il rilevamento automatico, riconosci ogni frase nella sua lingua",
+  voiceLive: "Testo in diretta: le parole compaiono mentre parli",
+  voiceLiveHelp: "Richiede una scheda grafica potente (circa 6 GB di memoria o più) e consuma più energia mentre parli. Se è disattivato, il testo arriva quando hai finito.",
   preloadGpu: "Precarica il modello sulla GPU",
   saveAudio: "Conserva un memo vocale riascoltabile tra gli allegati del vault",
   winHTip: "Su un portatile Windows senza GPU puoi anche premere Win+H ovunque per usare la dettatura integrata.",

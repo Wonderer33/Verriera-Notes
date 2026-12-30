@@ -62,7 +62,8 @@ import { dateText } from '../lib/clock';
 import { formatDateHeading, formatTimeShort, useTTS } from '../lib/tts';
 import { isTodoRoom, taskRows, taskSections, todoRoomOf, todoTarget, toggleTaskLine } from '../lib/tasks';
 import { TodoList } from './TodoList';
-import { LOCAL_RECORDING_SECONDS, getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
+import { LOCAL_RECORDING_SECONDS, getBrowserCapabilities, limitLocalRecording, liveSpeechOn, resolveVoiceEngine, startBrowserDictation, voiceEngineBadge, type BrowserDictationController } from '../lib/voice';
+import { liveSpot, placeLive, startLiveSpeech, type LiveSpeech, type LiveSpot } from '../lib/liveSpeech';
 import { t } from '../lib/i18n';
 import {
   englishOnlyConflict,
@@ -198,6 +199,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const [draft, setDraft] = React.useState<string>(restored?.draft ?? '');
   const [attachments, setAttachments] = React.useState<Attachment[]>(restored?.attachments ?? []);
   const [pendingAudioUrl, setPendingAudioUrl] = React.useState<string | null>(restored?.pendingAudioUrl ?? null);
+  const pendingAudioRef = React.useRef(pendingAudioUrl);
+  pendingAudioRef.current = pendingAudioUrl;
   const [pendingLang, setPendingLang] = React.useState<string | null>(restored?.pendingLang ?? null);
   const [targetChannel, setTargetChannel] = React.useState<string>(restored?.targetChannel || channel?.id || (channels.find((c) => !c.archived) || channels[0])?.id || 'inbox');
   // Unsent recordings, in the order they were made. Each new recording is added to the list;
@@ -269,6 +272,9 @@ export const StreamView: React.FC<StreamViewProps> = ({
   const [stoppedAt, setStoppedAt] = React.useState<number | null>(null);
   const leftAppRef = React.useRef(false);
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
+  // Live text: the words go into the composer while the user speaks. The recording above still runs, as the safe copy.
+  const liveRef = React.useRef<{ speech: LiveSpeech; before: string; spot: LiveSpot; language: string } | null>(null);
+  const [sendLive, setSendLive] = React.useState(false);
   const browserRecRef = React.useRef<BrowserDictationController | null>(null);
   const timerRef = React.useRef<number | null>(null);
   const streamRef = React.useRef<MediaStream | null>(null);
@@ -283,6 +289,8 @@ export const StreamView: React.FC<StreamViewProps> = ({
     if (recorder) {
       if (recorder.state !== 'inactive') recorder.stop();
     }
+    liveRef.current?.speech.cancel();
+    liveRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
 
@@ -512,6 +520,11 @@ export const StreamView: React.FC<StreamViewProps> = ({
   };
 
   const handleSubmit = async () => {
+    if (recording && liveRef.current) {
+      sendOnStopRef.current = true;
+      stopRecording();
+      return;
+    }
     if (recording || transcribing || (!draft.trim() && attachments.length === 0 && !pendingAudioUrl && !clips.length) || submitting) return;
     setSubmitting(true);
     try {
@@ -574,6 +587,62 @@ export const StreamView: React.FC<StreamViewProps> = ({
       onToast(err.message || t(lang, 'actionFailed'));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Send was pressed while speaking: the last words are in the composer now.
+  React.useEffect(() => {
+    if (!sendLive || recording || transcribing) return;
+    setSendLive(false);
+    void handleSubmit();
+  }, [sendLive, recording, transcribing]);
+
+  const showLive = (final: string, partial: string, language: string) => {
+    const live = liveRef.current;
+    if (!live) return;
+    const next = placeLive(draftRef.current, live.spot, final, partial);
+    const el = textareaRef.current;
+    const [from, to] = [el?.selectionStart ?? 0, el?.selectionEnd ?? 0];
+    const follows = to >= live.spot.at + live.spot.text.length;
+    const moved = to > next.at ? next.value.length - draftRef.current.length : 0;
+    live.spot = next;
+    live.language = language;
+    if (next.value === draftRef.current) return;
+    draftRef.current = next.value;
+    setDraft(next.value);
+    if (el && document.activeElement === el) requestAnimationFrame(() => {
+      if (follows) el.setSelectionRange(next.cursor, next.cursor);
+      else el.setSelectionRange(from + moved, to + moved);
+    });
+  };
+
+  /** Ends live text. True when all speech is in the composer, so the recording is only a voice clip to keep. */
+  const finishLive = async (file: File): Promise<boolean> => {
+    const live = liveRef.current;
+    if (!live) return false;
+    setTranscribing(true);
+    try {
+      const missing = await live.speech.finish();
+      liveRef.current = null;
+      if (missing || !live.language || live.spot.value === live.before) {
+        // The whole recording is transcribed after sending instead, so its first words must not be there twice.
+        if (draftRef.current === live.spot.value) setDraft(live.before);
+        return false;
+      }
+      setPendingLang(live.language);
+      if (settingsRef.current.saveAudioClips) {
+        try {
+          const saved = await api.uploadFile(file);
+          if (pendingAudioRef.current) setAttachments((prev) => [...prev, saved]);
+          else setPendingAudioUrl(saved.url);
+        } catch (err: any) {
+          onToast(err?.message || t(lang, 'uploadFailed'));
+        }
+      }
+      return true;
+    } finally {
+      liveRef.current = null;
+      setTranscribing(false);
     }
   };
 
@@ -805,6 +874,12 @@ export const StreamView: React.FC<StreamViewProps> = ({
           }
           const shouldSendNow = sendOnStopRef.current;
           sendOnStopRef.current = false;
+          if (await finishLive(finalFile)) {
+            if (recSessionId) await discardRecordingSession(recSessionId).catch(() => {});
+            activeRecSessionRef.current = null;
+            if (shouldSendNow) setSendLive(true);
+            return;
+          }
 
           if (!shouldSendNow) {
             // Stop without sending: add the playable clip after any earlier unsent ones and store
@@ -881,6 +956,20 @@ export const StreamView: React.FC<StreamViewProps> = ({
         })();
       };
 
+      if (liveSpeechOn(settings, whisper) && !clipsRef.current.length && navigator.onLine) {
+        const el = textareaRef.current;
+        const before = draftRef.current;
+        const spot = liveSpot(before, document.activeElement === el ? el?.selectionEnd || undefined : undefined);
+        const speech = await startLiveSpeech(stream, {
+          language: settings.whisperLanguage, model: settings.whisperModel, mixed: settings.whisperMixed,
+        }, showLive, () => {});
+        if (session !== micSession.current) {
+          speech?.cancel();
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        if (speech) liveRef.current = { speech, before, spot, language: '' };
+      }
       mediaRecorderRef.current = rec;
       rec.start(1000);
       startedAt = performance.now();
@@ -1955,7 +2044,7 @@ export const StreamView: React.FC<StreamViewProps> = ({
                 title={`${t(lang, 'voiceEngine')} · ${voiceEngineBadge(activeVoiceEngine, whisper, lang)} (${t(lang, 'tipSettings')})`}
                 aria-label={recording ? `${t(lang, 'stop')} (${recSeconds}s)` : t(lang, 'voiceBtn')}
                 onClick={toggleRecording}
-                disabled={submitting || transcribing || !!pendingAudioUrl}
+                disabled={submitting || transcribing || (!!pendingAudioUrl && !liveSpeechOn(settings, whisper))}
               >
                 {transcribing ? (
                   <Loader2 size={14} className="spin" />

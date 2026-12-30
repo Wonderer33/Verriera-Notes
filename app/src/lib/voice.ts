@@ -55,6 +55,11 @@ export function resolveVoiceEngine(settings: Settings, whisper: WhisperStatus): 
   return hasLocal ? 'local' : 'record';
 }
 
+/** Whether words appear while the user speaks. On a processor they would come too late to help. */
+export function liveSpeechOn(settings: Settings, whisper: WhisperStatus): boolean {
+  return Boolean(settings.voiceLive && whisper.gpu) && resolveVoiceEngine(settings, whisper) === 'local';
+}
+
 export function voiceEngineBadge(engine: ResolvedVoiceEngine, whisper: WhisperStatus, lang: UILanguage): string {
   if (engine === 'local') return whisper.gpu ? 'Whisper GPU' : 'Whisper CPU';
   if (engine === 'cloud') return `${t(lang, 'voiceCloudLabel')} (${whisper.cloud?.provider || 'API'})`;

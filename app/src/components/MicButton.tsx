@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Loader2, Mic, RotateCcw, Square } from 'lucide-react';
 import type { Settings, WhisperResult, WhisperStatus } from '../types';
 import { api } from '../api';
@@ -6,9 +7,10 @@ import { englishOnlyConflict, englishOnlyConflictMessage, liveDictationLanguage 
 import { t } from '../lib/i18n';
 import { newLocalId } from '../lib/offlineStore';
 import {
-  addSpoken, getBrowserCapabilities, limitLocalRecording, resolveVoiceEngine, startBrowserDictation,
+  addSpoken, getBrowserCapabilities, limitLocalRecording, liveSpeechOn, resolveVoiceEngine, startBrowserDictation,
   type BrowserDictationController,
 } from '../lib/voice';
+import { liveSpot, placeLive, startLiveSpeech, type LiveSpeech, type LiveSpot } from '../lib/liveSpeech';
 
 interface VoiceSetup { settings: Settings; whisper: WhisperStatus; isRemote: boolean; onToast: (msg: string) => void;
   /** Keeps a recording that could not become text here, as a voice memo in Stream. */
@@ -65,12 +67,16 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
   now.current = { props, voice };
   const recorder = React.useRef<MediaRecorder | null>(null);
   const live = React.useRef<BrowserDictationController | null>(null);
+  /** Local speech that becomes text while the user speaks. */
+  const talk = React.useRef<{ speech: LiveSpeech; stream: MediaStream; end: () => void } | null>(null);
+  const [caption, setCaption] = React.useState('');
   /** The recording that is not text yet, with the id the PC knows it by. */
   const kept = React.useRef<{ file: File; job: string; failed?: boolean } | null>(null);
   const mounted = React.useRef(true);
 
   const stop = React.useCallback(() => {
     live.current?.stop();
+    talk.current?.end();
     if (recorder.current?.state === 'recording') recorder.current.stop();
   }, []);
 
@@ -200,6 +206,80 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     input.click();
   };
 
+  /** Writes while the user speaks. False when this browser cannot, so the speech is recorded instead. */
+  const startTalk = async (stream: MediaStream): Promise<boolean> => {
+    const { settings, onToast } = voice;
+    const box = props.field?.current;
+    const inUse = box && document.activeElement === box && box.selectionEnd;
+    let spot: LiveSpot = liveSpot(props.value || '', inUse ? box.selectionEnd! : undefined);
+    let said = '';
+    let spoken = '';
+    const show = (final: string, partial: string, language: string) => {
+      spoken = language;
+      if (!mounted.current) return;
+      const { value = '', onChange, onText, field, whole } = now.current.props;
+      if (onText) {
+        // Such an editor takes finished text only, so the words that can still change are shown below it.
+        if (whole || (final && !onText(final, language))) said = `${said} ${final}`.trim();
+        setCaption(`${said} ${partial}`.trim());
+        return;
+      }
+      const el = field?.current;
+      const focused = !!el && document.activeElement === el;
+      const [from, to] = focused ? [el.selectionStart ?? 0, el.selectionEnd ?? 0] : [0, 0];
+      const follows = to === spot.at + spot.text.length || to === spot.value.length;
+      const next = placeLive(value, spot, final, partial);
+      const moved = to > next.at ? next.value.length - value.length : 0;
+      spot = next;
+      if (next.value === value) return;
+      onChange?.(next.value);
+      if (focused) window.requestAnimationFrame(() => {
+        if (follows) el.setSelectionRange(next.cursor, next.cursor);
+        else el.setSelectionRange(from + moved, to + moved);
+      });
+    };
+    const speech = await startLiveSpeech(stream, {
+      language: settings.whisperLanguage, model: settings.whisperModel, mixed: settings.whisperMixed,
+    }, show, () => { talk.current?.end(); onToast(t(settings.uiLanguage || 'en', 'localStopped')); });
+    if (!speech) return false;
+    const end = () => {
+      talk.current = null;
+      if (stopListening === stop) stopListening = null;
+      stream.getTracks().forEach((track) => track.stop());
+      if (!mounted.current) {
+        const rest = speech.cancel();
+        if (rest && now.current.props.keep) void keepInStream(rest);
+        return;
+      }
+      setState('writing');
+      void speech.finish().then(async (rest) => {
+        if (!mounted.current) {
+          if (rest && now.current.props.keep) await keepInStream(rest);
+          return;
+        }
+        setCaption('');
+        setState('idle');
+        await new Promise((done) => window.setTimeout(done)); // the last words are in the field after this
+        const { value = '', onChange, line } = now.current.props;
+        // A task does not end with a full stop.
+        if (line && value === spot.value && spot.at && /[^.][.。]$/.test(value.slice(0, spot.at))) {
+          onChange?.(value.slice(0, spot.at - 1) + value.slice(spot.at));
+        }
+        if (said && !insert(said, spoken)) {
+          onToast(t(settings.uiLanguage || 'en', 'micFailed'));
+          await navigator.clipboard?.writeText(said).catch(() => {});
+        }
+        if (rest) await write(rest);
+        else if (!spoken) onToast(t(settings.uiLanguage || 'en', 'micNothing'));
+      });
+    };
+    talk.current = { speech, stream, end };
+    if (!mounted.current) { end(); return true; }
+    stopListening = stop;
+    setState('listening');
+    return true;
+  };
+
   const start = async () => {
     stopListening?.();
     // Ready to press Enter or go on writing afterwards. On a touch screen this would open the keyboard.
@@ -239,6 +319,7 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
     try {
       if (engine === 'local') api.whisperWarm(settings.whisperModel).catch(() => {});
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (liveSpeechOn(settings, voice.whisper) && await startTalk(stream)) return;
       const tracks = stream.getTracks();
       if (!mounted.current) { tracks.forEach((track) => track.stop()); return; }
       const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((type) => MediaRecorder.isTypeSupported(type));
@@ -272,7 +353,7 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
 
   const size = props.iconSize || 14;
   const label = state === 'idle' && props.label ? props.label : t(lang, state === 'listening' ? 'micStop' : state === 'failed' ? 'micRetry' : state === 'writing' ? 'micWriting' : 'micSpeak');
-  return (
+  return (<>
     <button
       type="button"
       className={`${props.look || 'comp-btn comp-mic-btn'} mic-btn ${state === 'listening' ? 'recording' : state === 'writing' ? 'busy' : ''} ${props.className || ''}`}
@@ -291,8 +372,13 @@ export const MicButton: React.FC<MicButtonProps> = (props) => {
       {state === 'listening' ? <Square size={size - 4} fill="currentColor" /> : state === 'writing' ? <Loader2 size={size} className="spin" />
         : state === 'failed' ? <RotateCcw size={size} /> : <Mic size={size} />}
     </button>
-  );
+    {caption && createPortal(<LiveCaption text={caption} />, document.body)}
+  </>);
 };
+
+const LiveCaption: React.FC<{ text: string }> = ({ text }) => (
+  <div className="live-caption" aria-hidden="true"><Mic size={14} /><span>{text.length > 220 ? '…' + text.slice(-220) : text}</span></div>
+);
 
 /** Puts the microphone in the corner of a text field. Without speech to text it leaves the field as it was. */
 export const MicField: React.FC<MicButtonProps & { children: React.ReactElement<{ ref?: React.Ref<any> }> }> = ({ children, ...mic }) => {
