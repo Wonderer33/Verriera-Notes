@@ -448,7 +448,7 @@ body.row-resizing * {
   flex-shrink: 0;
 }
 
-.cat-actions .icon-btn { width: 20px; height: 20px; }
+.cat-actions .icon-btn { width: 23px; height: 23px; }
 @media (hover: none) {
   .cat-actions .icon-btn { width: 34px; height: 32px; }
   .cat-actions svg { width: 15px; height: 15px; }
@@ -1888,6 +1888,14 @@ dialog.room-editor {
 .mic-field.has-mic > input { padding-right: 46px; }
 .mic-field.has-mic > textarea { padding-right: 54px; }
 .hb-dialog .mic-btn { align-self: flex-start; }
+/* Live text for editors that take finished text only */
+.live-caption {
+  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 1100;
+  display: flex; align-items: flex-start; gap: 8px; width: max-content; max-width: min(620px, calc(100vw - 32px));
+  padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border-accent); background: var(--bg-elevated);
+  color: var(--text-primary); font-size: 14px; line-height: 1.45; box-shadow: 0 8px 28px rgb(0 0 0 / 0.35); pointer-events: none;
+}
+.live-caption svg { flex: none; margin-top: 3px; color: var(--accent); }
 
 .composer-send-btn {
   height: 30px;

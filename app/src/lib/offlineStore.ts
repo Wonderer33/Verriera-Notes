@@ -365,23 +365,6 @@ export async function setActiveScope(scope: ScopeIdentity): Promise<void> {
   } catch { /* optional fast-path mirror */ }
 }
 
-export async function saveLastRoom(scopeId: string, roomId: string): Promise<void> {
-  try {
-    localStorage.setItem(`verriera.lastRoom.${scopeId}`, roomId);
-  } catch { /* optional */ }
-  await setMeta(`lastRoom:${scopeId}`, roomId).catch(() => {});
-}
-
-export async function loadLastRoom(scopeId: string): Promise<string | null> {
-  const saved = await getMeta<string>(`lastRoom:${scopeId}`).catch(() => null);
-  if (saved) return saved;
-  try {
-    return localStorage.getItem(`verriera.lastRoom.${scopeId}`);
-  } catch {
-    return null;
-  }
-}
-
 export async function saveSnapshot(snapshot: StoredSnapshot): Promise<void> {
   // Never persist privileged host paths or credentials inside the browser snapshot.
   const clean: StoredSnapshot = {

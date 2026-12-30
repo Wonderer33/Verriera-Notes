@@ -72,7 +72,6 @@ import {
   getOfflineAudioBlob,
   listOfflineEntries,
   listPendingEdits,
-  loadLastRoom,
   loadSnapshot,
   patchSnapshot,
   localIsoNow,
@@ -87,7 +86,6 @@ import {
   recoverInterruptedRecordings,
   removeOfflineEntry,
   removePendingEdit,
-  saveLastRoom,
   saveSnapshot,
   setActiveScope as persistActiveScope,
   updateOfflineEntry,
@@ -177,6 +175,10 @@ function pickInitialRoom(channels: Channel[], lastRoom: string | null): string {
   return channels.find((c) => !c.archived)?.id || channels[0]?.id || 'all';
 }
 
+/** The room open in this window. A reload keeps it, and a new start shows all rooms. */
+const WINDOW_ROOM = 'verriera_window_room';
+const windowRoom = () => { try { return sessionStorage.getItem(WINDOW_ROOM) || 'all'; } catch { return 'all'; } };
+
 export function App() {
   const revision = React.useRef<string>();
   const rawServerMemosRef = React.useRef<Memo[]>([]);
@@ -263,7 +265,10 @@ export function App() {
   const [calendarDate, setCalendarDate] = React.useState<string>(toIsoDate(new Date()));
   const [selectedTag, setSelectedTag] = React.useState<string | null>(null);
 
-  const [collapsedCats, setCollapsedCats] = React.useState<Record<string, boolean>>({});
+  const [openCats, setOpenCats] = React.useState<Record<string, boolean>>({});
+  React.useEffect(() => {
+    if (loaded) try { sessionStorage.setItem(WINDOW_ROOM, activeChannelId); } catch {}
+  }, [loaded, activeChannelId]);
   const [railCollapsed, setRailCollapsed] = React.useState(false);
   const [drawerOpen, setDrawerOpen] = React.useState(true);
   const railResize = useColumnResize({
@@ -491,12 +496,11 @@ export function App() {
       if (isInitial) {
         const qp = new URLSearchParams(window.location.search);
         const wantedCh = qp.get('channel');
-        const savedRoom = await loadLastRoom(scope.scopeId);
         if (wantedCh && (wantedCh === 'all' || snap.channelsDoc.channels.some((c: Channel) => c.id === wantedCh))) {
           setActiveChannelId(wantedCh);
           setView('stream');
         } else {
-          setActiveChannelId(pickInitialRoom(snap.channelsDoc.channels, savedRoom));
+          setActiveChannelId(pickInitialRoom(snap.channelsDoc.channels, windowRoom()));
           setView(startupView(snap.settings));
         }
         if (snap.canvases?.length) setActiveCanvasId(snap.canvases[0].id);
@@ -564,12 +568,11 @@ export function App() {
     if (isInitial) {
       const qp = new URLSearchParams(window.location.search);
       const wantedCh = qp.get('channel');
-      const savedRoom = await loadLastRoom(scope.scopeId);
       if (wantedCh && (wantedCh === 'all' || data.channelsDoc.channels.some((c: Channel) => c.id === wantedCh))) {
         setActiveChannelId(wantedCh);
         setView('stream');
       } else {
-        setActiveChannelId(pickInitialRoom(data.channelsDoc.channels, savedRoom));
+        setActiveChannelId(pickInitialRoom(data.channelsDoc.channels, windowRoom()));
         setView(startupView(data.settings));
       }
       if (data.canvases.length) setActiveCanvasId(data.canvases[0].id);
@@ -1336,9 +1339,6 @@ export function App() {
     setSelectedTag(null);
     setView('stream');
     setMobileMenuOpen(false);
-    if (activeScopeRef.current && slug !== 'all') {
-      void saveLastRoom(activeScopeRef.current.scopeId, slug);
-    }
     // Automatically clear unread indicator when opening a room
     const target = channelsDoc.channels.find((c) => c.id === slug);
     if (target?.unread) {
@@ -1581,6 +1581,7 @@ export function App() {
     }
     setRoomTarget(null);
     if (kind === 'room') {
+      if (fields.category) setOpenCats((p) => ({ ...p, [fields.category!]: true }));
       setActiveChannelId(newId);
       setView('stream');
     }
@@ -1628,7 +1629,7 @@ export function App() {
         await setMeta(waiting.key, null);
         await refreshLocalState();
       } else setChannelsDoc((await api.deleteCategory(cat.id)).channelsDoc);
-      setCollapsedCats((prev) => {
+      setOpenCats((prev) => {
         if (!(cat.id in prev)) return prev;
         const next = { ...prev };
         delete next[cat.id];
@@ -1975,6 +1976,7 @@ export function App() {
     </div>
   );
 
+  const allCatsOpen = channelsDoc.categories.every((cat) => openCats[cat.id]);
   const offlineStrip = isOffline && snapshotAt && (
     <div className="offline-snapshot-strip" role="status">
       <span>
@@ -2219,7 +2221,12 @@ export function App() {
             <button
               type="button"
               className={`ch-item ${view === 'stream' && activeChannelId === 'all' ? 'active' : ''}`}
-              onClick={() => handleOpenChannel('all')}
+              aria-expanded={allCatsOpen}
+              onClick={() => {
+                // Opens every category, and closes them again on the next click.
+                setOpenCats(allCatsOpen ? {} : Object.fromEntries(channelsDoc.categories.map((cat) => [cat.id, true])));
+                handleOpenChannel('all');
+              }}
             >
               <Inbox size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
               <span className="ch-name">{t(lang, 'allRooms')}</span>
@@ -2241,7 +2248,7 @@ export function App() {
             )}
 
             {channelsDoc.categories.map((cat) => {
-              const collapsed = !!collapsedCats[cat.id];
+              const collapsed = !openCats[cat.id];
               const catChannels = channelsDoc.channels.filter((c) => c.category === cat.id && !c.archived);
               const catMenuOpen = catCtxMenu?.categoryId === cat.id;
               const drop = dropHint?.id !== cat.id ? ''
@@ -2272,7 +2279,7 @@ export function App() {
                       type="button"
                       className="cat-toggle"
                       aria-expanded={!collapsed}
-                      onClick={() => setCollapsedCats((p) => ({ ...p, [cat.id]: !p[cat.id] }))}
+                      onClick={() => setOpenCats((p) => ({ ...p, [cat.id]: !p[cat.id] }))}
                     >
                       {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                       <RoomMark icon={cat.icon} color={cat.color} />
@@ -2285,7 +2292,7 @@ export function App() {
                         title={`${t(lang, 'editGroup')} · ${cat.name}`}
                         onClick={() => setRoomTarget({ kind: 'category', item: cat })}
                       >
-                        <Pencil size={10.5} />
+                        <Pencil size={13} />
                       </button>
                       {channelsDoc.categories.length > 1 && (
                         <button
@@ -2294,7 +2301,7 @@ export function App() {
                           title={`${t(lang, 'deleteCategory')} · ${cat.name}`}
                           onClick={() => handleDeleteCategory(cat)}
                         >
-                          <Trash2 size={10.5} />
+                          <Trash2 size={13} />
                         </button>
                       )}
                       <button
@@ -2305,7 +2312,7 @@ export function App() {
                           setRoomTarget({ kind: 'room', category: cat.id });
                         }}
                       >
-                        <Plus size={12} />
+                        <Plus size={15} />
                       </button>
                     </div>
                   </div>
