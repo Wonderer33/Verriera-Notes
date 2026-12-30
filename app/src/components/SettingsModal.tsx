@@ -9,6 +9,7 @@ import { api, type StorageInfo } from '../api';
 import { requestPersistence } from '../lib/sync';
 import { browserSpeechSupported, getBrowserCapabilities, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
 import { APP_VERSION } from '../lib/updates';
+import { formatReport } from '../lib/report';
 import { localeOf, t, UI_LANGUAGES } from '../lib/i18n';
 import { languageName, sortedLanguages, type DictationLanguage } from '../lib/languages';
 
@@ -147,6 +148,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [phoneInfo, setPhoneInfo] = React.useState<PhoneInfo | null>(null);
   const [phoneErr, setPhoneErr] = React.useState('');
   const [qrDataUrl, setQrDataUrl] = React.useState('');
+  const [report, setReport] = React.useState('');
   const [checking, setChecking] = React.useState(false);
   const [rotatingPin, setRotatingPin] = React.useState(false);
   const [openSec, setOpenSec] = React.useState<Record<SectionKey, boolean>>(loadOpenSections);
@@ -308,6 +310,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleReport = async () => {
+    try {
+      const text = formatReport(await api.report(), {
+        script: document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src || '',
+        browser: navigator.userAgent,
+        size: `${window.innerWidth}x${window.innerHeight}`,
+      });
+      setReport(text);
+      await navigator.clipboard.writeText(text).then(() => onToast(t(lang, 'copied')), () => {});
+    } catch (err: any) {
+      onToast(err.message || t(lang, 'actionFailed'));
+    }
+  };
+
   const handleCopyPhoneUrl = async () => {
     if (!phoneInfo?.url) return;
     try {
@@ -414,6 +430,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   )}
                 </div>
+                {updates && (
+                  <div className="settings-row">
+                    <div className="settings-row-text">
+                      <span className="settings-row-label">{t(lang, 'reportLabel')}</span>
+                      <span className="settings-row-help" id="report-help">{t(lang, 'reportHelp')}</span>
+                    </div>
+                    <button type="button" className="btn" style={{ flexShrink: 0 }} aria-describedby="report-help"
+                      onClick={() => void handleReport()}>
+                      <Copy size={13} /> {t(lang, 'reportCopy')}
+                    </button>
+                  </div>
+                )}
+                {report && <textarea className="field-input" readOnly rows={9} value={report} aria-label={t(lang, 'reportLabel')}
+                  style={{ width: '100%', height: 'auto', fontFamily: 'monospace', fontSize: 11, resize: 'vertical' }}
+                  onFocus={(e) => e.currentTarget.select()} />}
               </div>
             )}
           </div>

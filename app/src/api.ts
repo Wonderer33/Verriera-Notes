@@ -1,3 +1,4 @@
+import type { ReportData } from './lib/report';
 import { writeItems, type CalendarItem } from './lib/calendar';
 import { waitForText } from './lib/dictation';
 import type {
@@ -346,6 +347,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   launchScreenPen: () => req<{ ok: boolean; path: string }>('/api/screenpen/launch', { method: 'POST' }),
+  report: () => req<ReportData>('/api/report'),
   latestVersion: () => req<{ latest: string }>('/api/updates', { method: 'POST' }),
   openVault: (channel?: string) =>
     req<{ ok: boolean; path: string }>('/api/vault/open', {

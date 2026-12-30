@@ -28,6 +28,8 @@ Only when you use one of these features:
 - **Phone access** (off until you turn it on): your notes travel between your PC and the phones you pair with a PIN. On ordinary Wi-Fi this connection is not encrypted, so use it only on a network you trust.
 - **Local speech recognition** (an optional add-on): installing it downloads software from the Python Package Index, and the first use downloads a speech model from Hugging Face. Your recordings stay on your PC.
 
+**Problem reports:** **Settings → General → Copy report** puts technical facts on the clipboard: version, Windows, hardware, a few settings, and the type and code position of recent errors. It holds no notes, names or addresses. The app does not send it; you decide whether to.
+
 Text or files you copy to an AI assistant or another person yourself are handled by the service you give them to.
 
 The Microsoft Store may collect information about downloads and crashes under [Microsoft's privacy statement](https://privacy.microsoft.com/privacystatement).

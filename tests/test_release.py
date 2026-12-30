@@ -536,6 +536,38 @@ class ReleaseTests(unittest.TestCase):
         self.app["seed_vault_if_empty"]()
         self.assertIsNone(boot()["newVault"])
 
+    def test_problem_report_holds_no_private_data(self):
+        log = Path(self.app["VAULT_DIR"]).parent / "logs" / "server.log"
+        log.parent.mkdir(exist_ok=True)
+        block = """[stderr] Could not rotate backup C:\\Users\\ivan\\Diary.zip
+[stderr] Traceback (most recent call last):
+[stderr]   File "C:\\Users\\ivan\\Files\\verriera_notes\\vault.py", line 12, in save_note
+[stderr]     write("Diary of Maria")
+[stderr]   File "C:\\Users\\ivan\\server.py", line 3, in <module>
+[stderr] FileNotFoundError: [WinError 2] missing: 'C:\\Users\\ivan\\Diary of Maria.md'
+"""
+        log.write_text("=== Verriera Notes starting at 2026-12-30 10:00:00 ===\n"
+                       "Verriera Notes private phone access: https://pc.tail123.ts.net:8443 (PIN protected)\n" + block * 2
+                       + "[stderr] Traceback (most recent call last):\n[stderr] ValueError: Diary of Maria\n"
+                       "[stderr] Diary of Maria: more text\n", encoding="utf-8")
+        self.app["save_settings"]({"userName": "Maria"})
+        req = Request({}, method="GET")
+        req.client = type("C", (), {"host": "127.0.0.1"})()
+        resp = asyncio.run(self.app["api_report"](req))
+        data = json.loads(resp.body)
+        self.assertEqual(data["errors"], [
+            "2x, last in the run started 2026-12-30 10:00:00: FileNotFoundError [WinError 2]\n"
+            "  verriera_notes/vault.py:12 save_note\n  server.py:3 <module>",
+            "1x, last in the run started 2026-12-30 10:00:00: ValueError"])
+        import socket
+        text = resp.body.decode().lower()
+        for private in ("maria", "ivan", "diary", "ts.net", "users", socket.gethostname().lower()):
+            self.assertNotIn(private, text)
+        req.client.host = "192.168.1.42"
+        self.assertEqual(asyncio.run(self.app["api_report"](req)).status_code, 403)
+        log.unlink()
+        self.assertEqual(self.app["build_report"]()["errors"], [])
+
     def test_new_version_check(self):
         system = sys.modules["verriera_notes.api.system"]
 

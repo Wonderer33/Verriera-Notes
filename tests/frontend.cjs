@@ -72,6 +72,17 @@ async function test() {
   assert.equal(await updates.findUpdate(answer('2.0.11'), false, '2.0.11'), '');
   if (hadStorage) Object.defineProperty(globalThis, 'localStorage', hadStorage); else delete globalThis.localStorage;
 
+  // Problem report: page errors keep their type and place only, and an old page is pointed out.
+  const report = load('lib/report.ts', { './updates': { APP_VERSION: '2.0.9' } });
+  const broken = new TypeError('Diary of Maria');
+  broken.stack = 'TypeError: Diary of Maria\n    at save (http://127.0.0.1:4187/assets/index-Ab_1.js:3:14)';
+  assert.equal(report.describeError(broken), 'TypeError index-Ab_1.js:3:14');
+  assert.equal(report.describeError('Diary of Maria'), 'Error');
+  const made = (script) => report.formatReport({ facts: ['Edition: x'], errors: [], page: '/assets/index-Ab_1.js' },
+    { script, browser: 'B', size: '1x1' }, ['e1']);
+  assert.match(made('http://127.0.0.1:4187/assets/index-Ab_1.js'), /^Verriera Notes 2\.0\.9 report\nEdition: x\nPage: up to date/);
+  assert.match(made('http://127.0.0.1:4187/assets/index-old.js'), /OLDER THAN THE SERVER[^]*Server errors:\nnone[^]*Page errors:\ne1$/);
+
   // Stream formatting: buttons and shortcuts wrap or unwrap the selection, or change whole lines.
   const keys = load('lib/keys.ts');
   const tf = load('lib/textFormat.ts', { './keys': keys });

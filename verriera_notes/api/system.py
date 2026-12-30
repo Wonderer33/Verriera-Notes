@@ -14,6 +14,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 
 from ..config import LATEST_RELEASE_URL, STORE_EDITION
+from ..report import build_report
 from ..security import (
     _detect_lan_ip,
     MAX_WRONG_PINS_PER_HOUR,
@@ -144,6 +145,13 @@ async def api_open_link(request: Request):
     except OSError as exc:
         return JSONResponse({"error": str(exc)}, status_code=500)
     return JSONResponse({"ok": True, "browser": opened})
+
+
+async def api_report(request: Request):
+    """Technical facts for a problem report. The user reads, copies and sends it; the app does not."""
+    if not _is_loopback(request):
+        return JSONResponse({"error": "Only allowed from the host PC."}, status_code=403)
+    return JSONResponse(await asyncio.to_thread(build_report))
 
 
 async def api_updates(request: Request):

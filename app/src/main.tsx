@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import './appearance.css';
 import App from './App';
+import { watchErrors } from './lib/report';
+
+watchErrors();
 import { teachSpelling } from './lib/spelling';
 
 teachSpelling();
