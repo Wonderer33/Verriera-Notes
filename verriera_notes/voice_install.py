@@ -42,7 +42,9 @@ class VoiceInstaller:
         return "amd" if hw.get("amdVramMb", 0) >= MIN_VRAM_MB and not (VOICE_HOME / "voice" / "amd").exists() else ""
 
     def status(self) -> Dict[str, Any]:
-        return {"offer": self.offer(), "state": self.state, "error": self.error}
+        # The Store and setup editions do not have this file, so Settings must not name it there.
+        script = (APP_ROOT / "Add Voice Recognition.cmd").is_file()
+        return {"offer": self.offer(), "state": self.state, "error": self.error, "script": script}
 
     def start(self) -> bool:
         with self._lock:

@@ -349,7 +349,7 @@ export interface WhisperStatus {
   hardware?: HardwareInfo;
   cloud?: CloudVoiceStatus;
   /** The speech add-on the Store edition can download from Settings. */
-  install?: { offer: '' | 'speech' | 'gpu' | 'amd'; state: 'idle' | 'running' | 'done' | 'failed'; error: string };
+  install?: { script?: boolean; offer: '' | 'speech' | 'gpu' | 'amd'; state: 'idle' | 'running' | 'done' | 'failed'; error: string };
 }
 
 export interface WhisperResult {

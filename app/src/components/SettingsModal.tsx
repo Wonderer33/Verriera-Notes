@@ -677,7 +677,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {tier === 'gpu' && cardMemory > 0 &&
                     ` (${(cardMemory / 1024).toLocaleString(localeOf(lang), { maximumFractionDigits: 1 })} GB VRAM)`}
                 </div>
-                {!!hw.amdName && !whisper.cards?.amd && !whisper.install?.offer && !whisper.gpu && (
+                {!!hw.amdName && !whisper.cards?.amd && whisper.install?.script && !whisper.gpu && (
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{t(lang, 'amdAddon').replace('{gpu}', () => hw.amdName || '')}</div>
                 )}
               </div>
