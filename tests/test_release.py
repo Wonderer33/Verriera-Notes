@@ -2552,6 +2552,48 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(run(unsure, spoken=("bg",)), "bg")
         self.assertEqual(heard, ["bg"])
 
+    def test_voice_listens_once_to_the_same_audio(self):
+        import numpy as np
+        from verriera_notes import voice
+        calls = []
+
+        class Engine:
+            def encode(self, features):
+                calls.append(1)
+                return len(calls)
+
+        model = voice._listening_once(Engine)()
+        clip = np.random.default_rng(1).random((80, 3000), np.float32)
+        shorter = clip.copy()
+        shorter[:, 480] = 0  # the frame faster-whisper leaves out when it writes the text
+        self.assertEqual([model.encode(clip), model.encode(clip)], [1, 2])  # nothing is kept between recordings
+        model.heard = []
+        self.assertEqual([model.encode(clip), model.encode(shorter), model.encode(clip * 0.5), model.encode(clip)], [3, 3, 4, 3])
+        for count, threads in ((2, 0), (4, 0), (8, 6), (16, 12), (64, 12), (None, 0)):
+            with patch.object(voice.os, "cpu_count", return_value=count):
+                self.assertEqual(voice.cpu_threads(), threads)
+
+    def test_one_spoken_language_needs_no_detection(self):
+        from types import SimpleNamespace
+        from verriera_notes import voice
+        asked = []
+
+        class Engine:
+            def transcribe(self, audio, language=None, **kwargs):
+                asked.append(language)
+                return [SimpleNamespace(text="ok", avg_logprob=-0.1)], SimpleNamespace(language=language, all_language_probs=[("en", 1.0)])
+
+        service = voice.WhisperService()
+        engine = Engine()
+        self.app["save_settings"]({"spokenLanguages": ["bg"]})
+        with patch.object(service, "available", return_value=True), patch.object(service, "_ensure", return_value=engine), \
+                patch.object(voice, "_probe_audio_duration", return_value=3.0), patch.object(voice, "decode_audio", return_value=[0.0] * 48000):
+            for model_name, language in (("small", "bg"), ("small.en", "en")):
+                asked.clear()
+                self.assertEqual(service.transcribe(b"x", "auto", model_name)["language"], language)
+                self.assertEqual(asked, [language])
+        self.assertIsNone(engine.heard)
+
     def test_voice_windows_and_language_switches(self):
         from types import SimpleNamespace
         rate = self.app["SAMPLE_RATE"]

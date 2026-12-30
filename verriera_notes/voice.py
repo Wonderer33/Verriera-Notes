@@ -181,6 +181,33 @@ def _join(audio, spans: Sequence[Span]):
     return np.concatenate([audio[start:end] for start, end in spans])
 
 
+def cpu_threads() -> int:
+    """Threads for speech on the processor. The engine's own choice (0) is 4 on every PC, however many it has."""
+    logical = os.cpu_count() or 4
+    return 0 if logical <= 4 else max(4, min(12, logical * 3 // 4))  # every thread at once is slower again
+
+
+def _listening_once(engine):
+    """The engine's model class, but audio it needs twice is heard once: to tell the language, then to write the text.
+
+    Listening is most of the work on a processor.
+    """
+    class Model(engine):
+        heard: Optional[List[Tuple[Any, Any]]] = None  # a list while one recording is transcribed
+
+        def encode(self, features):
+            for seen, output in self.heard or ():
+                # faster-whisper leaves out the last hundredth of a second only when it writes the text.
+                if seen.shape == features.shape and (seen != features).reshape(-1, seen.shape[-1]).any(axis=0).sum() <= 1:
+                    return output
+            output = super().encode(features)
+            if self.heard is not None and len(self.heard) < 12:  # up to about 8 MB each with a large model
+                self.heard.append((features, output))
+            return output
+
+    return Model
+
+
 def _language_probs(model, audio) -> Dict[str, float]:
     _, info = model.transcribe(audio, language=None)
     return {str(lang): float(p) for lang, p in (getattr(info, "all_language_probs", None) or [])}
@@ -349,6 +376,7 @@ class WhisperService:
         try:
             _add_cuda_dlls()
             from faster_whisper import WhisperModel
+            WhisperModel = _listening_once(WhisperModel)
             self._model = None
             local_only = model_name in self.installed_models()
             if self.cuda_available():
@@ -359,12 +387,14 @@ class WhisperService:
                     self._device = "cuda"
                 except Exception:
                     self._model = WhisperModel(
-                        model_name, device="cpu", compute_type="int8", local_files_only=local_only
+                        model_name, device="cpu", compute_type="int8", cpu_threads=cpu_threads(),
+                        local_files_only=local_only
                     )
                     self._device = "cpu"
             else:
                 self._model = WhisperModel(
-                    model_name, device="cpu", compute_type="int8", local_files_only=local_only
+                    model_name, device="cpu", compute_type="int8", cpu_threads=cpu_threads(),
+                    local_files_only=local_only
                 )
                 self._device = "cpu"
             self._model_name = model_name
@@ -444,6 +474,7 @@ class WhisperService:
 
         with self._lock:
             model = self._ensure(target_model)
+            model.heard = []
             auto = lang_arg is None
             share = 1.0
             detected = "en" if english_only else lang_arg
@@ -451,11 +482,14 @@ class WhisperService:
                 short = audio_seconds <= SHORT_CLIP_SECONDS
                 spans = [(0, len(audio))] if short else _speech_spans(audio)
                 others: List[str] = []
-                if auto and not english_only and spans:
+                if auto and not english_only and candidates and len(candidates) == 1:
+                    detected = candidates[0]  # The user speaks one language: there is nothing to tell apart.
+                elif auto and not english_only and spans:
                     totals: Dict[str, float] = {}
                     windows = []
                     sampled = 0
-                    for window in ([spans] if short else _windows(spans, LANGUAGE_SECONDS)):
+                    # Shorter windows only help to find a change of language. The others are the ones written below.
+                    for window in ([spans] if short else _windows(spans, LANGUAGE_SECONDS if mixed else WINDOW_SECONDS)):
                         sample = audio if short else _join(audio, window)
                         probs = _language_probs(model, sample)
                         windows.append((window, probs))
@@ -501,6 +535,8 @@ class WhisperService:
                     self._device = ""
                     raise RuntimeError(f"GPU transcription failed ({self._error}). Retry to try again.")
                 raise RuntimeError(f"Local transcription failed ({self._error}).")
+            finally:
+                model.heard = None
 
         return {
             "text": text,
