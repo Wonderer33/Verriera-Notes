@@ -24,6 +24,7 @@ interface DayScheduleProps {
   plan: PlanDraft | null;
   selected: number | null;
   onPlan: (plan: PlanDraft | null) => void;
+  /** Saves what is written and closes the form. */
   onAdd: () => void;
   onToggle: (index: number) => void;
   onSelect: (index: number) => void;
@@ -62,11 +63,38 @@ export const DaySchedule: React.FC<DayScheduleProps> = ({
   const blocks = React.useMemo(() => dayBlocks(items), [items]);
   const allDay = items.map((item, index) => ({ item, index })).filter(({ item }) => item.kind !== 'note' && !item.start);
   const y = (minutes: number) => minutes * HOUR / 60;
+  // Speech that is not text yet belongs to this form, so the form stays until the text is there.
+  const listening = () => !!form.current?.querySelector('.mic-btn.recording, .mic-btn.busy');
   const write = (start: string) => {
+    if (listening()) return;
+    if (plan) onAdd();
     setAt(start);
     setOpened((n) => n + 1);
-    onPlan({ start, title: plan?.title ?? '', kind: plan?.kind ?? kind });
+    onPlan({ start, title: '', kind: plan?.kind ?? kind });
   };
+
+  // A click anywhere else saves too. The hours do that themselves, because they open the next form.
+  const add = React.useRef(onAdd);
+  add.current = onAdd;
+  const writing = plan !== null;
+  React.useEffect(() => {
+    if (!writing) return;
+    let inside = false; // selecting text can end outside the form
+    const down = (e: PointerEvent) => { inside = !!form.current?.contains(e.target as Node); };
+    const click = (e: MouseEvent) => {
+      const target = e.target as Element;
+      const stay = inside || form.current?.contains(target) || target.closest?.('.cal-hour, .cal-allday-add') || listening();
+      inside = false;
+      // After the click has done its own work: saving disables buttons for a moment.
+      if (!stay) window.setTimeout(() => add.current());
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('click', click, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('click', click, true);
+    };
+  }, [writing]);
 
   const measure = () => {
     const el = box.current;
@@ -113,7 +141,7 @@ export const DaySchedule: React.FC<DayScheduleProps> = ({
   );
 
   const editor = plan && (
-    <form ref={form} className="cal-plan-form" style={plan.start ? { top: y(toMinutes(at || plan.start)) } : undefined}
+    <form key={opened} ref={form} className="cal-plan-form" style={plan.start ? { top: y(toMinutes(at || plan.start)) } : undefined}
       onSubmit={(e) => { e.preventDefault(); onAdd(); }}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onPlan(null); } }}>
       {plan.start && (

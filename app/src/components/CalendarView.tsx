@@ -96,7 +96,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [allDay, setAllDay] = React.useState(true);
   const pendingKind = React.useRef(initialKind);
   const titleRef = React.useRef<HTMLInputElement>(null);
-  const [plan, setPlan] = React.useState<PlanDraft | null>(null);
+  const [plan, showPlan] = React.useState<PlanDraft | null>(null);
+  const planNow = React.useRef<PlanDraft | null>(null);
+  const setPlan = (next: PlanDraft | null) => { planNow.current = next; showPlan(next); };
+  // The open day as last saved. Saves run one after the other, each on the result of the one before.
+  const book = React.useRef<{ day: DailyNote | null }>({ day: null });
+  const queue = React.useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = React.useRef(0);
   const [selected, setSelected] = React.useState<number | null>(null);
   const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
   const closeMenu = React.useCallback(() => setMenu(null), []);
@@ -138,12 +144,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const ready = daily?.date === selectedDate;
   React.useEffect(() => {
     let current = true;
+    const mine = book.current = { day: null as DailyNote | null };
     setDaily(null);
     setIncludeEntries(false);
     api
       .getDaily(selectedDate)
       .then((d) => {
         if (!current) return;
+        mine.day = d;
         setDaily(d);
         resetDraft();
         setPlan(null);
@@ -155,7 +163,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         }
       })
       .catch((err) => { if (current) onToast(err.message); });
-    return () => { current = false; };
+    return () => {
+      current = false;
+      void addPlanNow.current(); // another day or another page: keep what was written here
+    };
   }, [selectedDate]);
 
   const items = React.useMemo(() => ready ? readItems(daily) : [], [daily, ready]);
@@ -166,8 +177,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     const field = key as keyof CalendarItem;
     return draft[field] !== original?.[field];
   });
-  const dirty = draftDirty || Boolean(plan?.title.trim());
-  const canDiscard = async (unsaved = dirty) => !unsaved || appConfirm({
+  const canDiscard = async (unsaved = draftDirty) => !unsaved || appConfirm({
     title: t(lang, 'calDiscard'), message: selectedDate, cancelText: t(lang, 'cancel'),
   });
   const selectDay = async (date: string) => {
@@ -177,40 +187,53 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const canSave = ready && !saving && !invalidTime && (allDay || draft.start !== '') &&
     Boolean(draft.title.trim() || (draft.kind === 'note' && draft.body.trim()));
 
-  const persist = async (next: CalendarItem[], reset = true) => {
-    if (!ready || saving) return false;
+  const persist = (change: (items: CalendarItem[]) => CalendarItem[], reset = true): Promise<boolean> => {
+    const mine = book.current;
+    waiting.current++;
     setSaving(true);
+    const run = queue.current.then(() => saveChange(mine, change, reset)).finally(() => { if (!--waiting.current) setSaving(false); });
+    queue.current = run;
+    return run;
+  };
+  const saveChange = async (mine: { day: DailyNote | null }, change: (items: CalendarItem[]) => CalendarItem[], reset: boolean) => {
+    if (!mine.day) return false;
     try {
-      const saved = await saveCalendarItems(daily, next);
+      const saved = await saveCalendarItems(mine.day, change(readItems(mine.day)));
       if (!saved) {
         onToast(t(lang, 'calChanged'));
         return false;
       }
       const { stats, ...data } = saved;
-      setDaily(prev => prev?.date === data.date ? data : prev);
+      mine.day = data;
+      if (book.current === mine) setDaily(data);
       if (reset) resetDraft();
       if (stats) onStatsChange?.(stats);
       return true;
     } catch (err: any) {
       onToast(err.message);
       return false;
-    } finally {
-      setSaving(false);
     }
   };
 
   const toggle = async (index: number) => {
     const done = !items[index].done;
     // Keep an open edit of the same task in step, so saving it does not undo the tick.
-    if (await persist(items.map((x, i) => i === index ? { ...x, done } : x), false) && editing === index) setDraft((d) => ({ ...d, done }));
+    if (await persist((list) => list.map((x, i) => i === index ? { ...x, done } : x), false) && editing === index) setDraft((d) => ({ ...d, done }));
   };
 
   const addPlan = async () => {
+    const plan = planNow.current;
     const title = plan?.title.trim();
+    setPlan(null);
     if (!plan || !title) return;
+    const mine = book.current;
     const end = plan.kind === 'event' && plan.start ? toTime(toMinutes(plan.start) + 60) : '';
-    if (await persist([...items, { ...emptyItem, kind: plan.kind, title, start: plan.start, end }], false)) setPlan(null);
+    const saved = await persist((list) => [...list, { ...emptyItem, kind: plan.kind, title, start: plan.start, end }], false);
+    // Not saved: show the text again, unless something else is being written by now.
+    if (!saved && book.current === mine && !planNow.current?.title.trim()) setPlan(plan);
   };
+  const addPlanNow = React.useRef(addPlan);
+  addPlanNow.current = addPlan;
 
   const select = (index: number) => {
     setSelected(selected === index ? null : index);
@@ -228,7 +251,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       danger: true, confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel') });
   };
   const removeItem = async (index: number) => {
-    if (await confirmDelete(selectedDate, displayItems[index]) && await persist(items.filter((_, i) => i !== index), false)) setSelected(null);
+    if (await confirmDelete(selectedDate, displayItems[index]) && await persist((list) => list.filter((_, i) => i !== index), false)) setSelected(null);
   };
 
   /** Ticks or deletes a task of the open-tasks list, which can be on another day. */
@@ -264,9 +287,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       if (item.title === original.title) item.title = items[editing].title;
       if (item.body === original.body) item.body = items[editing].body;
     }
-    const next = [...items];
-    next[editing ?? items.length] = item;
-    persist(next);
+    void persist((list) => editing === null ? [...list, item] : list.map((x, i) => i === editing ? item : x));
   };
 
   const dayMemos = React.useMemo(
@@ -303,7 +324,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         resetDraft();
         setPlan(null);
         setSelected(null);
-        setDaily((prev) => (prev ? { ...prev, focus: '', body: '' } : prev));
+        if (book.current.day) setDaily(book.current.day = { ...book.current.day, focus: '', body: '' });
       }
       const label = clearModal === 'day' ? selectedDate : `${weekDates[0]} – ${weekDates[6]}`;
       onToast(
