@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -50,8 +51,15 @@ namespace VerrieraNotesLauncher
                 string root = ResolveRoot();
                 if (!createdNew)
                 {
-                    // Already running in the tray: just open the app window again.
-                    if (IsServerUp()) OpenAppWindow(Url);
+                    // Already running in the tray, or still starting after an earlier double-click: show its window.
+                    Stopwatch waited = Stopwatch.StartNew();
+                    bool up = IsServerUp();
+                    while (!up && waited.ElapsedMilliseconds < 30000)
+                    {
+                        Thread.Sleep(250);
+                        up = IsServerUp();
+                    }
+                    if (up) OpenAppWindow(Url);
                     else OpenDefaultBrowser(Url);
                     return;
                 }
@@ -165,7 +173,30 @@ namespace VerrieraNotesLauncher
             return null;
         }
 
+        // Shows the app window that is already open, or opens one.
         public static void OpenAppWindow(string url)
+        {
+            // One at a time, so a second double-click finds the window that the first one is still opening.
+            using (Mutex opening = new Mutex(false, MutexName + Port + "_window"))
+            {
+                bool mine;
+                try { mine = opening.WaitOne(20000); }
+                catch (AbandonedMutexException) { mine = true; }
+                try
+                {
+                    if (AppWindow.Show()) return;
+                    HashSet<IntPtr> before = AppWindow.FindAll();
+                    if (StartAppWindow(url)) AppWindow.MarkNew(before);
+                }
+                finally
+                {
+                    if (mine) opening.ReleaseMutex();
+                }
+            }
+        }
+
+        // False when it opened as an ordinary browser tab instead.
+        private static bool StartAppWindow(string url)
         {
             try
             {
@@ -179,7 +210,7 @@ namespace VerrieraNotesLauncher
                         UseShellExecute = false
                     };
                     Process.Start(psi);
-                    return;
+                    return true;
                 }
             }
             catch
@@ -187,6 +218,7 @@ namespace VerrieraNotesLauncher
                 // Fall back to default browser below.
             }
             OpenDefaultBrowser(url);
+            return false;
         }
 
         public static void OpenDefaultBrowser(string url)
@@ -196,6 +228,70 @@ namespace VerrieraNotesLauncher
                 Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
             }
             catch { }
+        }
+    }
+
+    // The app window belongs to Chrome or Edge, so it is recognized by a mark this launcher puts on it. The mark
+    // stays until the window closes, and has the port in its name because each edition has its own window.
+    internal static class AppWindow
+    {
+        private static readonly string Mark = "VerrieraNotesWindow" + Program.Port;
+        private const int RestoreWindow = 9;
+
+        private delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
+
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder text, int size);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr window, string name);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SetProp(IntPtr window, string name, IntPtr value);
+
+        // Browser windows with only this app in them. An ordinary window also has the browser's name in its title.
+        public static HashSet<IntPtr> FindAll()
+        {
+            HashSet<IntPtr> found = new HashSet<IntPtr>();
+            EnumWindows(delegate(IntPtr window, IntPtr param)
+            {
+                StringBuilder text = new StringBuilder(64);
+                if (!IsWindowVisible(window)) return true;
+                GetClassName(window, text, text.Capacity);
+                if (!text.ToString().StartsWith("Chrome_WidgetWin", StringComparison.Ordinal)) return true;
+                GetWindowText(window, text, text.Capacity);
+                if (text.ToString() == "Verriera Notes") found.Add(window);
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        // Brings the marked window to the front. False when there is none.
+        public static bool Show()
+        {
+            foreach (IntPtr window in FindAll())
+            {
+                if (GetProp(window, Mark) == IntPtr.Zero) continue;
+                if (IsIconic(window)) ShowWindowAsync(window, RestoreWindow);
+                SetForegroundWindow(window);
+                return true;
+            }
+            return false;
+        }
+
+        // Marks the window that opens now. Until its page loads, the title is the address.
+        public static void MarkNew(HashSet<IntPtr> before)
+        {
+            Stopwatch waited = Stopwatch.StartNew();
+            while (waited.ElapsedMilliseconds < 15000)
+            {
+                foreach (IntPtr window in FindAll())
+                {
+                    if (!before.Contains(window) && SetProp(window, Mark, new IntPtr(1))) return;
+                }
+                Thread.Sleep(150);
+            }
         }
     }
 
