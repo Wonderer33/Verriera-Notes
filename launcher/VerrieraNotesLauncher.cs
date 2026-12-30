@@ -135,6 +135,14 @@ namespace VerrieraNotesLauncher
             return IsServerUp(Port);
         }
 
+        // The ports of the other editions: setup, standalone ZIP and Store.
+        private static readonly string[] OtherPorts = Array.FindAll(new[] { "4177", ZipPort, "4197" }, delegate(string p) { return p != Port; });
+
+        public static bool OtherEditionUp()
+        {
+            return Array.Exists(OtherPorts, IsServerUp);
+        }
+
         private static bool IsServerUp(string port)
         {
             try
@@ -232,10 +240,11 @@ namespace VerrieraNotesLauncher
     }
 
     // The app window belongs to Chrome or Edge, so it is recognized by a mark this launcher puts on it. The mark
-    // stays until the window closes, and has the port in its name because each edition has its own window.
+    // stays until the window closes, and holds the port because each edition has its own window and notes.
     internal static class AppWindow
     {
-        private static readonly string Mark = "VerrieraNotesWindow" + Program.Port;
+        private const string Mark = "VerrieraNotesWindow";
+        private static readonly IntPtr Ours = new IntPtr(int.Parse(Program.Port));
         private const int RestoreWindow = 9;
 
         private delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
@@ -267,17 +276,28 @@ namespace VerrieraNotesLauncher
             return found;
         }
 
-        // Brings the marked window to the front. False when there is none.
+        // Brings the open window to the front. False when there is none.
         public static bool Show()
         {
+            IntPtr open = IntPtr.Zero;
+            IntPtr unmarked = IntPtr.Zero;
             foreach (IntPtr window in FindAll())
             {
-                if (GetProp(window, Mark) == IntPtr.Zero) continue;
-                if (IsIconic(window)) ShowWindowAsync(window, RestoreWindow);
-                SetForegroundWindow(window);
-                return true;
+                IntPtr mark = GetProp(window, Mark);
+                if (mark == Ours) open = window;
+                else if (mark == IntPtr.Zero && unmarked == IntPtr.Zero) unmarked = window;
             }
-            return false;
+            // Opened by an older launcher, or brought back by the browser after a restart. It is ours unless
+            // another edition runs too: its window looks the same.
+            if (open == IntPtr.Zero && unmarked != IntPtr.Zero && !Program.OtherEditionUp())
+            {
+                open = unmarked;
+                SetProp(open, Mark, Ours);
+            }
+            if (open == IntPtr.Zero) return false;
+            if (IsIconic(open)) ShowWindowAsync(open, RestoreWindow);
+            SetForegroundWindow(open);
+            return true;
         }
 
         // Marks the window that opens now. Until its page loads, the title is the address.
@@ -288,7 +308,7 @@ namespace VerrieraNotesLauncher
             {
                 foreach (IntPtr window in FindAll())
                 {
-                    if (!before.Contains(window) && SetProp(window, Mark, new IntPtr(1))) return;
+                    if (!before.Contains(window) && SetProp(window, Mark, Ours)) return;
                 }
                 Thread.Sleep(150);
             }
