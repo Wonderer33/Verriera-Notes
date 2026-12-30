@@ -479,6 +479,8 @@ export interface BootstrapData {
   newVault?: { edition: 'standalone' | 'setup'; otherVault: string } | null;
   /** Where this edition gets its updates. Null on a phone. */
   updates?: 'github' | 'store' | null;
+  /** False on the PC until a phone or another computer connects. Null on a phone. */
+  deviceConnected?: boolean | null;
   screenPenAvailable: boolean;
 }
 

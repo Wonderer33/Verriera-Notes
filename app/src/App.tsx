@@ -280,7 +280,8 @@ export function App() {
   });
   const [penActive, setPenActive] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
-  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState<boolean | 'phone'>(false);
+  const [deviceConnected, setDeviceConnected] = React.useState<BootstrapData['deviceConnected']>(null);
   const [shareOpen, setShareOpen] = React.useState(false);
   const [droppedPack, setDroppedPack] = React.useState<any | null>(null);
   const [pendingMemoForCanvas, setPendingMemoForCanvas] = React.useState<Memo | null>(null);
@@ -538,6 +539,7 @@ export function App() {
     setOtherWriter(data.otherWriter || null);
     setNewVault(data.newVault || null);
     setUpdates(data.updates || null);
+    setDeviceConnected(data.deviceConnected ?? null);
     setScreenPenAvailable(data.screenPenAvailable);
     await saveSnapshot({
       scopeId: scope.scopeId,
@@ -2079,7 +2081,12 @@ export function App() {
               title={t(lang, syncing ? 'syncing' : 'sync')}
               aria-label={t(lang, syncing ? 'syncing' : 'sync')}
               disabled={syncing}
-              onClick={() => handleSync({ force: true })}
+              onClick={() => {
+                // With no phone or laptop connected yet, show how to connect one.
+                const setup = deviceConnected === false;
+                if (setup) { setMobileMenuOpen(false); setSettingsOpen('phone'); }
+                void handleSync({ force: true, silent: setup });
+              }}
             >
               <RefreshCw size={15} className={syncing ? 'spin' : ''} />
               {pendingSyncCount > 0 && <span className="sync-count">{pendingSyncCount}</span>}
@@ -2941,7 +2948,8 @@ export function App() {
       {/* Settings Modal */}
       <SettingsModal
         appearance={appearance}
-        open={settingsOpen}
+        open={!!settingsOpen}
+        showPhone={settingsOpen === 'phone'}
         confirmStreamDelete={confirmStreamDelete}
         onConfirmStreamDeleteChange={confirm => {
           try {

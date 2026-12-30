@@ -70,6 +70,8 @@ function StoragePanel({ lang, host }: { lang: UILanguage; host: boolean }) {
 interface SettingsModalProps {
   appearance: ReturnType<typeof useAppearance>;
   open: boolean;
+  /** Opened to connect a device: start at the phone section. */
+  showPhone?: boolean;
   confirmStreamDelete: boolean;
   onConfirmStreamDeleteChange: (confirm: boolean) => void;
   filterByDate: boolean;
@@ -121,6 +123,7 @@ function loadOpenSections(): Record<SectionKey, boolean> {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  showPhone,
   appearance,
   confirmStreamDelete,
   onConfirmStreamDeleteChange,
@@ -162,6 +165,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return next;
     });
   };
+
+  const phoneSection = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (open && showPhone) setOpenSec((prev) => ({ ...prev, phone: true }));
+  }, [open, showPhone]);
+  React.useEffect(() => {
+    // Again when the address arrives, because the sections above can still change height.
+    if (open && showPhone) phoneSection.current?.scrollIntoView({ block: 'start' });
+  }, [open, showPhone, openSec.phone, !!phoneInfo]);
+
+  // After the switch is turned on, the server has to restart. The QR code then appears by itself.
+  const awaitingPhone = open && !!settings.lanAccess && !!phoneInfo && !phoneInfo.listening && !phoneInfo.configError;
+  React.useEffect(() => {
+    if (!awaitingPhone) return;
+    const timer = window.setInterval(() => { api.phoneInfo().then(setPhoneInfo, () => {}); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [awaitingPhone]);
 
   const installing = whisper.install?.state === 'running';
   // The download goes on when Settings is closed; opening it again picks the progress up.
@@ -695,7 +715,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Phone Access (Local Wi-Fi) (collapsible + on/off switch + setup guide) */}
-          <div className="settings-section">
+          <div className="settings-section" ref={phoneSection}>
             <div className="settings-sec-head-wrap">
               <button type="button" className="settings-sec-head" onClick={() => toggleSec('phone')}>
                 {openSec.phone ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -749,27 +769,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 ) : (
                   <>
+                    <div className="phone-guide-title">{t(lang, 'phoneGuideTitle')}</div>
+                    <div className="settings-row-help">{t(lang, 'phoneSyncIntro')}</div>
                     <div className="phone-guide-box">
-                      <div className="phone-guide-title">
-                        {!isHttps ? t(lang, 'phoneGuideTitle') : phoneInfo!.url.includes('.ts.net') ? 'Tailscale · HTTPS' : 'HTTPS'}
-                      </div>
+                      <div className="phone-guide-title">1. Wi-Fi</div>
                       {isHttps ? (
-                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>{t(lang, 'privatePhoneGuide')}</div>
+                        <div className="settings-row-help">{t(lang, 'phoneWifiOff')}</div>
                       ) : (
                         <ol className="phone-steps">
                           {(['phoneStep1', 'phoneStep2', 'phoneStep3', 'phoneStep4'] as const).map((step) => <li key={step}>{t(lang, step)}</li>)}
                         </ol>
                       )}
                     </div>
-                    {caps.secureContext && !isStandalone && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                        {canInstallPwa && onInstallPwa ? (
-                          <button type="button" className="btn btn-primary" style={{ height: 30, fontSize: 12 }} onClick={onInstallPwa}>
-                            <Smartphone size={13} /> {t(lang, 'installApp')}
-                          </button>
-                        ) : (
-                          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{t(lang, 'installAppHint')}</span>
-                        )}
+                    {isHttps && (
+                      <div className="phone-guide-box">
+                        <div className="phone-guide-title">2. {phoneInfo!.url.includes('.ts.net') ? 'Tailscale · HTTPS' : 'HTTPS'}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>{t(lang, 'privatePhoneGuide')}</div>
                       </div>
                     )}
 
@@ -802,6 +817,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </div>
                           </div>
                         </div>
+                      </div>
+                    )}
+
+                    {caps.secureContext && !isStandalone && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                        {canInstallPwa && onInstallPwa ? (
+                          <button type="button" className="btn btn-primary" style={{ height: 30, fontSize: 12 }} onClick={onInstallPwa}>
+                            <Smartphone size={13} /> {t(lang, 'installApp')}
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{t(lang, 'installAppHint')}</span>
+                        )}
                       </div>
                     )}
 

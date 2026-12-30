@@ -128,6 +128,8 @@ async def api_bootstrap(request: Request):
         "newVault": _new_vault_info(settings) if _is_loopback(request) else None,
         # Where this edition gets its updates. A phone uses the PC's app, so it has nothing to update.
         "updates": ("store" if STORE_EDITION else "github") if _is_loopback(request) else None,
+        # Null on a phone. Without a device there is nothing to sync, so the Sync button shows how to connect one.
+        "deviceConnected": (bool(settings.get("lanAccess")) and security.device_connected()) if _is_loopback(request) else None,
         "screenPenAvailable": bool(SCREENPEN_EXE and SCREENPEN_EXE.is_file()),
     })
 

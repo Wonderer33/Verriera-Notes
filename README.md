@@ -225,6 +225,8 @@ On Android Chrome/Brave and iOS Safari over ordinary HTTP LAN addresses:
 - Never forward an external proxy to the privileged desktop port (`4177` / `4187`). Forward only to the dedicated phone listener (`4188`).
 - For mode 2, put the address phones open, such as `notes.example.home:8443`, in `phone-https.txt` (leave out the port if it is 443), then restart. The proxy must run on this PC and pass the original `Host` header on. Port 4188 is open only while this file exists. A mistake in the file turns phone access off and Settings says so.
 
+**The easy way to start:** press **Sync** at the top left. Until a device is connected, it opens the steps for connecting one. Your notes stay on the PC: a phone or laptop opens them in its browser, so do not install the app there too.
+
 ### If the phone does not connect
 
 1. After turning on Phone Access, restart Verriera: right-click its icon near the clock and choose **Restart Server**. The QR code appears only when the PC is ready for it.

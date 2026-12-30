@@ -129,6 +129,24 @@ def _rotate_lan_auth() -> Dict[str, str]:
     return auth
 
 
+def device_connected() -> bool:
+    """Whether a phone or another computer has used the current PIN. A new PIN disconnects them all."""
+    try:
+        return bool(_read_identity(LAN_AUTH_FILE).get("connected"))
+    except OSError:
+        return True  # locked for a moment: do not send the user through the setup again
+
+
+def note_device_connected() -> None:
+    try:
+        auth = _read_identity(LAN_AUTH_FILE)
+        if auth.get("token") and not auth.get("connected"):
+            write_text_atomic(LAN_AUTH_FILE, json.dumps({**auth, "connected": True}, indent=2))
+            bump_revision()  # The open page on the PC learns it with its next check.
+    except OSError:
+        pass  # The next sync of the device tries again.
+
+
 def _is_loopback(request: Request) -> bool:
     if request.scope.get("verriera_phone"):
         return False

@@ -28,6 +28,7 @@ from ..security import (
     _rotate_lan_auth,
     get_scope_info,
     lan_addresses,
+    note_device_connected,
 )
 from ..settings import load_settings
 from ..web_fetch import _http_get_text
@@ -46,6 +47,7 @@ def _remember_device(resp: JSONResponse, request: Request) -> None:
         samesite="lax",
         path="/",
     )
+    note_device_connected()
 
 
 async def api_auth_status(request: Request):

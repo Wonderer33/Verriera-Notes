@@ -1161,6 +1161,34 @@ class ReleaseTests(unittest.TestCase):
         self.app["_rotate_lan_auth"]()
         self.assertEqual(status("/api/memos", remote, cookie=cookie), 401)
 
+    def test_sync_knows_when_no_device_is_connected(self):
+        def ask(name, host, cookies=None):
+            req = Request({"pin": self.app["_load_lan_auth"]()["pin"]}, method="GET")
+            req.client = type("C", (), {"host": host})()
+            req.cookies = cookies or {}
+            return json.loads(asyncio.run(self.app[name](req)).body)
+
+        def connected(host="127.0.0.1"):
+            return ask("api_bootstrap", host)["deviceConnected"]
+
+        self.app["save_settings"]({"lanAccess": True})
+        self.assertIs(connected(), False)
+        ask("api_auth_status", "127.0.0.1")
+        ask("api_auth_status", "192.0.2.7", {"verriera_notes_lan": "wrong"})
+        self.assertIs(connected(), False)
+        before = self.app["_load_lan_auth"]()
+        ask("api_auth_pair", "192.0.2.7")
+        self.assertIs(connected(), True)
+        self.assertEqual(self.app["_load_lan_auth"](), before)
+        self.assertIsNone(connected("192.0.2.7"))
+        # A new PIN disconnects every device. One paired before this was recorded counts from its next sync.
+        token = self.app["_rotate_lan_auth"]()["token"]
+        self.assertIs(connected(), False)
+        ask("api_auth_status", "192.0.2.7", {"verriera_notes_lan": token})
+        self.assertIs(connected(), True)
+        self.app["save_settings"]({"lanAccess": False})
+        self.assertIs(connected(), False)
+
     def test_private_phone_listener(self):
         from starlette.requests import Request as HTTPRequest
         from starlette.responses import Response
