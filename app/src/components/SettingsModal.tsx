@@ -621,6 +621,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
               {t(lang, 'winHTip')}
             </div>
+
+            {/* What this PC can do for voice */}
+            {hw && (
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: hw.tier === 'gpu' ? 'rgba(52,201,139,0.08)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.08)' : 'rgba(56,189,248,0.08)',
+                  border: `1px solid ${hw.tier === 'gpu' ? 'rgba(52,201,139,0.28)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.28)' : 'rgba(56,189,248,0.28)'}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
+                    <Cpu size={14} /> {t(lang, 'hardwareProfile')}: {t(lang, HARDWARE[hw.tier][0])}
+                  </span>
+                  <span className="memo-badge" style={{ color: 'var(--text-primary)' }}>
+                    {t(lang, 'activeVoice')}: {badge}
+                  </span>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  {t(lang, HARDWARE[hw.tier][1])
+                    .replace('{gpu}', () => hw.gpuName || 'CUDA GPU')
+                    .replace('{cores}', String(hw.cpuCores))
+                    .replace('{ram}', hw.ramGb ? hw.ramGb.toLocaleString(localeOf(lang)) : '?')}
+                  {hw.tier === 'gpu' && hw.gpuVramMb > 0 &&
+                    ` (${(hw.gpuVramMb / 1024).toLocaleString(localeOf(lang), { maximumFractionDigits: 1 })} GB VRAM)`}
+                </div>
+              </div>
+            )}
               </div>
             )}
           </div>
@@ -902,38 +934,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
           </div>
-
-          {/* Adaptive Hardware Tier Card */}
-          {hw && (
-            <div
-              style={{
-                padding: 12,
-                borderRadius: 10,
-                background: hw.tier === 'gpu' ? 'rgba(52,201,139,0.08)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.08)' : 'rgba(56,189,248,0.08)',
-                border: `1px solid ${hw.tier === 'gpu' ? 'rgba(52,201,139,0.28)' : hw.tier === 'balanced' ? 'rgb(var(--accent-rgb) / 0.28)' : 'rgba(56,189,248,0.28)'}`,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
-                  <Cpu size={14} /> {t(lang, 'hardwareProfile')}: {t(lang, HARDWARE[hw.tier][0])}
-                </span>
-                <span className="memo-badge" style={{ color: 'var(--text-primary)' }}>
-                  {t(lang, 'activeVoice')}: {badge}
-                </span>
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                {t(lang, HARDWARE[hw.tier][1])
-                  .replace('{gpu}', () => hw.gpuName || 'CUDA GPU')
-                  .replace('{cores}', String(hw.cpuCores))
-                  .replace('{ram}', hw.ramGb ? hw.ramGb.toLocaleString(localeOf(lang)) : '?')}
-                {hw.tier === 'gpu' && hw.gpuVramMb > 0 &&
-                  ` (${(hw.gpuVramMb / 1024).toLocaleString(localeOf(lang), { maximumFractionDigits: 1 })} GB VRAM)`}
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>
