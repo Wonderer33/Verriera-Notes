@@ -401,6 +401,7 @@ export interface Settings {
   uiLanguage: UILanguage;
   newVaultNotice?: boolean;
   richLinkPreviews?: boolean;
+  updateCheck?: boolean;
   startupScreen?: ActiveView;
   lanAccess?: boolean;
   homeConfig?: HomeConfig;
@@ -476,6 +477,8 @@ export interface BootstrapData {
   otherWriter?: { device: string; lastSeen: string } | null;
   // Set on the host PC while the app runs on a vault it just created.
   newVault?: { edition: 'standalone' | 'setup'; otherVault: string } | null;
+  /** Where this edition gets its updates. Null on a phone. */
+  updates?: 'github' | 'store' | null;
   screenPenAvailable: boolean;
 }
 

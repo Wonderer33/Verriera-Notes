@@ -346,6 +346,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   launchScreenPen: () => req<{ ok: boolean; path: string }>('/api/screenpen/launch', { method: 'POST' }),
+  latestVersion: () => req<{ latest: string }>('/api/updates', { method: 'POST' }),
   openVault: (channel?: string) =>
     req<{ ok: boolean; path: string }>('/api/vault/open', {
       method: 'POST',

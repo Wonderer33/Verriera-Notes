@@ -50,6 +50,28 @@ async function test() {
   assert.equal(ids(order.dropCategory(doc, 'a', 'c', 'after'), 'categories'), 'b c a');
   assert.equal(order.dropCategory(doc, 'a', 'b', 'before'), null);
 
+  // New version notice: numbers are compared, GitHub is asked once a day, and a closed notice stays closed.
+  const kept = new Map();
+  const hadStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true,
+    value: { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) } });
+  const updates = load('lib/updates.ts', { '../../package.json': { version: '2.0.9' } });
+  assert.deepEqual([['2.0.10', '2.0.9'], ['2.1', '2.0.9'], ['2.0.9', '2.0.9'], ['2.0.0', '2.0'], ['1.9.9', '2.0.0']]
+    .map(([a, b]) => updates.isNewer(a, b)), [true, true, false, false, false]);
+  let asked = 0;
+  const answer = latest => async () => { asked++; return { latest }; };
+  await assert.rejects(updates.findUpdate(async () => { throw new Error('offline'); }));
+  assert.equal(await updates.findUpdate(answer('2.0.10')), '2.0.10');
+  assert.equal(await updates.findUpdate(answer('2.0.11')), '2.0.10');
+  assert.equal(asked, 1);
+  updates.closeUpdate('2.0.10');
+  assert.equal(await updates.findUpdate(answer('2.0.10')), '');
+  assert.equal(await updates.findUpdate(answer('2.0.10'), true), '2.0.10');
+  kept.set('verriera.latestVersion', JSON.stringify({ at: Date.now() - 25 * 3600e3, latest: '2.0.10' }));
+  assert.equal(await updates.findUpdate(answer('2.0.11')), '2.0.11');
+  assert.equal(await updates.findUpdate(answer('2.0.11'), false, '2.0.11'), '');
+  if (hadStorage) Object.defineProperty(globalThis, 'localStorage', hadStorage); else delete globalThis.localStorage;
+
   // Stream formatting: buttons and shortcuts wrap or unwrap the selection, or change whole lines.
   const keys = load('lib/keys.ts');
   const tf = load('lib/textFormat.ts', { './keys': keys });

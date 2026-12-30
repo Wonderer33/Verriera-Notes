@@ -22,7 +22,7 @@ from .api.docs import (
 )
 from .api.storage import api_checks, api_storage, lifespan
 from .api.share import api_room_import, api_room_preview, api_share_export, api_share_import
-from .api.system import api_auth_pair, api_auth_status, api_open_link, api_phone_info, api_phone_regenerate_pin, api_shutdown
+from .api.system import api_auth_pair, api_auth_status, api_open_link, api_phone_info, api_phone_regenerate_pin, api_shutdown, api_updates
 from .api.vault import (
     api_attachment,
     api_bootstrap,
@@ -147,6 +147,7 @@ routes = [
     Route("/api/auth/pair", api_auth_pair, methods=["POST"]),
     Route("/api/phone/info", api_phone_info, methods=["GET"]),
     Route("/api/phone/regenerate-pin", api_phone_regenerate_pin, methods=["POST"]),
+    Route("/api/updates", api_updates, methods=["POST"]),
     Route("/api/shutdown", api_shutdown, methods=["POST"]),
     Route("/api/screenpen/ink", api_screenpen_ink, methods=["GET", "PUT"]),
     Route("/api/screenpen/launch", api_launch_screenpen, methods=["POST"]),

@@ -1,5 +1,6 @@
 import { flushHabits, overlayHabits } from './lib/habits';
 import { overlayRooms } from './lib/rooms';
+import { closeUpdate, findUpdate, RELEASE_PAGE } from './lib/updates';
 import { starterRooms, starterMemo, starterNote, starterBoard, originalMemoPatch } from './lib/starter';
 import React from 'react';
 import {
@@ -34,6 +35,7 @@ import {
 } from 'lucide-react';
 import type {
   ActiveView,
+  BootstrapData,
   CanvasSummary,
   Category,
   Channel,
@@ -233,6 +235,8 @@ export function App() {
   const [whisper, setWhisper] = React.useState<WhisperStatus>(DEFAULT_WHISPER);
   const [vaultPath, setVaultPath] = React.useState('');
   const [otherWriter, setOtherWriter] = React.useState<{ device: string; lastSeen: string } | null>(null);
+  const [updates, setUpdates] = React.useState<BootstrapData['updates']>(null);
+  const [newVersion, setNewVersion] = React.useState('');
   const [newVault, setNewVault] = React.useState<{ edition: 'standalone' | 'setup'; otherVault: string } | null>(null);
   const [screenPenAvailable, setScreenPenAvailable] = React.useState(false);
 
@@ -533,6 +537,7 @@ export function App() {
     setVaultPath(data.vaultPath);
     setOtherWriter(data.otherWriter || null);
     setNewVault(data.newVault || null);
+    setUpdates(data.updates || null);
     setScreenPenAvailable(data.screenPenAvailable);
     await saveSnapshot({
       scopeId: scope.scopeId,
@@ -883,6 +888,25 @@ export function App() {
 
   const settingsTurn = React.useRef(0);
   const settingsSave = React.useRef<Promise<unknown>>(Promise.resolve());
+  React.useEffect(() => {
+    if (updates !== 'github' || !settings.updateCheck) return;
+    // The app can stay open for days. A failed check is tried again an hour later.
+    const check = () => { findUpdate(api.latestVersion).then(setNewVersion, () => {}); };
+    check();
+    const timer = window.setInterval(check, 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [updates, settings.updateCheck]);
+
+  const handleCheckUpdates = async () => {
+    try {
+      const found = await findUpdate(api.latestVersion, true);
+      setNewVersion(found);
+      showToast(found ? t(lang, 'updateAvailable').replace('{version}', found) : t(lang, 'updateNone'));
+    } catch {
+      showToast(t(lang, 'updateFailed'));
+    }
+  };
+
   const handleUpdateSettings = async (patch: Partial<Settings>) => {
     const scopeId = activeScopeRef.current?.scopeId;
     setSettings((s) => ({ ...s, ...patch }));
@@ -2355,6 +2379,15 @@ export function App() {
             </button>
           </div>
         )}
+        {newVersion && (
+          <div className="queue-warning new-vault-notice" role="status">
+            <strong>{t(lang, 'updateAvailable').replace('{version}', newVersion)}</strong>
+            <a className="btn" href={RELEASE_PAGE} target="_blank" rel="noopener noreferrer">{t(lang, 'updateOpen')}</a>
+            <button type="button" className="btn" onClick={() => { closeUpdate(newVersion); setNewVersion(''); }}>
+              {t(lang, 'newVaultDismiss')}
+            </button>
+          </div>
+        )}
         {updateStrip}
         {offlineStrip}
         {recovery}
@@ -2929,6 +2962,8 @@ export function App() {
         screenPenAvailable={screenPenAvailable}
         canInstallPwa={Boolean(installPrompt)}
         isStandalone={isStandalone}
+        updates={updates}
+        onCheckUpdates={handleCheckUpdates}
         onInstallPwa={() => void handleInstallPwa()}
         onClose={() => setSettingsOpen(false)}
         onSave={handleUpdateSettings}

@@ -1,6 +1,8 @@
 """HTTP handlers for phone pairing, PIN rotation and the launcher's shutdown request."""
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import re
 import time
@@ -9,6 +11,7 @@ from typing import Any, Optional
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from ..config import LATEST_RELEASE_URL, STORE_EDITION
 from ..security import (
     _detect_lan_ip,
     MAX_WRONG_PINS_PER_HOUR,
@@ -24,6 +27,7 @@ from ..security import (
     lan_addresses,
 )
 from ..settings import load_settings
+from ..web_fetch import _http_get_text
 
 # Set by server.py when this run opened the phone listener. The switch in Settings needs a restart.
 PHONE_LISTENING = False
@@ -138,6 +142,18 @@ async def api_open_link(request: Request):
     except OSError as exc:
         return JSONResponse({"error": str(exc)}, status_code=500)
     return JSONResponse({"ok": True, "browser": opened})
+
+
+async def api_updates(request: Request):
+    """The number of the newest version on GitHub. The app compares it with its own."""
+    if not _is_loopback(request) or STORE_EDITION:
+        return JSONResponse({"error": "Not available here."}, status_code=403)
+    try:
+        release = json.loads(await asyncio.to_thread(_http_get_text, LATEST_RELEASE_URL))
+        latest = re.fullmatch(r"v?(\d{1,5}(?:\.\d{1,5}){1,3})", release["tag_name"])[1]
+    except Exception:  # offline, GitHub's hourly limit, or an answer of another form
+        return JSONResponse({"error": "Could not reach GitHub."}, status_code=502)
+    return JSONResponse({"latest": latest})
 
 
 async def api_shutdown(request: Request):

@@ -8,6 +8,7 @@ import { activeViews, startupView, type ActiveView, type PhoneInfo, type Setting
 import { api, type StorageInfo } from '../api';
 import { requestPersistence } from '../lib/sync';
 import { browserSpeechSupported, getBrowserCapabilities, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
+import { APP_VERSION } from '../lib/updates';
 import { localeOf, t, UI_LANGUAGES } from '../lib/i18n';
 import { languageName, sortedLanguages, type DictationLanguage } from '../lib/languages';
 
@@ -78,6 +79,8 @@ interface SettingsModalProps {
   screenPenAvailable: boolean;
   canInstallPwa?: boolean;
   isStandalone?: boolean;
+  updates?: 'github' | 'store' | null;
+  onCheckUpdates: () => Promise<void>;
   onInstallPwa?: () => void;
   onClose: () => void;
   onSave: (patch: Partial<Settings>) => void;
@@ -128,6 +131,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   screenPenAvailable,
   canInstallPwa,
   isStandalone,
+  updates,
+  onCheckUpdates,
   onInstallPwa,
   onClose,
   onSave,
@@ -142,6 +147,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [phoneInfo, setPhoneInfo] = React.useState<PhoneInfo | null>(null);
   const [phoneErr, setPhoneErr] = React.useState('');
   const [qrDataUrl, setQrDataUrl] = React.useState('');
+  const [checking, setChecking] = React.useState(false);
   const [rotatingPin, setRotatingPin] = React.useState(false);
   const [openSec, setOpenSec] = React.useState<Record<SectionKey, boolean>>(loadOpenSections);
 
@@ -387,6 +393,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </label>
                     <span className="settings-row-help" id="stream-delete-help">{t(lang, 'deviceOnly')} · {t(lang, 'streamDeleteHelp')}</span>
                   </div>
+                </div>
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <span className="settings-row-label">Verriera Notes {APP_VERSION}</span>
+                    {updates === 'store' && <span className="settings-row-help">{t(lang, 'updateStore')}</span>}
+                    {updates === 'github' && <>
+                      <label className="ap-check">
+                        <input type="checkbox" checked={!!settings.updateCheck} aria-describedby="update-check-help"
+                          onChange={e => onSave({ updateCheck: e.target.checked })} />
+                        {t(lang, 'updateCheck')}
+                      </label>
+                      <span className="settings-row-help" id="update-check-help">{t(lang, 'updateCheckHelp')}</span>
+                    </>}
+                  </div>
+                  {updates === 'github' && (
+                    <button type="button" className="btn" style={{ flexShrink: 0 }} disabled={checking}
+                      onClick={async () => { setChecking(true); await onCheckUpdates(); setChecking(false); }}>
+                      {checking ? '…' : t(lang, 'updateCheckNow')}
+                    </button>
+                  )}
                 </div>
               </div>
             )}

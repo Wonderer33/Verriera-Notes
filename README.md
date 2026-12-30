@@ -69,6 +69,8 @@ An AI app that can read files on your computer can use the vault folder directly
 
 You never need to delete or re-create your notes to update. The app and your notes are stored separately: you replace the app and keep the notes.
 
+To hear about new versions, turn on **Settings → General → Tell me about new versions**. It is off to begin with, and your version number is shown in the same place. The Microsoft Store edition is updated by the Store.
+
 New to GitHub? The downloads are on the [Releases page](https://github.com/Wonderer33/Verriera-Notes/releases/latest). Scroll to **Assets** at the bottom of the newest release and click the ZIP to download it. You do not need a GitHub account.
 
 **Before you start (recommended):** in the app, open **Settings → Vault & Integrations** and press **Back up now**. This makes an extra ZIP of all your notes that stays until you delete it.

@@ -20,6 +20,9 @@ VOICE_HOME = VAULT_DIR.parent if STORE_EDITION else APP_ROOT
 if STORE_EDITION:
     sys.path.append(str(VOICE_HOME / "voice"))
 
+# Asked for the newest version (see api_updates), only when the user wants that.
+LATEST_RELEASE_URL = "https://api.github.com/repos/Wonderer33/Verriera-Notes/releases/latest"
+
 DIST_DIR = APP_ROOT / "app" / "dist"
 
 MEMOS_DIR = VAULT_DIR / "memos"

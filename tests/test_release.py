@@ -536,6 +536,27 @@ class ReleaseTests(unittest.TestCase):
         self.app["seed_vault_if_empty"]()
         self.assertIsNone(boot()["newVault"])
 
+    def test_new_version_check(self):
+        system = sys.modules["verriera_notes.api.system"]
+
+        def ask(answer, host="127.0.0.1"):
+            req = Request({})
+            req.client = type("C", (), {"host": host})()
+            with patch.object(system, "_http_get_text", **answer) as fetch:
+                resp = asyncio.run(self.app["api_updates"](req))
+            return resp.status_code, json.loads(resp.body).get("latest"), fetch.call_count
+
+        self.assertFalse(self.app["load_settings"]()["updateCheck"])
+        good = {"return_value": '{"tag_name": "v2.0.10"}'}
+        self.assertEqual(ask(good), (200, "2.0.10", 1))
+        for bad in ({"side_effect": OSError("offline")}, {"return_value": "[]"}, {"return_value": "<html>"},
+                    {"return_value": '{"tag_name": "v2<b>"}'}, {"return_value": '{"tag_name": null}'}):
+            self.assertEqual(ask(bad), (502, None, 1))
+        # A phone cannot make the PC go online, and the Store edition never asks.
+        self.assertEqual(ask(good, host="192.168.1.42"), (403, None, 0))
+        with patch.object(system, "STORE_EDITION", True):
+            self.assertEqual(ask(good), (403, None, 0))
+
     def test_store_edition_reads_phone_address_beside_the_vault(self):
         security = sys.modules["verriera_notes.security"]
         folder = Path(self.app["VAULT_DIR"]).parent

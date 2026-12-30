@@ -29,6 +29,7 @@ def default_settings() -> Dict[str, Any]:
     return {
         "uiLanguage": "en",  # "en" | "bg" | "es" | "ru" | "de" | "fr" | "it" | "pt" | "pl"
         "richLinkPreviews": False,
+        "updateCheck": False,  # opt-in: asks GitHub once a day for the newest version
         "startupScreen": "home",
         "lanAccess": False,  # opt-in OFF by default; restart Verriera Notes after toggling
         "homeConfig": {

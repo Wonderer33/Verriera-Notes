@@ -126,6 +126,8 @@ async def api_bootstrap(request: Request):
         "vaultPath": str(VAULT_DIR) if _is_loopback(request) else "",
         "otherWriter": writers.status(),
         "newVault": _new_vault_info(settings) if _is_loopback(request) else None,
+        # Where this edition gets its updates. A phone uses the PC's app, so it has nothing to update.
+        "updates": ("store" if STORE_EDITION else "github") if _is_loopback(request) else None,
         "screenPenAvailable": bool(SCREENPEN_EXE and SCREENPEN_EXE.is_file()),
     })
 
