@@ -5,6 +5,7 @@ import { api, ApiError, saveCalendarItems } from '../api';
 import { emptyItem, readItems, type CalendarItem } from '../lib/calendar';
 import { toIsoDate } from '../lib/tts';
 import { t } from '../lib/i18n';
+import { TimeInput } from './TimeInput';
 import { streamToDocMarkdown } from '../lib/textFormat';
 import { DialogHeading } from './AppDialog';
 import { MicField } from './MicButton';
@@ -137,12 +138,12 @@ export function SendToCalendarDialog({ memo, lang, onClose, onToast }: {
               {!allDay && (
                 <div className="cal-row">
                   <label className="field-label">{t(lang, 'calStart')}
-                    <input type="time" className="field-input" value={draft.start}
-                      onChange={(e) => setDraft({ ...draft, start: e.target.value })} />
+                    <TimeInput lang={lang} className="field-input" value={draft.start}
+                      onChange={(start) => setDraft({ ...draft, start })} />
                   </label>
                   <label className="field-label">{t(lang, 'calEnd')}
-                    <input type="time" className="field-input" value={draft.end}
-                      onChange={(e) => setDraft({ ...draft, end: e.target.value })} />
+                    <TimeInput lang={lang} className="field-input" value={draft.end}
+                      onChange={(end) => setDraft({ ...draft, end })} />
                   </label>
                 </div>
               )}

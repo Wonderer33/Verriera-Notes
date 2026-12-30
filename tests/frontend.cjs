@@ -275,7 +275,7 @@ async function test() {
   }
   console.log('Starter translations, custom content and checklist progress passed.');
 
-  const { emptyItem, readItems, writeItems, scheduleRows, dayBlocks, dayHours, toTime, toMinutes } = load('lib/calendar.ts');
+  const { emptyItem, readItems, writeItems, scheduleRows, dayBlocks, toTime, toMinutes } = load('lib/calendar.ts');
   const legacy = { focus: 'Original', body: 'Keep [[links]] and #tags\n' };
   const notes = readItems(legacy);
   assert.deepEqual(notes, [{ ...emptyItem, title: legacy.focus, body: legacy.body.trimEnd() }]);
@@ -303,10 +303,29 @@ async function test() {
   assert.deepEqual(shape([slot('09:00', '11:00'), slot('09:30', '10:00'), slot('10:00', '10:30'), slot('11:00')]),
     [[0, 540, 120, 0, 2], [1, 570, 30, 1, 2], [2, 600, 30, 1, 2], [3, 660, 60, 0, 1]]);
   assert.deepEqual(shape([slot('23:50')]), [[0, 1410, 30, 0, 1]]);
-  assert.deepEqual(dayHours([]), [8, 20]);
-  assert.deepEqual(dayHours(dayBlocks([slot('06:30'), slot('21:15', '22:05')])), [6, 23]);
+  // A note with a time has a place in the schedule, and keeps the time in the file.
+  const timedNote = { ...emptyItem, title: 'Idea', body: 'Text', start: '10:22' };
+  assert.deepEqual(shape([notes[0], timedNote]), [[1, 622, 60, 0, 1]]);
+  assert.deepEqual(readItems(writeItems([timedNote])), [timedNote]);
   assert.equal(toTime(toMinutes('23:30') + 60), '23:59');
   console.log('Day schedule hours, overlaps and late items passed.');
+
+  const clock = load('lib/clock.ts');
+  assert.equal(clock.clockIs12(undefined, 'en-US'), true);
+  assert.equal(clock.clockIs12('auto', 'bg-BG'), false);
+  clock.setClockFormat('24', 'en-US');
+  assert.equal(clock.clockTime('19:44'), '19:44');
+  assert.deepEqual(['10:22', '1022', '922', '10', '7:44 pm', '12 am', '24:00', '10:7', '10:75', '13 pm', 'x'].map(x => clock.readClock(x)),
+    ['10:22', '10:22', '09:22', '10:00', '19:44', '00:00', null, null, null, null, null]);
+  clock.setClockFormat('12', 'bg-BG');
+  assert.deepEqual(['00:05', '12:00', '19:44', ''].map(clock.clockTime), ['12:05 AM', '12:00 PM', '7:44 PM', '']);
+  assert.equal(clock.clockHour('08:00'), '8 AM');
+  assert.deepEqual([clock.readClock('3:15', '14:00'), clock.readClock('3:15', '09:00'), clock.readClock('15:15', '09:00'),
+    clock.readClock('11:22', '12:00'), clock.readClock('9'), clock.readClock('12:30', '10:00')], ['15:15', '03:15', '15:15', '11:22', '09:00', '12:30']);
+  assert.equal(clock.clockSummary('+4 · 10:00–13:00 Meeting'), '+4 · 10:00 AM–1:00 PM Meeting');
+  assert.equal(clock.clockSummary('Call at 10:00 today'), 'Call at 10:00 today');
+  assert.equal(writeItems([timedNote]).focus, '10:22 Idea'); // the file does not follow the setting
+  console.log('Clock formats and typed times passed.');
 
   global.window = { SpeechRecognition: class {} };
   const { resolveVoiceEngine, limitLocalRecording, addSpoken } = load('lib/voice.ts');

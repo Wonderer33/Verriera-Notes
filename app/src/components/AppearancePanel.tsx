@@ -1,6 +1,7 @@
 import { Check, ChevronDown, ChevronRight, Palette, RotateCcw } from 'lucide-react';
 import type { UILanguage } from '../types';
 import { t } from '../lib/i18n';
+import { TimeInput } from './TimeInput';
 import { defaults, fonts, monos, papers, themes, type Appearance, type useAppearance } from '../lib/appearance';
 
 type Props = ReturnType<typeof useAppearance> & { lang: UILanguage; open: boolean; onToggle: () => void };
@@ -30,8 +31,8 @@ export function AppearancePanel({ value: a, update, theme: activeTheme, sessionO
                 <select className="field-select" value={a[key]} onChange={e => update({ [key]: e.target.value })}>{options(themes)}</select>
               </label>
               <label>{t(lang, start)}
-                <input type="time" className="field-input" value={a[start]} onChange={e => {
-                  if (e.target.value) update({ [start]: e.target.value });
+                <TimeInput lang={lang} className="field-input" value={a[start]} onChange={time => {
+                  if (time) update({ [start]: time });
                 }} />
               </label>
             </div>;

@@ -48,6 +48,7 @@ import {
   afterFootnoteMark, footnoteMark, footnoteMarkBefore, htmlToMarkdown, joinFootnotes, markdownToHtml, numberFootnotes, plainTextToHtml, safeHref, sanitizePastedHtml, splitFootnotes,
 } from '../lib/docMarkdown';
 import { DOC_FONTS, NORMAL_SIZE, layoutPages, printNumbersCss, readDocPrefs, writeDocPrefs, type DocPrefs, type PageBox } from '../lib/docPages';
+import { clockCycle } from '../lib/clock';
 import { UI_LANGUAGES, localeOf, t } from '../lib/i18n';
 import { keyLetter } from '../lib/keys';
 import { openExternalLink } from '../lib/openLink';
@@ -1189,7 +1190,7 @@ export const DocEditor: React.FC<Props> = ({ doc, lang, folders, trashed, onSave
     : state === 'conflict' ? t(lang, 'docConflictShort')
     : t(lang, 'docSaved');
 
-  const updatedLabel = new Date(savedRef.current.updated).toLocaleString(localeOf(lang), { dateStyle: 'medium', timeStyle: 'short' });
+  const updatedLabel = new Date(savedRef.current.updated).toLocaleString(localeOf(lang), { dateStyle: 'medium', timeStyle: 'short', ...clockCycle() });
   /** `block` marks what works on whole paragraphs, which a footnote does not have. `main` stays in view on a phone. */
   const tool = (label: string, icon: React.ReactNode, onClick: () => void, on = false, block = false, main = false) => (
     <button

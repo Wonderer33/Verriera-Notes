@@ -10,6 +10,7 @@ import { requestPersistence } from '../lib/sync';
 import { browserSpeechSupported, getBrowserCapabilities, resolveVoiceEngine, voiceEngineBadge } from '../lib/voice';
 import { APP_VERSION } from '../lib/updates';
 import { formatReport } from '../lib/report';
+import { clockIs12 } from '../lib/clock';
 import { localeOf, t, UI_LANGUAGES } from '../lib/i18n';
 import { languageName, sortedLanguages, type DictationLanguage } from '../lib/languages';
 
@@ -425,6 +426,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <div className="settings-row">
                   <div className="settings-row-text">
+                    <label className="settings-row-label" htmlFor="time-format">{t(lang, 'timeFormat')}</label>
+                  </div>
+                  <select id="time-format" className="field-select" value={clockIs12(settings.timeFormat, localeOf(lang)) ? '12' : '24'}
+                    onChange={(e) => onSave({ timeFormat: e.target.value as Settings['timeFormat'] })}>
+                    <option value="24">{t(lang, 'timeFormat24')} · 19:44</option>
+                    <option value="12">AM/PM · 7:44 PM</option>
+                  </select>
+                </div>
+                <div className="settings-row">
+                  <div className="settings-row-text">
                     <label className="settings-row-label" htmlFor="stream-calendar-mode">{t(lang, 'streamCalendar')} · {t(lang, 'deviceOnly')}</label>
                     <span className="settings-row-help" id="stream-calendar-help">{t(lang, filterByDate ? 'filterHelp' : 'jumpHelp')}</span>
                   </div>
@@ -682,95 +693,94 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
             )}
-              </div>
-            )}
-          </div>
-
-          {/* Optional BYO Cloud Whisper API (collapsible) */}
-          <div className="settings-section">
-            <button type="button" className="settings-sec-head" onClick={() => toggleSec('cloud')}>
-              {openSec.cloud ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              <Cloud size={14} style={{ color: 'var(--violet)' }} />
-              <span className="settings-sec-title">{t(lang, 'cloudApi')}</span>
-              <span className={`memo-badge ${whisper.cloud?.configured ? 'sketch' : ''}`}>
-                {whisper.cloud?.configured ? `${t(lang, 'keySaved')} (${whisper.cloud.keyHint})` : t(lang, 'offLabel')}
-              </span>
-            </button>
-            {openSec.cloud && (
-              <div className="settings-sec-body">
-                <div style={{ display: 'grid', gridTemplateColumns: '175px 1fr auto', gap: 8, alignItems: 'center' }}>
-                  <select className="field-select" value={cloudProvider} onChange={(e) => { setCloudProvider(e.target.value); setCloudKeyInput(''); }}>
-                    <option value="groq">Groq (Fast Turbo)</option>
-                    <option value="openai">OpenAI (Whisper-1)</option>
-                  </select>
-                  <input
-                    type="password"
-                    className="field-input"
-                    placeholder={whisper.cloud?.configured ? t(lang, 'replaceKey') : t(lang, 'pasteKey')}
-                    value={cloudKeyInput}
-                    onChange={(e) => setCloudKeyInput(e.target.value)}
-                  />
-                  <button type="button" className="btn btn-primary" style={{ height: 34 }} disabled={savingCloud} onClick={handleSaveCloud}>
-                    {t(lang, 'save')}
-                  </button>
-                </div>
-                {whisper.cloud?.configured && (
-                  <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start', height: 26, fontSize: 11.5, color: 'var(--rose)' }} onClick={handleClearCloud}>
-                    {t(lang, 'removeKey')}
-                  </button>
+              {/* Optional BYO Cloud Whisper API (collapsible) */}
+              <div className="settings-section">
+                <button type="button" className="settings-sec-head" onClick={() => toggleSec('cloud')}>
+                  {openSec.cloud ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <Cloud size={14} style={{ color: 'var(--violet)' }} />
+                  <span className="settings-sec-title">{t(lang, 'cloudApi')}</span>
+                  <span className={`memo-badge ${whisper.cloud?.configured ? 'sketch' : ''}`}>
+                    {whisper.cloud?.configured ? `${t(lang, 'keySaved')} (${whisper.cloud.keyHint})` : t(lang, 'offLabel')}
+                  </span>
+                </button>
+                {openSec.cloud && (
+                  <div className="settings-sec-body">
+                    <div style={{ display: 'grid', gridTemplateColumns: '175px 1fr auto', gap: 8, alignItems: 'center' }}>
+                      <select className="field-select" value={cloudProvider} onChange={(e) => { setCloudProvider(e.target.value); setCloudKeyInput(''); }}>
+                        <option value="groq">Groq (Fast Turbo)</option>
+                        <option value="openai">OpenAI (Whisper-1)</option>
+                      </select>
+                      <input
+                        type="password"
+                        className="field-input"
+                        placeholder={whisper.cloud?.configured ? t(lang, 'replaceKey') : t(lang, 'pasteKey')}
+                        value={cloudKeyInput}
+                        onChange={(e) => setCloudKeyInput(e.target.value)}
+                      />
+                      <button type="button" className="btn btn-primary" style={{ height: 34 }} disabled={savingCloud} onClick={handleSaveCloud}>
+                        {t(lang, 'save')}
+                      </button>
+                    </div>
+                    {whisper.cloud?.configured && (
+                      <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start', height: 26, fontSize: 11.5, color: 'var(--rose)' }} onClick={handleClearCloud}>
+                        {t(lang, 'removeKey')}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
 
-          {/* TTS Section (collapsible + on/off switch) */}
-          <div className="settings-section">
-            <div className="settings-sec-head-wrap">
-              <button type="button" className="settings-sec-head" onClick={() => toggleSec('tts')}>
-                {openSec.tts ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                <Volume2 size={14} style={{ color: 'var(--emerald)' }} />
-                <span className="settings-sec-title">{t(lang, 'ttsHeader')}</span>
-              </button>
-              <label className="mini-switch" title={t(lang, 'toggleFeature')}>
-                <input
-                  type="checkbox"
-                  checked={settings.ttsEnabled !== false}
-                  onChange={(e) => onSave({ ttsEnabled: e.target.checked })}
-                />
-                <span className="mini-switch-track" />
-              </label>
-            </div>
-            {openSec.tts && settings.ttsEnabled !== false && (
-              <div className="settings-sec-body">
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, alignItems: 'end' }}>
-                  <label className="field-label">
-                    {t(lang, 'preferredVoice')}
-                    <select
-                      className="field-select"
-                      value={settings.ttsVoice || ''}
-                      onChange={(e) => onSave({ ttsVoice: e.target.value || undefined })}
-                    >
-                      <option value="">{t(lang, 'autoMatchLang')}</option>
-                      {voices.map((v) => (
-                        <option key={v.name} value={v.name}>
-                          {v.name} ({v.lang})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field-label" style={{ width: 96 }}>
-                    {t(lang, 'speed')} ({settings.ttsRate}x)
+              {/* TTS Section (collapsible + on/off switch) */}
+              <div className="settings-section">
+                <div className="settings-sec-head-wrap">
+                  <button type="button" className="settings-sec-head" onClick={() => toggleSec('tts')}>
+                    {openSec.tts ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    <Volume2 size={14} style={{ color: 'var(--emerald)' }} />
+                    <span className="settings-sec-title">{t(lang, 'ttsHeader')}</span>
+                  </button>
+                  <label className="mini-switch" title={t(lang, 'toggleFeature')}>
                     <input
-                      type="range"
-                      min={0.7}
-                      max={1.6}
-                      step={0.1}
-                      value={settings.ttsRate}
-                      onChange={(e) => onSave({ ttsRate: Number(e.target.value) })}
-                      style={{ accentColor: 'var(--accent)' }}
+                      type="checkbox"
+                      checked={settings.ttsEnabled !== false}
+                      onChange={(e) => onSave({ ttsEnabled: e.target.checked })}
                     />
+                    <span className="mini-switch-track" />
                   </label>
                 </div>
+                {openSec.tts && settings.ttsEnabled !== false && (
+                  <div className="settings-sec-body">
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, alignItems: 'end' }}>
+                      <label className="field-label">
+                        {t(lang, 'preferredVoice')}
+                        <select
+                          className="field-select"
+                          value={settings.ttsVoice || ''}
+                          onChange={(e) => onSave({ ttsVoice: e.target.value || undefined })}
+                        >
+                          <option value="">{t(lang, 'autoMatchLang')}</option>
+                          {voices.map((v) => (
+                            <option key={v.name} value={v.name}>
+                              {v.name} ({v.lang})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field-label" style={{ width: 96 }}>
+                        {t(lang, 'speed')} ({settings.ttsRate}x)
+                        <input
+                          type="range"
+                          min={0.7}
+                          max={1.6}
+                          step={0.1}
+                          value={settings.ttsRate}
+                          onChange={(e) => onSave({ ttsRate: Number(e.target.value) })}
+                          style={{ accentColor: 'var(--accent)' }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
               </div>
             )}
           </div>

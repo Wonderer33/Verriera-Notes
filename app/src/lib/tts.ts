@@ -1,3 +1,4 @@
+import { clockOf, clockTime } from './clock';
 import React from 'react';
 
 /** The language to read a text in: the first known one that is written in the same letters. */
@@ -68,8 +69,8 @@ export function useTTS() {
 export function formatTimeShort(iso: string): string {
   if (!iso) return '';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(11, 16);
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (Number.isNaN(d.getTime())) return clockTime(iso.slice(11, 16));
+  return clockOf(d);
 }
 
 export function formatDateHeading(dateStr: string, locale?: string, todayLabel = 'Today', yesterdayLabel = 'Yesterday'): string {

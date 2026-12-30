@@ -409,6 +409,8 @@ export interface Settings {
   richLinkPreviews?: boolean;
   updateCheck?: boolean;
   startupScreen?: ActiveView;
+  /** 'auto' follows the interface language. */
+  timeFormat?: 'auto' | '12' | '24';
   lanAccess?: boolean;
   homeConfig?: HomeConfig;
   voiceEngine: VoiceEngine;

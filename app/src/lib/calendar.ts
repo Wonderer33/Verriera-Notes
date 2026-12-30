@@ -57,7 +57,7 @@ export function writeItems(items: CalendarItem[]) {
 // Keep the original position so a sorted task toggles the right Markdown section.
 export function scheduleRows(items: CalendarItem[]) {
   return items.map((item, index) => ({ item, index }))
-    .filter(({ item }) => item.kind !== 'note')
+    .filter(({ item }) => item.kind !== 'note' || item.start)
     .sort((a, b) => a.item.start.localeCompare(b.item.start));
 }
 
@@ -93,12 +93,4 @@ export function dayBlocks(items: CalendarItem[], shortest = 30): DayBlock[] {
   }
   close();
   return blocks;
-}
-
-/** The hours to draw: the usual day, and longer when something is planned outside it. */
-export function dayHours(blocks: DayBlock[], from = 8, to = 20): [number, number] {
-  return [
-    Math.min(from, ...blocks.map(block => Math.floor(block.top / 60))),
-    Math.max(to, ...blocks.map(block => Math.ceil((block.top + block.height) / 60))),
-  ];
 }

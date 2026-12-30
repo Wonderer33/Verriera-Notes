@@ -19,7 +19,37 @@
 }
 .cal-allday-add:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-primary); }
 
-.cal-hours { position: relative; border-bottom: 1px solid var(--border); }
+.cal-hours-frame { position: relative; }
+/* 12 hours of 44px. It scrolls by itself, and the page scrolls when the pointer is outside it. */
+.cal-hours-box {
+  height: min(528px, 75vh);
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+}
+@media (hover: hover) { .cal-hours-box { overscroll-behavior-y: contain; } }
+.cal-hours { position: relative; }
+.cal-more {
+  position: absolute;
+  right: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 60%;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.cal-more:hover { color: var(--text-primary); border-color: var(--accent); }
+.cal-more.above { top: 6px; }
+.cal-more.below { bottom: 8px; }
+.cal-more svg { flex: none; color: var(--accent); }
+.cal-more time { font-family: var(--font-mono); }
+.cal-more span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-hour {
   position: absolute;
   left: 0;
@@ -56,6 +86,15 @@
 .cal-plan.selected { border-color: var(--accent); }
 .cal-plan > svg { flex: none; color: var(--accent); }
 .cal-plan > input { flex: none; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.cal-plan > .cal-plan-x {
+  flex: none;
+  justify-content: center;
+  width: 22px;
+  margin-right: -4px;
+  color: var(--text-muted);
+}
+.cal-plan > .cal-plan-x:hover:not(:disabled) { color: var(--danger, #ef4444); }
+.cal-plan > .cal-plan-x:disabled { opacity: 0.4; }
 .cal-plan > button {
   display: flex;
   align-items: center;
@@ -86,7 +125,20 @@
   background: var(--bg-elevated);
 }
 .cal-blocks > .cal-plan-form { left: 0; right: 0; }
-.cal-plan-form > time { font-family: var(--font-mono); font-size: 11.5px; color: var(--accent); }
+.cal-plan-time {
+  flex: none;
+  width: 72px;
+  text-align: center;
+  height: 28px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.cal-plan-time:focus { outline: none; border-color: var(--accent); }
 .cal-plan-form .mic-field { flex: 1 1 170px; }
 .cal-plan-kind { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 
@@ -111,4 +163,5 @@
 
 @media (max-width: 780px) {
   .cal-plan > input { width: 18px; height: 18px; }
+  .cal-plan > .cal-plan-x { width: 34px; }
 }

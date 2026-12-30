@@ -53,8 +53,9 @@ import { api, ApiError } from './api';
 import { toIsoDate } from './lib/tts';
 import { todoRoomOf } from './lib/tasks';
 import { useColumnResize } from './lib/useColumnResize';
+import { clockOf, setClockFormat } from './lib/clock';
 import { resolveVoiceEngine, voiceEngineBadge } from './lib/voice';
-import { t, UI_LANGUAGES } from './lib/i18n';
+import { localeOf, t, UI_LANGUAGES } from './lib/i18n';
 import { useAppearance } from './lib/appearance';
 import { WHISPER_LANGUAGES, type DictationLanguage } from './lib/languages';
 import {
@@ -212,6 +213,7 @@ export function App() {
   const [stats, setStats] = React.useState<StatsData>(DEFAULT_STATS);
   const [settings, setSettings] = React.useState<Settings>(DEFAULT_SETTINGS);
   const lang = settings.uiLanguage || 'en';
+  setClockFormat(settings.timeFormat, localeOf(lang));
   const rawChannelsDoc = React.useMemo(() => overlayRooms(pcChannelsDoc, pendingRooms, activeScope?.scopeId),
     [pcChannelsDoc, pendingRooms, activeScope?.scopeId]);
   const channelsDoc = React.useMemo(() => starterRooms(lang, rawChannelsDoc), [lang, rawChannelsDoc]);
@@ -1976,7 +1978,7 @@ export function App() {
   const offlineStrip = isOffline && snapshotAt && (
     <div className="offline-snapshot-strip" role="status">
       <span>
-        {t(lang, 'offlineSnapshot')} {new Date(snapshotAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+        {t(lang, 'offlineSnapshot')} {clockOf(new Date(snapshotAt))}
       </span>
       <button type="button" className="btn" style={{ height: 24, fontSize: 11 }} disabled={syncing} onClick={() => void handleSync({ force: true })}>
         {t(lang, 'retryBtn')}

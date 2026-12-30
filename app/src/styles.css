@@ -3940,6 +3940,9 @@ select.lang-chip:focus {
   overflow: hidden;
 }
 
+/* A group inside a section */
+.settings-sec-body > .settings-section { flex-shrink: 0; background: var(--bg-surface); }
+
 .settings-sec-head-wrap {
   display: flex;
   align-items: center;

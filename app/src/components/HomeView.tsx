@@ -35,8 +35,8 @@ import type {
   StatsData,
 } from '../types';
 import { api, saveCalendarItems, type HomeChecks } from '../api';
-import { readItems, scheduleRows, timeLabel } from '../lib/calendar';
-import { onMinute } from '../lib/clock';
+import { readItems, scheduleRows } from '../lib/calendar';
+import { clockOf, clockRange, onMinute } from '../lib/clock';
 import { appConfirm } from './AppDialog';
 import { HeatmapCalendar } from './HeatmapCalendar';
 import { buildTimestampUrl } from './RichLinkCard';
@@ -220,11 +220,11 @@ function TodaySchedule({ date, lang, onOpenCalendar, onStatsChange, onToast }: S
         <div className="hm-list">
           {rows.map(({ item, index }) => (
             <div className="hm-row" key={index}>
-              <span className="hm-schedule-time">{timeLabel(item) || t(lang, 'calAllDay')}</span>
+              <span className="hm-schedule-time">{clockRange(item) || t(lang, 'calAllDay')}</span>
               {item.kind === 'task' ? (
                 <input type="checkbox" checked={item.done} disabled={saving} aria-label={item.title}
                   onChange={() => toggle(index)} />
-              ) : <CalendarDays size={14} aria-label={t(lang, 'event')} />}
+              ) : <CalendarDays size={14} aria-label={t(lang, item.kind)} />}
               <button type="button" disabled={saving} onClick={() => onOpenCalendar(date)} title={t(lang, 'calendar')}>
                 <span className={item.done ? 'done' : ''}>{item.title}</span>
               </button>
@@ -561,7 +561,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const hour = now.getHours();
   const greeting =
     hour < 12 ? t(lang, 'goodMorning') : hour < 18 ? t(lang, 'goodAfternoon') : t(lang, 'goodEvening');
-  const timeStr = now.toLocaleTimeString(localeOf(lang), { hour: '2-digit', minute: '2-digit' });
+  const timeStr = clockOf(now);
   const dateStr = now.toLocaleDateString(localeOf(lang), {
     weekday: 'long',
     month: 'long',

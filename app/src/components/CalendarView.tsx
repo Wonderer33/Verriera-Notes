@@ -1,8 +1,9 @@
 import { starterDaily, starterFocus } from '../lib/starter';
 import { appConfirm, DialogHeading } from './AppDialog';
-import { emptyItem, readItems, timeLabel, toMinutes, toTime, type CalendarItem } from '../lib/calendar';
+import { clockRange, clockSummary, clockTime } from '../lib/clock';
+import { emptyItem, readItems, toMinutes, toTime, type CalendarItem } from '../lib/calendar';
 import React from 'react';
-import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, MoreHorizontal, Network, Save, Share2, Trash2 } from 'lucide-react';
+import { CalendarDays, Pencil, Plus, CheckSquare, ChevronLeft, ChevronRight, Eraser, FileText, Mic, MoreHorizontal, Network, Save, Share2, Trash2, X } from 'lucide-react';
 import type { Channel, DailyNote, DayHeat, Memo, StatsData, UILanguage } from '../types';
 import { api, saveCalendarItems } from '../api';
 import { formatDateHeading, formatTimeShort, toIsoDate } from '../lib/tts';
@@ -13,6 +14,7 @@ import { localeOf, t, weekdaysShort } from '../lib/i18n';
 import { keyLetter } from '../lib/keys';
 import { downloadSharePack } from './SharePackModal';
 import { MicField } from './MicButton';
+import { TimeInput } from './TimeInput';
 import { DaySchedule, type PlanDraft } from './DaySchedule';
 import { EntryContextMenu } from './EntryContextMenu';
 
@@ -216,20 +218,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     if (selected !== index) requestAnimationFrame(() => detailsRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   };
 
-  const completePlanned = async (task: PlannedTask) => {
+  const confirmDelete = (date: string, item: Pick<CalendarItem, 'kind' | 'title' | 'start' | 'end'> & { body?: string }) => {
+    const body = item.body ?? '';
+    return appConfirm({
+      context: <><CalendarDays size={16} aria-hidden />{t(lang, item.kind)} · {date} {clockRange(item)}</>,
+      title: item.title ? t(lang, 'deleteNamed').replace('{name}', () => item.title) : t(lang, 'confirmDeleteMemo'),
+      preview: !item.title ? body.slice(0, 120) + (body.length > 120 ? '…' : '') : undefined,
+      message: t(lang, 'calendarDeleteImpact'),
+      danger: true, confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel') });
+  };
+  const removeItem = async (index: number) => {
+    if (await confirmDelete(selectedDate, displayItems[index]) && await persist(items.filter((_, i) => i !== index), false)) setSelected(null);
+  };
+
+  /** Ticks or deletes a task of the open-tasks list, which can be on another day. */
+  const changePlanned = async (task: PlannedTask, remove = false) => {
     if (saving) return;
     const same = (x: CalendarItem) => x.kind === 'task' && !x.done && x.title.trim() === task.title && x.start === task.start && x.end === task.end;
     if (task.date === selectedDate) {
       const index = items.findIndex(same);
-      if (index >= 0) await toggle(index);
+      if (index >= 0) await (remove ? removeItem(index) : toggle(index));
       return;
     }
+    if (remove && !await confirmDelete(task.date, { ...task, kind: 'task' })) return;
     setSaving(true);
     try {
       const day = await api.getDaily(task.date);
       const list = readItems(day);
       const index = list.findIndex(same);
-      const saved = index >= 0 && await saveCalendarItems(day, list.map((x, i) => i === index ? { ...x, done: true } : x));
+      const saved = index >= 0 && await saveCalendarItems(day, remove
+        ? list.filter((_, i) => i !== index) : list.map((x, i) => i === index ? { ...x, done: true } : x));
       if (!saved) onToast(t(lang, 'calChanged'));
       else if (saved.stats) onStatsChange?.(saved.stats);
     } catch (err: any) {
@@ -320,7 +338,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             onChange={() => toggle(index)} />
         )}
         <span style={{ flex: 1, color: 'var(--accent)' }}>
-          {t(lang, item.kind)} {item.kind !== 'note' && (timeLabel(item) || t(lang, 'calAllDay'))}
+          {t(lang, item.kind)} {clockRange(item) || (item.kind !== 'note' && t(lang, 'calAllDay'))}
         </span>
         <button className="icon-btn" title={t(lang, 'edit')} disabled={saving}
           onClick={async () => {
@@ -331,16 +349,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             titleRef.current?.focus();
           }}><Pencil size={14} /></button>
         <button className="icon-btn" title={t(lang, 'delete')} disabled={saving || editing !== null}
-          onClick={async () => {
-            if (await appConfirm({
-              context: <><CalendarDays size={16} aria-hidden />{t(lang, item.kind)} · {selectedDate} {timeLabel(item)}</>,
-              title: item.title ? t(lang, 'deleteNamed').replace('{name}', () => item.title) : t(lang, 'confirmDeleteMemo'),
-              preview: !item.title ? item.body.slice(0, 120) + (item.body.length > 120 ? '…' : '') : undefined,
-              message: t(lang, 'calendarDeleteImpact'),
-              danger: true, confirmText: t(lang, 'delete'), cancelText: t(lang, 'cancel') })) {
-              if (await persist(items.filter((_, i) => i !== index), false)) setSelected(null);
-            }
-          }}><Trash2 size={14} /></button>
+          onClick={() => void removeItem(index)}><Trash2 size={14} /></button>
       </div>
       {item.title && <strong style={{ textDecoration: item.done ? 'line-through' : undefined }}>{item.title}</strong>}
       {item.body && <MarkdownView text={item.body} onWikilink={onWikilink} onTag={onTag} onChannel={onOpenChannel} />}
@@ -402,7 +411,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             if (day === null) return <div key={`e_${i}`} />;
             const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
             const heat = heatmap[iso];
-            const preview = starterFocus(lang, heat?.dailyFocus || '');
+            const preview = clockSummary(starterFocus(lang, heat?.dailyFocus || ''));
             const isToday = iso === today;
             const isSel = iso === selectedDate;
             return (
@@ -467,6 +476,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           onAdd={addPlan}
           onToggle={toggle}
           onSelect={select}
+          onRemove={editing === null ? (index) => void removeItem(index) : undefined}
         />
 
         {/* Open tasks from the calendar and from every room */}
@@ -481,15 +491,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               {plannedTasks.map((task, idx) => (
                 <div key={`${task.date}_${task.start}_${idx}`} className="cal-open-task">
                   <input type="checkbox" checked={false} disabled={saving} aria-label={task.title}
-                    style={{ accentColor: 'var(--accent)', cursor: 'pointer' }} onChange={() => void completePlanned(task)} />
+                    style={{ accentColor: 'var(--accent)', cursor: 'pointer' }} onChange={() => void changePlanned(task)} />
                   <span style={{ flex: 1 }}>{task.title}</span>
                   <button type="button" className="memo-badge" style={{ border: 0, cursor: 'pointer' }} onClick={() => {
                     const day = new Date(`${task.date}T12:00:00`);
                     setCursor(new Date(day.getFullYear(), day.getMonth(), 1));
                     void selectDay(task.date);
                   }}>
-                    <CalendarDays size={10} /> {task.date} {task.start}
+                    <CalendarDays size={10} /> {task.date} {clockTime(task.start)}
                   </button>
+                  <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} title={t(lang, 'delete')} aria-label={`${t(lang, 'delete')} · ${task.title}`}
+                    disabled={saving || (task.date === selectedDate && editing !== null)} onClick={() => void changePlanned(task, true)}><X size={13} /></button>
                 </div>
               ))}
               {openTasks.map((t, idx) => (
@@ -540,7 +552,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             {heatmap[selectedDate].habits!.map((name, i) => <div key={i}>✓ {name}</div>)}
           </div>
         )}
-        {selected !== null && displayItems[selected] && displayItems[selected].kind !== 'note' && (
+        {selected !== null && displayItems[selected] && (displayItems[selected].kind !== 'note' || displayItems[selected].start) && (
           <div ref={detailsRef}>{itemCard(displayItems[selected], selected)}</div>
         )}
         <form className="cal-editor" onSubmit={e => { e.preventDefault(); submit(); }}
@@ -584,12 +596,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 {!allDay && (
                   <div className="cal-row">
                     <label className="field-label">{t(lang, 'calStart')}
-                      <input type="time" className="field-input" value={draft.start}
-                        onChange={e => setDraft({ ...draft, start: e.target.value })} />
+                      <TimeInput lang={lang} className="field-input" value={draft.start}
+                        onChange={(start) => setDraft({ ...draft, start })} />
                     </label>
                     <label className="field-label">{t(lang, 'calEnd')}
-                      <input type="time" className="field-input" value={draft.end}
-                        onChange={e => setDraft({ ...draft, end: e.target.value })} />
+                      <TimeInput lang={lang} className="field-input" value={draft.end}
+                        onChange={(end) => setDraft({ ...draft, end })} />
                     </label>
                   </div>
                 )}
@@ -613,7 +625,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </fieldset>
         </form>
 
-        {displayItems.map((item, index) => item.kind === 'note' && itemCard(item, index))}
+        {displayItems.map((item, index) => item.kind === 'note' && !(item.start && index === selected) && itemCard(item, index))}
 
         <div className="cal-row">
           <label style={{ flex: 1, minWidth: 140 }}>

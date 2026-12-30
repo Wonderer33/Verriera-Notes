@@ -33,6 +33,7 @@ def default_settings() -> Dict[str, Any]:
         "richLinkPreviews": False,
         "updateCheck": False,  # opt-in: asks GitHub once a day for the newest version
         "startupScreen": "home",
+        "timeFormat": "auto",  # "auto" (as usual in the interface language) | "12" (AM/PM) | "24"
         "lanAccess": False,  # opt-in OFF by default; restart Verriera Notes after toggling
         "homeConfig": {
             "title": "Verriera Notes",
